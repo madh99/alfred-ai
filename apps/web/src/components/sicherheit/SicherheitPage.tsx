@@ -180,7 +180,7 @@ function Detail({ id, zeile, onSchliessen, onGeaendert }: { id: string; zeile?: 
                     <td className="pr-2 text-gray-300">{t.paket}{t.basis && <div className="text-[10px] text-gray-500">Basis-Image</div>}</td>
                     <td className="pr-2 text-gray-300">{t.installiert} → {t.behoben ?? <span className="text-gray-500">kein Fix</span>}</td>
                     <td className="pr-2"><CvssBalken v={t.cvss} />{t.vektor && <div className="text-[10px] text-gray-600 break-all max-w-[12rem]">{t.vektor}</div>}</td>
-                    <td className="pr-2 tabular-nums text-gray-300">{prozent(t.epss)}</td>
+                    <td className="pr-2 tabular-nums text-gray-300" title={t.epssPerzentil !== undefined ? `höher als ${Math.round(t.epssPerzentil * 1000) / 10} % aller CVEs` : undefined}>{prozent(t.epss)}{t.epssPerzentil !== undefined && <span className="text-gray-500"> · Perzentil {Math.round(t.epssPerzentil * 100)}</span>}</td>
                     <td className="pr-2">{t.kev ? <span className="text-red-300">ja ({t.kev})</span> : <span className="text-gray-600">—</span>}</td>
                     <td className="pr-2 text-gray-400">{t.frist ? zeit(t.frist) : '—'}</td>
                   </tr>

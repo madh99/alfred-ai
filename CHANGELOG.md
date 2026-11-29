@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — EPSS-Perzentil im Detail; Verlauf „hoch“ wie die Kennzahl (v1984, App 1.91.0)
+
+- **EPSS-Perzentil:** Der Lauf übernimmt neben der EPSS-Wahrscheinlichkeit das Perzentil von FIRST (Anteil aller CVEs mit niedrigerer Wahrscheinlichkeit) und speichert es je Treffer (neue Spalte `epss_perzentil`, PG v168, SQLite v164). Ist EPSS nicht abrufbar, gilt wie beim Wert das zuletzt gespeicherte Perzentil. Web und App zeigen es im Detail neben EPSS („EPSS 42 % · Perzentil 97“); bestehende Treffer erhalten es mit dem nächsten Lauf.
+- **Verlauf:** Eine CVE, die in einer Komponente noch offen ist, zählt jetzt nur mit der Stufe ihrer offenen Zeilen. Vorher nahm sie die Stufe einer schon behobenen Zeile mit (live „hoch 354“ neben der Kennzahl 353).
+
 ### Fixed — Schwachstellen-Verlauf zählt wie die Kennzahlen (v1983)
 
 - Der Verlauf zählte jede gespeicherte Zeile (CVE × Paket), die Kennzahlen jede CVE einmal je Komponente. Live stand daher heute „18 kritisch“ im Diagramm neben „13“ in der Kennzahl. Der Verlauf fasst jetzt je Komponente und CVE zusammen (höchste Stufe, offen bis keine Zeile mehr offen ist); die mittlere Behebungszeit ebenso.

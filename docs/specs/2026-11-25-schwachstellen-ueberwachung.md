@@ -225,4 +225,4 @@ Die Prüfung geht nicht von einer festen Liste aus, sondern vom Bestand:
   - „Change vorschlagen“ (Container): A2 für eine Komponente mit aufgehobener Tagessperre; Ergebnis als Meldung ohne Modell.
   - Bestätigung beider Aktionen = Dialog in Web/App des angemeldeten Owners (kein eigener Bestätigungs-Eintrag).
   - Lage-Kachel der App über `?kurz=1`.
-  - Offen aus der Spec: Push bei neuem kritisch läuft seit A; Detail-Felder „verknüpfte Mail“ und „EPSS-Perzentil“ kommen mit Etappe D (Mail-Eingang) bzw. sobald das Perzentil gespeichert wird.
+  - Offen aus der Spec: Push bei neuem kritisch läuft seit A; Detail-Feld „verknüpfte Mail“ kommt mit Etappe D (Mail-Eingang). EPSS-Perzentil seit v1984 gespeichert und im Detail (Web, App 1.91.0).

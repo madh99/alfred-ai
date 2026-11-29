@@ -14,11 +14,11 @@ export interface SicherheitsKomponente {
 }
 export interface SicherheitsTreffer {
   komponente: string; id: string; paket: string; installiert: string; behoben?: string; cvss?: number; vektor?: string; schwere: string; stufe: string;
-  epss?: number; kev?: string; titel: string; link: string; quellen: string[]; aliase: string[]; erkannt: string; zuletzt: string; behobenAm?: string;
+  epss?: number; epssPerzentil?: number; kev?: string; titel: string; link: string; quellen: string[]; aliase: string[]; erkannt: string; zuletzt: string; behobenAm?: string;
   /** v1982 — vom Owner akzeptiert bis (ISO-Zeit) mit Grund; danach wieder Handlungsbedarf */
   akzeptiertBis?: string; akzeptiertGrund?: string;
 }
-export interface LaufTreffer { id: string; paket: string; installiert: string; behoben?: string; cvss?: number; vektor?: string; schwere: string; stufe: string; epss?: number; kev?: string; titel: string; link: string; quellen: string[]; aliase: string[] }
+export interface LaufTreffer { id: string; paket: string; installiert: string; behoben?: string; cvss?: number; vektor?: string; schwere: string; stufe: string; epss?: number; epssPerzentil?: number; kev?: string; titel: string; link: string; quellen: string[]; aliase: string[] }
 
 const json = <T>(v: unknown, leer: T): T => { if (typeof v !== 'string' || !v) return leer; try { return JSON.parse(v) as T; } catch { return leer; } };
 const zahl = (v: unknown) => (v === null || v === undefined || v === '' ? undefined : Number(v));
@@ -27,14 +27,14 @@ export class SchwachstellenRepository {
   constructor(private readonly db: AsyncDbAdapter) {}
 
   /** Vorgeschichte der offenen Treffer je Komponente: `${id}|${paket}` → erstes Erkennen, zuletzt gespeicherte EPSS/KEV und Stufe (neu kritisch = vorher nicht kritisch) */
-  async erkannt(userId: string): Promise<Map<string, Map<string, { erkannt: string; epss?: number; kev?: string; stufe: string; akzeptiertBis?: string }>>> {
-    const rows = await this.db.query('SELECT komponente, treffer_id, paket, erkannt, epss, kev, stufe, akzeptiert_bis FROM sicherheit_treffer WHERE user_id = ? AND behoben_am IS NULL', [userId]);
-    const m = new Map<string, Map<string, { erkannt: string; epss?: number; kev?: string; stufe: string; akzeptiertBis?: string }>>();
+  async erkannt(userId: string): Promise<Map<string, Map<string, { erkannt: string; epss?: number; epssPerzentil?: number; kev?: string; stufe: string; akzeptiertBis?: string }>>> {
+    const rows = await this.db.query('SELECT komponente, treffer_id, paket, erkannt, epss, epss_perzentil, kev, stufe, akzeptiert_bis FROM sicherheit_treffer WHERE user_id = ? AND behoben_am IS NULL', [userId]);
+    const m = new Map<string, Map<string, { erkannt: string; epss?: number; epssPerzentil?: number; kev?: string; stufe: string; akzeptiertBis?: string }>>();
     for (const r of rows as Array<Record<string, unknown>>) {
       const k = String(r.komponente);
       if (!m.has(k)) m.set(k, new Map());
       const e = zahl(r.epss);
-      m.get(k)!.set(`${String(r.treffer_id)}|${String(r.paket)}`, { erkannt: String(r.erkannt), stufe: String(r.stufe), ...(e !== undefined ? { epss: e } : {}), ...(r.kev ? { kev: String(r.kev) } : {}), ...(r.akzeptiert_bis ? { akzeptiertBis: String(r.akzeptiert_bis) } : {}) });
+      m.get(k)!.set(`${String(r.treffer_id)}|${String(r.paket)}`, { erkannt: String(r.erkannt), stufe: String(r.stufe), ...(e !== undefined ? { epss: e } : {}), ...(zahl(r.epss_perzentil) !== undefined ? { epssPerzentil: zahl(r.epss_perzentil) } : {}), ...(r.kev ? { kev: String(r.kev) } : {}), ...(r.akzeptiert_bis ? { akzeptiertBis: String(r.akzeptiert_bis) } : {}) });
     }
     return m;
   }
@@ -60,11 +60,11 @@ export class SchwachstellenRepository {
       const gesehen = new Set<string>();
       for (const t of k.treffer.filter(x => x.stufe !== 'niedrig' || !!x.behoben)) {
         const key = `${t.id}|${t.paket}`; if (gesehen.has(key)) continue; gesehen.add(key);
-        const w = [t.installiert, t.behoben ?? null, t.cvss ?? null, t.vektor ?? null, t.schwere, t.stufe, t.epss ?? null, t.kev ?? null, t.titel, t.link, JSON.stringify(t.quellen), JSON.stringify(t.aliase), jetzt];
+        const w = [t.installiert, t.behoben ?? null, t.cvss ?? null, t.vektor ?? null, t.schwere, t.stufe, t.epss ?? null, t.epssPerzentil ?? null, t.kev ?? null, t.titel, t.link, JSON.stringify(t.quellen), JSON.stringify(t.aliase), jetzt];
         const id = offen.get(key);
-        if (id) await this.db.execute('UPDATE sicherheit_treffer SET installiert = ?, behoben = ?, cvss = ?, vektor = ?, schwere = ?, stufe = ?, epss = ?, kev = ?, titel = ?, link = ?, quellen = ?, aliase = ?, zuletzt = ? WHERE id = ?', [...w, id]);
+        if (id) await this.db.execute('UPDATE sicherheit_treffer SET installiert = ?, behoben = ?, cvss = ?, vektor = ?, schwere = ?, stufe = ?, epss = ?, epss_perzentil = ?, kev = ?, titel = ?, link = ?, quellen = ?, aliase = ?, zuletzt = ? WHERE id = ?', [...w, id]);
         else {
-          await this.db.execute('INSERT INTO sicherheit_treffer (installiert, behoben, cvss, vektor, schwere, stufe, epss, kev, titel, link, quellen, aliase, zuletzt, id, user_id, komponente, treffer_id, paket, erkannt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [...w, randomUUID(), userId, k.schluessel, t.id, t.paket, jetzt]);
+          await this.db.execute('INSERT INTO sicherheit_treffer (installiert, behoben, cvss, vektor, schwere, stufe, epss, epss_perzentil, kev, titel, link, quellen, aliase, zuletzt, id, user_id, komponente, treffer_id, paket, erkannt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [...w, randomUUID(), userId, k.schluessel, t.id, t.paket, jetzt]);
           neu.push({ komponente: k.schluessel, id: t.id, stufe: t.stufe });
         }
       }
@@ -101,7 +101,7 @@ export class SchwachstellenRepository {
     return (rows as Array<Record<string, unknown>>).map(x => ({
       komponente: String(x.komponente), id: String(x.treffer_id), paket: String(x.paket), installiert: String(x.installiert ?? ''), ...(x.behoben ? { behoben: String(x.behoben) } : {}),
       ...(zahl(x.cvss) !== undefined ? { cvss: zahl(x.cvss) } : {}), ...(x.vektor ? { vektor: String(x.vektor) } : {}), schwere: String(x.schwere), stufe: String(x.stufe),
-      ...(zahl(x.epss) !== undefined ? { epss: zahl(x.epss) } : {}), ...(x.kev ? { kev: String(x.kev) } : {}), titel: String(x.titel ?? ''), link: String(x.link ?? ''),
+      ...(zahl(x.epss) !== undefined ? { epss: zahl(x.epss) } : {}), ...(zahl(x.epss_perzentil) !== undefined ? { epssPerzentil: zahl(x.epss_perzentil) } : {}), ...(x.kev ? { kev: String(x.kev) } : {}), titel: String(x.titel ?? ''), link: String(x.link ?? ''),
       quellen: json(x.quellen, [] as string[]), aliase: json(x.aliase, [] as string[]), erkannt: String(x.erkannt), zuletzt: String(x.zuletzt), ...(x.behoben_am ? { behobenAm: String(x.behoben_am) } : {}),
       ...(x.akzeptiert_bis ? { akzeptiertBis: String(x.akzeptiert_bis), akzeptiertGrund: String(x.akzeptiert_grund ?? '') } : {}),
     }));

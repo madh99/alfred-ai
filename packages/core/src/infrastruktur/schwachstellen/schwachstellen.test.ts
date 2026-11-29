@@ -60,8 +60,11 @@ describe('Quellen', () => {
     expect(z).toHaveLength(2);
   });
   it('EPSS in Blöcken, KEV', async () => {
-    const { abruf, urls } = abrufMit({ 'api.first.org': { data: [{ cve: 'CVE-1-1', epss: '0.42' }] }, 'cisa.gov': { vulnerabilities: [{ cveID: 'CVE-1-1', dateAdded: '2026-01-02' }] } });
-    expect((await epss(abruf, Array.from({ length: 150 }, (_, i) => `CVE-2026-${i}`))).size).toBe(1);
+    const { abruf, urls } = abrufMit({ 'api.first.org': { data: [{ cve: 'CVE-1-1', epss: '0.42', percentile: '0.97' }, { cve: 'CVE-1-2', epss: '0.01', percentile: 'x' }] }, 'cisa.gov': { vulnerabilities: [{ cveID: 'CVE-1-1', dateAdded: '2026-01-02' }] } });
+    const ep = await epss(abruf, Array.from({ length: 150 }, (_, i) => `CVE-2026-${i}`));
+    expect(ep.size).toBe(2);
+    expect(ep.get('CVE-1-1')).toEqual({ wert: 0.42, perzentil: 0.97 });
+    expect(ep.get('CVE-1-2')).toEqual({ wert: 0.01 }); // unlesbares Perzentil fällt weg, der Wert bleibt
     expect(urls.filter(u => u.includes('first.org'))).toHaveLength(2);
     expect((await kev(abruf)).get('CVE-1-1')).toBe('2026-01-02');
   });
@@ -188,7 +191,7 @@ describe('Lauf über die Infrastruktur', () => {
       'repos/dani-garcia/vaultwarden/security-advisories': [{ ghsa_id: 'GHSA-569v', cve_id: 'CVE-2026-43912', severity: 'high', cvss_severities: { cvss_v3: { score: 8.7 } }, vulnerabilities: [{ vulnerable_version_range: '<=1.35.4', patched_versions: '1.35.5' }] }],
       'services.nvd.nist.gov': { vulnerabilities: [{ cve: { id: 'CVE-2026-43912', metrics: { cvssMetricV31: [{ cvssData: { baseScore: 8.7, vectorString: 'V' } }] } } }] },
       'api.osv.dev': { vulns: [{ id: 'USN-1', aliases: ['CVE-2026-9'], database_specific: { severity: 'HIGH' } }] },
-      'api.first.org': { data: [{ cve: 'CVE-2026-9', epss: '0.5' }] },
+      'api.first.org': { data: [{ cve: 'CVE-2026-9', epss: '0.5', percentile: '0.98' }] },
       'cisa.gov': { vulnerabilities: [] },
     });
     const gescannt: string[] = [];
@@ -211,7 +214,7 @@ describe('Lauf über die Infrastruktur', () => {
     expect(r.komponenten.find(k => k.name === 'sydent')!.nichtGeprueft).toEqual(['keine Anwendungs-Zuordnung — nur Trivy', 'Trivy: lokal gebaut']);
     expect(r.komponenten.find(k => k.name === 'open-webui')!.nichtGeprueft[0]).toContain('keine laufende Version');
     const pve = r.komponenten.find(k => k.host === 'pve3')!;
-    expect(pve.treffer[0]).toMatchObject({ id: 'CVE-2026-9', paket: 'openssl', behoben: '3.5.1-1+deb13u1', epss: 0.5, stufe: 'hoch' });
+    expect(pve.treffer[0]).toMatchObject({ id: 'CVE-2026-9', paket: 'openssl', behoben: '3.5.1-1+deb13u1', epss: 0.5, epssPerzentil: 0.98, stufe: 'hoch' });
     expect(r.komponenten.some(k => k.host === 'x')).toBe(false);
     expect(r.fehler).toEqual([]);
   });
@@ -281,11 +284,11 @@ describe('Fail-closed bei Quellenausfällen', () => {
   it('KEV/EPSS nicht abrufbar: gespeicherte Werte gelten weiter, Stufe bleibt kritisch, Komponente gesperrt', async () => {
     const abruf: Abruf = async (url) => (url.includes('security-advisories') ? { ok: true, status: 200, json: async () => [{ ghsa_id: 'G', cve_id: 'CVE-2026-1', severity: 'medium', cvss_severities: { cvss_v3: { score: 5 } }, vulnerabilities: [{ vulnerable_version_range: '<2', patched_versions: '2' }] }] } : { ok: false, status: 503, json: async () => ({}) });
     const r = await schwachstellenLauf({ ...basis, container: [{ host: 'h', name: 'vaultwarden', image: 'vaultwarden/server:1.0' }], abruf, erreichbar: () => false,
-      erkannt: () => new Map([['CVE-2026-1|Vaultwarden', { erkannt: '2026-11-20T00:00:00Z', kev: '2026-11-01' }]]) });
+      erkannt: () => new Map([['CVE-2026-1|Vaultwarden', { erkannt: '2026-11-20T00:00:00Z', kev: '2026-11-01', epss: 0.2, epssPerzentil: 0.95 }]]) });
     const k = r.komponenten[0]!;
     expect(k.quellenFehler).toBe(true);
     expect(k.nichtGeprueft).toContain('EPSS und KEV nicht abrufbar — zuletzt gespeicherte Werte');
-    expect(k.treffer.find(t => t.id === 'CVE-2026-1')).toMatchObject({ kev: '2026-11-01', stufe: 'kritisch', erkannt: '2026-11-20T00:00:00Z' });
+    expect(k.treffer.find(t => t.id === 'CVE-2026-1')).toMatchObject({ kev: '2026-11-01', epss: 0.2, epssPerzentil: 0.95, stufe: 'kritisch', erkannt: '2026-11-20T00:00:00Z' });
   });
   it('v1982: Annahme des Owners (akzeptiert bis) geht in den neuen Lauf über und nimmt den Handlungsbedarf', async () => {
     const abruf: Abruf = async (url) => (url.includes('security-advisories') ? { ok: true, status: 200, json: async () => [{ ghsa_id: 'G', cve_id: 'CVE-2026-1', severity: 'critical', cvss_severities: { cvss_v3: { score: 9.8 } }, vulnerabilities: [{ vulnerable_version_range: '<2', patched_versions: '2' }] }] }

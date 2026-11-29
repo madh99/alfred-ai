@@ -12,7 +12,7 @@ export interface AnsichtKomponente {
 }
 export interface AnsichtTreffer {
   komponente: string; id: string; paket: string; installiert: string; behoben?: string; cvss?: number; vektor?: string; schwere: string; stufe: string;
-  epss?: number; kev?: string; titel: string; link: string; quellen: string[]; aliase: string[]; erkannt: string; behobenAm?: string;
+  epss?: number; epssPerzentil?: number; kev?: string; titel: string; link: string; quellen: string[]; aliase: string[]; erkannt: string; behobenAm?: string;
   akzeptiertBis?: string; akzeptiertGrund?: string;
 }
 /** Verknüpfter Change des Befund-Problems (A2) — nur Status und Titel für die Anzeige */
@@ -139,15 +139,21 @@ export interface Verlauf { tage: VerlaufTag[]; behebung: Behebungszeit[]; zeitra
  * Stufe niedrig wird nur mit Fix gespeichert — daher nicht im Verlauf.
  */
 export function verlauf(zeilen: Array<Pick<AnsichtTreffer, 'komponente' | 'id' | 'stufe' | 'erkannt' | 'behobenAm'>>, jetzt = Date.now(), zeitraumTage = 90): Verlauf {
-  const gruppen = new Map<string, { stufe: Stufe; erkannt: string; behobenAm?: string; offen: boolean }>();
+  // Je Komponente und CVE: offene Gruppe zählt mit der höchsten Stufe ihrer OFFENEN Zeilen (wie zaehle()), behobene mit der höchsten aller Zeilen
+  const hoeher = (a: Stufe | undefined, b: Stufe): Stufe => (a === undefined || STUFEN.indexOf(b) < STUFEN.indexOf(a) ? b : a);
+  const gruppen = new Map<string, { stufeAlle?: Stufe; stufeOffen?: Stufe; erkannt: string; behobenAm?: string }>();
   for (const z of zeilen) {
-    const key = `${z.komponente}|${z.id}`; const s = alsStufe(z.stufe); const g = gruppen.get(key);
-    if (!g) { gruppen.set(key, { stufe: s, erkannt: z.erkannt, ...(z.behobenAm ? { behobenAm: z.behobenAm } : {}), offen: !z.behobenAm }); continue; }
-    if (STUFEN.indexOf(s) < STUFEN.indexOf(g.stufe)) g.stufe = s;
+    const key = `${z.komponente}|${z.id}`; const s = alsStufe(z.stufe);
+    const g = gruppen.get(key) ?? { erkannt: z.erkannt };
+    gruppen.set(key, g);
+    g.stufeAlle = hoeher(g.stufeAlle, s);
     if (z.erkannt < g.erkannt) g.erkannt = z.erkannt;
-    if (!z.behobenAm) g.offen = true; else if (!g.behobenAm || z.behobenAm > g.behobenAm) g.behobenAm = z.behobenAm;
+    if (!z.behobenAm) g.stufeOffen = hoeher(g.stufeOffen, s);
+    else if (!g.behobenAm || z.behobenAm > g.behobenAm) g.behobenAm = z.behobenAm;
   }
-  const treffer = [...gruppen.values()].map(g => ({ stufe: g.stufe, erkannt: g.erkannt, ...(g.offen || !g.behobenAm ? {} : { behobenAm: g.behobenAm }) }));
+  const treffer = [...gruppen.values()].map(g => (g.stufeOffen
+    ? { stufe: g.stufeOffen, erkannt: g.erkannt }
+    : { stufe: g.stufeAlle!, erkannt: g.erkannt, ...(g.behobenAm ? { behobenAm: g.behobenAm } : {}) }));
   const tagMs = 86_400_000;
   const heute = Math.floor(jetzt / tagMs) * tagMs;
   const erstes = treffer.map(t => Date.parse(t.erkannt)).filter(Number.isFinite).reduce((a, b) => Math.min(a, b), Infinity);

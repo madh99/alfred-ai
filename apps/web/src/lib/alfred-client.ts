@@ -3393,7 +3393,7 @@ export interface SicherheitUebersicht {
 }
 export interface SicherheitTreffer {
   id: string; paket: string; installiert: string; behoben?: string; cvss?: number; vektor?: string; schwere: string; stufe: SicherheitStufe;
-  epss?: number; kev?: string; titel: string; link: string; quellen: string[]; aliase: string[]; erkannt: string; basis: boolean; handlungsbedarf: boolean; frist?: string; akzeptiertBis?: string; akzeptiertGrund?: string;
+  epss?: number; epssPerzentil?: number; kev?: string; titel: string; link: string; quellen: string[]; aliase: string[]; erkannt: string; basis: boolean; handlungsbedarf: boolean; frist?: string; akzeptiertBis?: string; akzeptiertGrund?: string;
 }
 export interface SicherheitDetail {
   komponente: { id?: string; host: string; name: string; art: string; image?: string; version?: string; anwendung?: string; erreichbar: boolean; nichtGeprueft: string[]; zuletzt: string };

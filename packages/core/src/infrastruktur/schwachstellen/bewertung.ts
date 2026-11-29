@@ -21,7 +21,7 @@ export type Stufe = 'kritisch' | 'hoch' | 'mittel' | 'niedrig';
 export const FRIST_H: Record<Stufe, number | undefined> = { kritisch: 48, hoch: 7 * 24, mittel: 30 * 24, niedrig: undefined };
 
 /** `basis`: Paket im Image (Trivy), nicht die Anwendung selbst */
-export interface Treffer extends Advisory { paket: string; installiert: string; epss?: number; kev?: string; stufe: Stufe; erkannt?: string; basis?: boolean; akzeptiertBis?: string }
+export interface Treffer extends Advisory { paket: string; installiert: string; epss?: number; epssPerzentil?: number; kev?: string; stufe: Stufe; erkannt?: string; basis?: boolean; akzeptiertBis?: string }
 
 const EPSS_HOCH = 0.1;
 

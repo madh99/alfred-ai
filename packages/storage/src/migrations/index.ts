@@ -3385,4 +3385,12 @@ export const MIGRATIONS: Migration[] = [
       if (!spalten.has('akzeptiert_grund')) db.exec('ALTER TABLE sicherheit_treffer ADD COLUMN akzeptiert_grund TEXT');
     },
   },
+  {
+    version: 164,
+    description: 'Schwachstellen-Überwachung — EPSS-Perzentil je Treffer für das Detail (SQLite-Spiegel zu PG v168).',
+    up(db) {
+      const spalten = new Set((db.prepare('PRAGMA table_info(sicherheit_treffer)').all() as Array<{ name: string }>).map(s => s.name));
+      if (!spalten.has('epss_perzentil')) db.exec('ALTER TABLE sicherheit_treffer ADD COLUMN epss_perzentil REAL');
+    },
+  },
 ];

@@ -25,6 +25,9 @@ String zeitKurz(String? iso) {
 
 String prozent(num? x) => x == null ? '—' : '${(x * 100).toStringAsFixed(x < 0.1 ? 1 : 0)} %';
 
+/// EPSS mit Perzentil (Anteil aller CVEs mit niedrigerer Wahrscheinlichkeit), z. B. „EPSS 42 % · Perzentil 97“
+String epssText(num? epss, num? perzentil) => 'EPSS ${prozent(epss)}${perzentil == null ? '' : ' · Perzentil ${(perzentil * 100).round()}'}';
+
 class SicherheitAnsicht extends StatefulWidget {
   const SicherheitAnsicht({super.key, required this.json, this.aufAnzahl});
   final JsonAbruf json;
@@ -288,7 +291,7 @@ class _SicherheitDetailState extends State<SicherheitDetail> {
           Text([
             '${x['paket']} ${x['installiert']} → ${x['behoben'] ?? 'kein Fix'}${x['basis'] == true ? ' (Basis-Image)' : ''}',
             if (x['cvss'] != null) 'CVSS ${x['cvss']}',
-            'EPSS ${prozent(x['epss'] as num?)}',
+            epssText(x['epss'] as num?, x['epssPerzentil'] as num?),
             if (x['kev'] != null) 'KEV ${x['kev']}',
             if (x['frist'] != null) 'Frist ${zeitKurz(x['frist'] as String?)}',
             if (x['akzeptiertBis'] != null) 'akzeptiert bis ${datumKurz(x['akzeptiertBis'] as String?)}',

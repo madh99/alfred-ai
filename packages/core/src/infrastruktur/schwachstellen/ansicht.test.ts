@@ -100,6 +100,17 @@ describe('v1982 akzeptieren, Verlauf, Behebungszeit, Change vorschlagen', () => 
     expect(heute).toMatchObject({ kritisch: 1, hoch: 2 });
   });
 
+  it('offene Gruppe zählt nur mit der Stufe ihrer offenen Zeilen (v1983 live: hoch 354 neben 353)', () => {
+    const zeilen: AnsichtTreffer[] = [
+      t('h/a', 'CVE-9', { stufe: 'hoch', paket: 'x', behobenAm: '2026-11-28T10:00:00Z' }), // behobene Zeile war hoch
+      t('h/a', 'CVE-9', { stufe: 'mittel', paket: 'y' }), // offene Zeile nur mittel
+    ];
+    const u = uebersicht([k('h', 'a')], zeilen, new Map(), JETZT);
+    const heute = verlauf(zeilen, JETZT).tage.at(-1)!;
+    expect({ hoch: heute.hoch, mittel: heute.mittel }).toEqual({ hoch: u.offen.hoch, mittel: u.offen.mittel });
+    expect(heute).toMatchObject({ hoch: 0, mittel: 1 });
+  });
+
   it('alsKomponente: nur offene Treffer, Basis aus den Quellen, Annahme bleibt erhalten', () => {
     const komp = alsKomponente(k('h', 'a', { image: 'x:1' }), [
       t('h/a', 'CVE-1', { stufe: 'kritisch', behoben: '2', akzeptiertBis: '2999-01-01T00:00:00Z' }),

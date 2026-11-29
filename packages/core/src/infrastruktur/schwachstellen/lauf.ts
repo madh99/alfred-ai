@@ -5,7 +5,7 @@
  *   danach EPSS und KEV je CVE, Stufe je Treffer. Gleiche Images/Versionen werden je Lauf nur einmal abgefragt.
  * Was nicht geprüft werden konnte, steht mit Grund an der Komponente; Quellenfehler im Ergebnis (nie still).
  */
-import { epss, githubAdvisories, kev, nvdCpe, osv, zusammenfuehren, type Abruf, type Advisory } from './quellen.js';
+import { epss, githubAdvisories, kev, nvdCpe, osv, zusammenfuehren, type Abruf, type Advisory, type EpssWert } from './quellen.js';
 import { leseTrivy } from './trivy.js';
 import { ANWENDUNGEN, imageRepo, laufendeVersion } from './zuordnung.js';
 import { stufe, type Komponente, type Treffer } from './bewertung.js';
@@ -24,7 +24,7 @@ export interface LaufDeps {
   pause?: (ms: number) => Promise<void>;
 }
 
-export interface Vorher { erkannt: string; epss?: number; kev?: string; stufe?: string; akzeptiertBis?: string }
+export interface Vorher { erkannt: string; epss?: number; epssPerzentil?: number; kev?: string; stufe?: string; akzeptiertBis?: string }
 
 export interface LaufErgebnis { komponenten: Komponente[]; fehler: string[]; abfragen: { github: number; nvd: number; osv: number; trivy: number } }
 
@@ -116,7 +116,7 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
   // Fail-closed: ist EPSS oder KEV nicht abrufbar, gelten die zuletzt gespeicherten Werte (nie still herabstufen), und kein Befund wird
   // in diesem Lauf als gelöst gewertet (quellenFehler an jeder Komponente)
   let epFehler = false; let kvFehler = false;
-  const ep = await epss(d.abruf, cves).catch(e => { fehler.push((e as Error).message); epFehler = true; return new Map<string, number>(); });
+  const ep = await epss(d.abruf, cves).catch(e => { fehler.push((e as Error).message); epFehler = true; return new Map<string, EpssWert>(); });
   const kv = await kev(d.abruf).catch(e => { fehler.push((e as Error).message); kvFehler = true; return new Map<string, string>(); });
   for (const k of komponenten) {
     if (epFehler || kvFehler) { k.quellenFehler = true; k.nichtGeprueft.push(`${[epFehler ? 'EPSS' : '', kvFehler ? 'KEV' : ''].filter(Boolean).join(' und ')} nicht abrufbar — zuletzt gespeicherte Werte`); }
@@ -124,9 +124,12 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
     for (const t of k.treffer) {
       const ids = [t.id, ...t.aliase];
       const alt = vor?.get(`${t.id}|${t.paket}`);
-      const e = epFehler ? alt?.epss : ids.map(i => ep.get(i)).find(x => x !== undefined);
+      const neuEp = ids.map(i => ep.get(i)).find(x => x !== undefined);
+      const e = epFehler ? alt?.epss : neuEp?.wert;
+      const p = epFehler ? alt?.epssPerzentil : neuEp?.perzentil;
       const v = kvFehler ? alt?.kev : ids.map(i => kv.get(i)).find(Boolean);
       if (e !== undefined) t.epss = e;
+      if (p !== undefined) t.epssPerzentil = p;
       if (v) t.kev = v;
       t.stufe = stufe(t, k.erreichbar);
       if (alt) { t.erkannt = alt.erkannt; if (alt.akzeptiertBis) t.akzeptiertBis = alt.akzeptiertBis; } // v1982 Annahme des Owners mitnehmen

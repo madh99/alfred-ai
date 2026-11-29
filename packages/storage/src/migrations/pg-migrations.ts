@@ -2691,4 +2691,11 @@ export const PG_MIGRATIONS: PgMigration[] = [
       await db.execute('ALTER TABLE sicherheit_treffer ADD COLUMN IF NOT EXISTS akzeptiert_grund TEXT', []);
     },
   },
+  {
+    version: 168,
+    description: 'Schwachstellen-Überwachung — EPSS-Perzentil je Treffer für das Detail (PG-Spiegel zu SQLite v164).',
+    async up(db) {
+      await db.execute('ALTER TABLE sicherheit_treffer ADD COLUMN IF NOT EXISTS epss_perzentil DOUBLE PRECISION', []);
+    },
+  },
 ];

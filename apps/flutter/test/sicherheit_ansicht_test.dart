@@ -3,6 +3,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:alfred_app/sicherheit_ansicht.dart';
 
 void main() {
+  test('1.91.0: EPSS mit Perzentil, ohne Perzentil wie bisher', () {
+    expect(epssText(0.42, 0.97), 'EPSS 42 % · Perzentil 97');
+    expect(epssText(0.012, null), 'EPSS 1.2 %');
+    expect(epssText(null, null), 'EPSS —');
+  });
+
   testWidgets('1.89.0: Sicherheit zeigt Lage, filtert nach Handlungsbedarf, öffnet das Detail', (t) async {
     final abrufe = <String>[];
     final u = {

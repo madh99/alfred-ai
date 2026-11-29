@@ -92,15 +92,21 @@ export function zusammenfuehren(listen: Advisory[][]): Advisory[] {
   return aus;
 }
 
-/** EPSS je CVE (Wahrscheinlichkeit 0..1), Abruf in Blöcken zu 100 */
-export async function epss(abruf: Abruf, cves: string[]): Promise<Map<string, number>> {
-  const m = new Map<string, number>();
+export interface EpssWert { wert: number; /** Anteil aller CVEs mit niedrigerer Wahrscheinlichkeit, 0..1 */ perzentil?: number }
+
+/** EPSS je CVE (Wahrscheinlichkeit 0..1, dazu das Perzentil), Abruf in Blöcken zu 100 */
+export async function epss(abruf: Abruf, cves: string[]): Promise<Map<string, EpssWert>> {
+  const m = new Map<string, EpssWert>();
   const liste = [...new Set(cves.filter(c => /^CVE-\d{4}-\d+$/.test(c)))];
   for (let i = 0; i < liste.length; i += 100) {
     const r = await abruf(`https://api.first.org/data/v1/epss?cve=${liste.slice(i, i + 100).join(',')}`);
     if (!r.ok) throw new Error(`EPSS: HTTP ${r.status}`);
-    const j = await r.json() as { data?: Array<{ cve: string; epss: string }> };
-    for (const d of j.data ?? []) m.set(d.cve, Number(d.epss));
+    const j = await r.json() as { data?: Array<{ cve: string; epss: string; percentile?: string }> };
+    for (const d of j.data ?? []) {
+      const wert = Number(d.epss); if (!Number.isFinite(wert)) continue;
+      const p = d.percentile === undefined ? NaN : Number(d.percentile);
+      m.set(d.cve, { wert, ...(Number.isFinite(p) && p >= 0 && p <= 1 ? { perzentil: p } : {}) });
+    }
   }
   return m;
 }
