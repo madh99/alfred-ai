@@ -40,19 +40,34 @@ export class EinwandDienst {
   liste(o: string, art: EinwandZiel, id: string): Promise<Einwand[]> { return this.d.repo.liste(o, art, id); }
 
   /** Antworten auf alle offenen Einwände prüfen (Pflicht); liefert Fehler oder die zu speichernden Antworten. */
-  async pruefeAntworten(o: string, art: EinwandZiel, id: string, roh: unknown): Promise<{ fehler: string[]; antworten: Antwort[] }> {
+  /**
+   * Antworten auf die offenen Einwände prüfen. Streng (Standard): jeder offene Einwand braucht eine Antwort.
+   * v1985 `teilweise` (change_aendern): fehlende Antworten sind kein Fehler, sie bleiben in `offenNach` — die Sperre sitzt
+   * in freigabe_anfragen. Gegebene, aber unvollständige Antworten und Antworten auf unbekannte Einwände bleiben Fehler.
+   */
+  async pruefeAntworten(o: string, art: EinwandZiel, id: string, roh: unknown, opt: { teilweise?: boolean } = {}): Promise<{ fehler: string[]; antworten: Antwort[]; offenNach: Einwand[] }> {
     const offen = await this.offen(o, art, id);
-    if (!offen.length) return { fehler: [], antworten: [] };
     const liste = (Array.isArray(roh) ? roh : []).map(a => (a ?? {}) as Record<string, unknown>);
-    const fehler: string[] = []; const antworten: Antwort[] = [];
+    const passt = (x: Record<string, unknown>, e: Einwand) => typeof x.einwand === 'string' && (x.einwand === e.id || (x.einwand.length >= 6 && e.id.startsWith(x.einwand)));
+    const fehler: string[] = []; const antworten: Antwort[] = []; const offenNach: Einwand[] = [];
+    if (opt.teilweise) {
+      for (const x of liste) if (!offen.some(e => passt(x, e))) fehler.push(`Antwort auf Einwand „${String(x.einwand ?? '').slice(0, 12)}“: kein offener Einwand mit dieser ID (offen: ${offen.map(e => e.id.slice(0, 8)).join(', ') || 'keiner'})`);
+    }
+    if (!offen.length) return { fehler, antworten, offenNach };
     for (const e of offen) {
-      const a = liste.find(x => typeof x.einwand === 'string' && (x.einwand === e.id || (x.einwand.length >= 6 && e.id.startsWith(x.einwand))));
+      const a = liste.find(x => passt(x, e));
+      if (!a && opt.teilweise) { offenNach.push(e); continue; }
       const artA = a?.art === 'umgesetzt' || a?.art === 'abgelehnt' ? a.art : undefined;
       const text = typeof a?.text === 'string' ? a.text.trim() : '';
       if (!a || !artA || text.length < 5) { fehler.push(`Einwand ${e.id.slice(0, 8)} (${e.bezug}: „${e.text.slice(0, 80)}“) ist nicht beantwortet — antworten: [{einwand, art umgesetzt|abgelehnt, text}]`); continue; }
       antworten.push({ einwand: e.id, art: artA, text });
     }
-    return { fehler, antworten };
+    return { fehler, antworten, offenNach };
+  }
+
+  /** v1985 — Kurzzeile der noch offenen Einwände für Hinweise */
+  static offenText(offen: Einwand[]): string {
+    return `Noch ${offen.length} ${offen.length === 1 ? 'Einwand' : 'Einwände'} offen — vor freigabe_anfragen beantworten: ${offen.map(e => `${e.id.slice(0, 8)} (${e.bezug}: „${e.text.slice(0, 60)}“)`).join('; ')}`;
   }
 
   async speichereAntworten(o: string, antworten: Antwort[]): Promise<void> {

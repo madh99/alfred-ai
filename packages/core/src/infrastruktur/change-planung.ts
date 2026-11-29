@@ -7,6 +7,7 @@ import type { CmdbChangeRequest } from '@alfred/types';
 import type { ChangeSchrittDaten } from '@alfred/storage';
 import { changeFingerabdruck, freigabeText, plaeneAusSchritten, pruefeChangePlan, schrittText, pruefText, zyklus, type Auswirkung, type ChangePlan, type ChangeSchritt, type PruefKontext } from './change-schritte.js';
 import { gegenpruefungAusloeser, vermerkText, grenzeText, MAX_GEGENPRUEFUNGEN, ULTRA_QUELLE, type UltraBefund, type GegenpruefungVermerk } from './ultra-gegenpruefung.js'; // Spec Stufe ultra U2.2
+import { EinwandDienst } from './einwand.js'; // v1985 offenText
 
 export interface ChangeSpeicher {
   liste(owner: string): Promise<CmdbChangeRequest[]>;
@@ -38,6 +39,21 @@ export const FREIGABE_FRAGE_GUELTIG_MS = 24 * 3_600_000;
  * Auch eine angelegte Sicherung ist Wirkung — dann geht es nach der Korrektur am Haltepunkt weiter.
  */
 const WIRKUNG = new Set(['aendern', 'loeschen', 'sicherung']);
+
+/**
+ * v1661/v1685 — ein angehaltener (oder beim Owner-Schritt wartender) Change, der schon gewirkt hat, ist nur ab dem Haltepunkt
+ * korrigierbar; die Schritte davor übernimmt der Server unverändert. v1985: als eigene Funktion, damit change_zeigen es vorab nennt.
+ */
+export function korrekturAbVon(c: Pick<CmdbChangeRequest, 'status' | 'lauf' | 'schritte'>): number | undefined {
+  const l = c.lauf as { phase?: string; schritt?: number; ergebnisse?: Array<{ nr: number; ok?: boolean; aktionOk?: boolean; teilweise?: boolean }> } | undefined;
+  if (c.status !== 'in_progress' || (l?.phase !== 'angehalten' && l?.phase !== 'wartet_owner') || typeof l.schritt !== 'number') return undefined;
+  const schritte = (c.schritte ?? []) as ChangeSchritt[];
+  const hatGewirkt = (l.ergebnisse ?? []).some(x => (x.ok || x.aktionOk || x.teilweise) && schritte.some(s => s.nr === x.nr && WIRKUNG.has(s.einordnung ?? '')));
+  return hatGewirkt ? l.schritt : undefined;
+}
+
+/** Schlüssel sortiert — Vergleich eines Schritts unabhängig von der Reihenfolge der Felder */
+const stabil = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b))) : x));
 const hash = (nonce: string) => createHash('sha256').update(nonce).digest('hex');
 export interface ChangeDeps {
   itsm: ChangeSpeicher;
@@ -287,22 +303,29 @@ export class ChangePlanung {
   async aendern(owner: string, id: string, roh: unknown, antwortenRoh?: unknown): Promise<{ ok: true; change: CmdbChangeRequest; freigabeVerfallen: boolean; hinweis?: string } | { ok: false; fehler: string[] }> {
     const alt = await this.finde(owner, id);
     if (!alt?.schritte?.length) return { ok: false, fehler: [`Change ${id} nicht gefunden oder ohne Schritte`] };
-    const ew = this.d.einwand ? await this.d.einwand.pruefeAntworten(owner, 'change', alt.id, antwortenRoh) : { fehler: [], antworten: [] };
+    // v1985 — Antworten stückweise (Owner-Notiz 28.11.: „verlangt bei jedem Aufruf alle Einwand-Antworten“); offene sperren freigabe_anfragen
+    const ew = this.d.einwand ? await this.d.einwand.pruefeAntworten(owner, 'change', alt.id, antwortenRoh, { teilweise: true }) : { fehler: [], antworten: [], offenNach: [] };
     if (ew.fehler.length) return { ok: false, fehler: ew.fehler };
     const ctx = await this.kontext(owner);
     ctx.changes = ctx.changes.filter(c => c.id !== alt.id);
     // v1661 — Realfall 25.10. (0cd5c0a4 Schritt 8: falscher Image-Vergleich, Schritte 1–7 hatten schon gewirkt): ein angehaltener Change MIT
     // Wirkung ist ab dem Haltepunkt korrigierbar. Die schon gelaufenen Schritte übernimmt der Server unverändert aus dem gespeicherten Plan,
     // der Lauf mit seinen Ergebnissen bleibt; die Freigabe verfällt, nach dem neuen Ja geht es am Haltepunkt weiter.
-    const lauf0 = alt.lauf as { phase?: string; schritt?: number; ergebnisse?: Array<{ nr: number; ok?: boolean; aktionOk?: boolean; teilweise?: boolean }> } | undefined;
-    const hatGewirkt = (lauf0?.ergebnisse ?? []).some(x => (x.ok || x.aktionOk || x.teilweise) && ((alt.schritte ?? []) as ChangeSchritt[]).some(s => s.nr === x.nr && WIRKUNG.has(s.einordnung ?? '')));
     // v1685 — auch bei wartendem Owner-Schritt (dessen Frage verfällt; der Repository-Teil setzt den Lauf auf angehalten)
-    const korrekturAb = alt.status === 'in_progress' && (lauf0?.phase === 'angehalten' || lauf0?.phase === 'wartet_owner') && hatGewirkt && typeof lauf0.schritt === 'number' ? lauf0.schritt : undefined;
+    const korrekturAb = korrekturAbVon(alt);
+    let verworfen: number[] = [];
     if (korrekturAb !== undefined) {
       const r = (typeof roh === 'string' ? (() => { try { return JSON.parse(roh) as Record<string, unknown>; } catch { return undefined; } })() : roh as Record<string, unknown> | undefined) ?? {};
       const neue = Array.isArray(r.schritte) ? r.schritte : [];
       if (neue.length < korrekturAb) return { ok: false, fehler: [`Change ${alt.id.slice(0, 8)} ist bei Schritt ${korrekturAb} angehalten und hat schon gewirkt — nur ab Schritt ${korrekturAb} änderbar; die vollständige Schrittliste mit gleicher Nummerierung senden`] };
       const gelaufen = [...((alt.schritte ?? []) as ChangeSchritt[])].filter(s => s.nr < korrekturAb).sort((a, b) => a.nr - b.nr);
+      // v1985 — Owner-Notiz 28.11.: Änderungen an schon gelaufenen Schritten fielen still weg; jetzt benannt. Verglichen werden nur Felder,
+      // die gesendet UND gespeichert sind (Feldreihenfolge egal) — der Server normalisiert manche weg (z. B. rueckweg einer Sicherung)
+      verworfen = gelaufen.filter((g, i) => {
+        const n = neue[i] as Record<string, unknown> | undefined; if (!n || typeof n !== 'object') return false;
+        const alt = g as unknown as Record<string, unknown>;
+        return Object.keys(n).filter(k => k !== 'nr' && n[k] !== undefined && alt[k] !== undefined).some(k => stabil(n[k]) !== stabil(alt[k]));
+      }).map(g => g.nr);
       roh = { ...r, schritte: [...gelaufen, ...neue.slice(korrekturAb - 1)] };
     }
     // V3 Fix 1 (C-1) — Neu planen bindet an den JETZIGEN Stand der Vorgänger, auf deren Schritte verwiesen wird
@@ -331,8 +354,29 @@ export class ChangePlanung {
     const abhaengige = neu.fingerabdruck !== alt.fingerabdruck
       ? ctx.changes.filter(c => !ENDE.has(c.status) && JSON.stringify(c.schritte ?? []).includes(`change:${alt.id}.`)).map(c => c.id.slice(0, 8))
       : [];
-    const hinweis = abhaengige.length ? `Abhängige Changes ${abhaengige.join(', ')} verweisen auf Schritte dieses Changes — sie halten an, bis sie neu geplant sind (change_aendern).` : undefined;
+    const hinweise = [
+      ...(abhaengige.length ? [`Abhängige Changes ${abhaengige.join(', ')} verweisen auf Schritte dieses Changes — sie halten an, bis sie neu geplant sind (change_aendern).`] : []),
+      ...(ew.offenNach.length ? [EinwandDienst.offenText(ew.offenNach)] : []),
+      ...(verworfen.length ? [`Änderungen an Schritt ${verworfen.join(', ')} NICHT übernommen — schon gelaufen (Haltepunkt Schritt ${korrekturAb}). Was dort fehlt, als Schritt ab ${korrekturAb} einplanen (schritte_einfuegen).`] : []),
+    ];
+    const hinweis = hinweise.length ? hinweise.join('\n') : undefined;
     return { ok: true, change: neu, freigabeVerfallen: verfallen, ...(hinweis ? { hinweis } : {}) };
+  }
+
+  /**
+   * v1985 — nur Einwände beantworten, ohne den Plan zu ändern (z. B. „abgelehnt“ mit Begründung, oder „umgesetzt“ nach einer
+   * früheren Schritt-Änderung). Plan, Fingerabdruck und Freigabe bleiben unberührt; die Antworten erscheinen in der Freigabe-Frage.
+   */
+  async beantworten(owner: string, id: string, antwortenRoh: unknown): Promise<{ ok: true; gespeichert: number; offen: number; hinweis?: string } | { ok: false; fehler: string[] }> {
+    const alt = await this.finde(owner, id);
+    if (!alt) return { ok: false, fehler: [`Change ${id} nicht gefunden`] };
+    if (!this.d.einwand) return { ok: false, fehler: ['Einwände nicht verfügbar'] };
+    if (!Array.isArray(antwortenRoh) || !antwortenRoh.length) return { ok: false, fehler: ['antworten fehlen: [{einwand, art umgesetzt|abgelehnt, text}]'] };
+    const ew = await this.d.einwand.pruefeAntworten(owner, 'change', alt.id, antwortenRoh, { teilweise: true });
+    if (ew.fehler.length) return { ok: false, fehler: ew.fehler };
+    await this.d.einwand.speichereAntworten(owner, ew.antworten);
+    this.d.protokoll?.('I3 Einwände beantwortet', { id: alt.id, gespeichert: ew.antworten.length, offen: ew.offenNach.length });
+    return { ok: true, gespeichert: ew.antworten.length, offen: ew.offenNach.length, ...(ew.offenNach.length ? { hinweis: EinwandDienst.offenText(ew.offenNach) } : {}) };
   }
 
   liste(owner: string): Promise<CmdbChangeRequest[]> { return this.d.itsm.liste(owner); }
@@ -539,6 +583,9 @@ export function changeAnzeige(c: CmdbChangeRequest): string {
   if (c.pruefung?.hinweise.length) z.push('', '**Hinweise:**', ...c.pruefung.hinweise.map(x => `- ${x}`));
   const l = c.lauf as { phase?: string; schritt?: number; grund?: string; ergebnisse?: Array<{ nr: number; ok: boolean; fehler?: string; pruefung?: { text: string } }> } | undefined;
   if (l?.phase) z.push('', `**Lauf:** ${l.phase}${l.schritt ? `, Schritt ${l.schritt}` : ''}${l.grund ? ` — ${l.grund}` : ''}`, ...(l.ergebnisse ?? []).map(e => `- ${e.ok ? '✓' : '✗'} Schritt ${e.nr}${e.pruefung ? `: ${e.pruefung.text}` : ''}${e.fehler ? ` — ${e.fehler}` : ''}`));
+  // v1985 — vorab sagen, was am Haltepunkt änderbar ist (Owner-Notiz 28.11.)
+  const ab = korrekturAbVon(c);
+  if (ab !== undefined) z.push('', `**Korrektur:** nur ab Schritt ${ab} änderbar${ab > 1 ? ` — Schritte 1–${ab - 1} sind gelaufen und bleiben unverändert; Fehlendes als neuen Schritt ab ${ab} einfügen` : ''}.`);
   if (c.result && ['completed', 'failed', 'rolled_back', 'cancelled'].includes(c.status)) z.push('', '**Bericht:**', c.result);
   return z.filter(x => x !== undefined).join('\n').replace(/\n{3,}/g, '\n\n');
 }

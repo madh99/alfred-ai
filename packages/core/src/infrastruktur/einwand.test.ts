@@ -42,6 +42,18 @@ describe('Einwand', () => {
     expect(db.map(x => x.status)).toEqual(['erledigt', 'erledigt']);
     expect((await d.pruefeAntworten('o', 'change', 'c1', undefined)).fehler).toEqual([]);
   });
+  it('v1985 teilweise: eine von zwei Antworten → gespeichert, der Rest bleibt offen; unbekannte ID ist ein Fehler', async () => {
+    const { d } = dienst();
+    await d.erfasse('o', { zielArt: 'change', zielId: 'c1', bezug: 'Schritt 4', text: 'nicht während der Bürozeit', quelle: 'chat' });
+    await d.erfasse('o', { zielArt: 'change', zielId: 'c1', text: 'Rückweg fehlt beim DNS', quelle: 'web' });
+    const halb = await d.pruefeAntworten('o', 'change', 'c1', [{ einwand: 'e1-0000', art: 'umgesetzt', text: 'Wartungsfenster nachts gesetzt' }], { teilweise: true });
+    expect(halb.fehler).toEqual([]);
+    expect(halb.antworten.map(a => a.einwand)).toEqual(['e1-0000']);
+    expect(halb.offenNach.map(e => e.text)).toEqual(['Rückweg fehlt beim DNS']);
+    expect(EinwandDienst.offenText(halb.offenNach)).toContain('Noch 1 Einwand offen');
+    const falsch = await d.pruefeAntworten('o', 'change', 'c1', [{ einwand: 'zzzzzzzz', art: 'umgesetzt', text: 'passt nirgends' }], { teilweise: true });
+    expect(falsch.fehler[0]).toContain('kein offener Einwand mit dieser ID');
+  });
   it('Grund aus „nein, weil …“', () => {
     expect(neinGrund('nein')).toBeUndefined();
     expect(neinGrund('Nein, weil Schritt 4 zu früh ist')).toBe('Schritt 4 zu früh ist');

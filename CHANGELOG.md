@@ -5,6 +5,12 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — Changes stückweise korrigieren, Haltepunkt vorab sichtbar, keine stumme Leerantwort (v1985)
+
+- **Einwände stückweise beantworten:** `change_aendern` verlangte bei jedem Aufruf eine Antwort auf alle offenen Einwände (des Owners und der Gegenprüfung). Jetzt sind Antworten auch einzeln möglich, mit oder ohne Plan-Änderung. Ohne Plan bleiben Fingerabdruck und Freigabe unverändert. Noch offene Einwände stehen im Ergebnis; `freigabe_anfragen` sperrt weiterhin, bis alle beantwortet sind. Unvollständige Antworten und Antworten auf unbekannte Einwände bleiben Fehler. Bei Architektur-Vorschlägen bleibt es bei „alle auf einmal“.
+- **Haltepunkt:** Bei einem angehaltenen Change, der schon gewirkt hat, übernimmt der Server die gelaufenen Schritte unverändert. Änderungen daran fielen bisher still weg. Jetzt nennt das Ergebnis die betroffenen Schritte („NICHT übernommen — schon gelaufen“), und `change_zeigen` sagt vorab, ab welchem Schritt der Change korrigierbar ist.
+- **Ausgabelimit:** Blieb die Schlussantwort auch nach der Wiederholung mit größerem Limit leer, liefen die Fortsetzungen wieder mit dem Standardlimit und endeten sicher in „(no response)“. Sie nutzen jetzt das größere Limit. Bleibt die Antwort dennoch leer, nennt Alfred statt „(no response)“, was in dieser Runde schon ausgeführt wurde.
+
 ### Added — EPSS-Perzentil im Detail; Verlauf „hoch“ wie die Kennzahl (v1984, App 1.91.0)
 
 - **EPSS-Perzentil:** Der Lauf übernimmt neben der EPSS-Wahrscheinlichkeit das Perzentil von FIRST (Anteil aller CVEs mit niedrigerer Wahrscheinlichkeit) und speichert es je Treffer (neue Spalte `epss_perzentil`, PG v168, SQLite v164). Ist EPSS nicht abrufbar, gilt wie beim Wert das zuletzt gespeicherte Perzentil. Web und App zeigen es im Detail neben EPSS („EPSS 42 % · Perzentil 97“); bestehende Treffer erhalten es mit dem nächsten Lauf.

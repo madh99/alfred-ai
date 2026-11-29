@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { CmdbChangeRequest } from '@alfred/types';
 import type { ChangeSchrittDaten } from '@alfred/storage';
 import { aktionsArt, changeFingerabdruck, plaeneAusSchritten, pruefeChangePlan, zyklus, type PruefKontext, type ChangeSchritt } from './change-schritte.js';
-import { ChangePlanung, planAusChange, vorgaengerAbdruckVon, FREIGABE_FRAGE_GUELTIG_MS, freigabeMoeglich } from './change-planung.js';
+import { ChangePlanung, planAusChange, vorgaengerAbdruckVon, FREIGABE_FRAGE_GUELTIG_MS, freigabeMoeglich, korrekturAbVon, changeAnzeige } from './change-planung.js';
 
 // I3 — Changes mit Schritten: Prüfung beim Anlegen, Fingerabdruck, Paket, Owner-Freigabe
 const skill = (name: string, aktionen: string[], props: Record<string, { type?: string }> = {}, pruefe?: (i: Record<string, unknown>) => string | undefined) =>
@@ -185,6 +185,13 @@ describe('v1644 angehaltenen Change ohne Wirkung neu planen (Realfall 5d960660)'
     expect((e.schritte as ChangeSchritt[])[0]!.titel).toBe('Zustand lesen');
     expect((e.schritte as ChangeSchritt[])[2]!.rueckweg).toEqual({ keiner: 'Probe-Snapshot, korrigierter Grund' });
     if (r2.ok) expect(r2.freigabeVerfallen).toBe(true);
+    // v1985 — verworfene Änderung am gelaufenen Schritt 1 wird benannt (nicht Schritt 2: unverändert gesendet)
+    if (r2.ok) expect(r2.hinweis).toContain('Änderungen an Schritt 1 NICHT übernommen');
+    if (r2.ok) expect(r2.hinweis).not.toContain('Schritt 1, 2');
+    // v1985 — change_zeigen nennt den Haltepunkt vorab
+    const vorab = { ...e, status: 'in_progress' as const, lauf: { phase: 'angehalten', schritt: 3, ergebnisse: [{ nr: 3, ok: false, aktionOk: true }] } };
+    expect(korrekturAbVon(vorab)).toBe(3);
+    expect(changeAnzeige(vorab)).toContain('**Korrektur:** nur ab Schritt 3 änderbar — Schritte 1–2 sind gelaufen');
     const kurz = snapshotChange(); kurz.schritte = kurz.schritte.slice(0, 2);
     Object.assign(it3.db.get(d.id)!, { status: 'in_progress', lauf: { phase: 'angehalten', schritt: 3, ergebnisse: [{ nr: 3, ok: false, aktionOk: true }] } });
     const r3 = await pl.aendern('o', d.id, kurz);

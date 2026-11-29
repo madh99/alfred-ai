@@ -123,6 +123,21 @@ export function abgeschnittenGroesseresLimit(modellMax: number | undefined): num
   // v1935 — 48.000 statt 16.384: Realfall 23.11. (Fable 5.2 verbrauchte auch 16.384 im Denken); große Limits streamt der Provider seit v1934
   return Math.max(1024, Math.min(48_000, modellMax && modellMax > 0 ? modellMax : 48_000));
 }
+/**
+ * v1985 — Ersatz für „(no response)“ (Owner-Notiz 28.11.: Ausgabelimit-Pfad endete still trotz Kosten). Nennt, was in dieser Runde
+ * schon gelaufen ist, damit der Owner sieht, welche Arbeit getan wurde und dass nur die Schlussantwort fehlt.
+ */
+export function leereAntwortText(werkzeuge: Array<{ name: string; input?: unknown }>, amAusgabelimit: boolean): string {
+  if (!werkzeuge.length && !amAusgabelimit) return '(no response)';
+  const je = new Map<string, number>();
+  for (const w of werkzeuge) {
+    const aktion = w.input && typeof w.input === 'object' && typeof (w.input as { action?: unknown }).action === 'string' ? `.${(w.input as { action: string }).action}` : '';
+    const k = `${w.name}${aktion}`; je.set(k, (je.get(k) ?? 0) + 1);
+  }
+  const liste = [...je].map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)).join(', ');
+  const grund = amAusgabelimit ? 'Die Schlussantwort ist am Ausgabelimit des Modells leer geblieben (auch mit größerem Limit).' : 'Das Modell hat keine Schlussantwort geliefert.';
+  return `⚠️ ${grund}${liste ? ` Bereits ausgeführt: ${liste}.` : ' Es wurde nichts ausgeführt.'} Frag nach dem Stand oder teile den Auftrag in kleinere Schritte.`;
+}
 const TOKEN_BUDGET_RATIO = 0.85; // Use at most 85% of input window for context
 
 /**
@@ -1696,6 +1711,7 @@ export class MessagePipeline {
       // v1099 (Etappe 2) — Responses-API-Kontinuität innerhalb der Tool-Schleife
       let previousResponseId: string | undefined;
       let abgeschnittenRunden = 0; // v1650
+      let amAusgabelimit = false; let groesseresLimit: number | undefined; // v1985
       const pendingAttachments: SkillResultAttachment[] = [];
       const usedSkillNames = new Set<string>();
       const accumulatedToolCalls: ToolCall[] = [];
@@ -1804,8 +1820,10 @@ export class MessagePipeline {
         // Text-Fortsetzung schickte dreimal dieselbe Anfrage mit demselben Limit, am Ende „(no response)“. Jetzt: einmal dieselbe
         // Anfrage mit größerem Limit; ein danach abgeschnittener Werkzeugaufruf geht ohne erneute Vergrößerung in den v1650-Pfad.
         let schonVergroessert = false;
+        if (response.stopReason === 'max_tokens') amAusgabelimit = true; // v1985
         if (response.stopReason === 'max_tokens' && !response.toolCalls?.length && !(response.content ?? '').trim()) {
           const groesser = abgeschnittenGroesseresLimit(this.llm.getContextWindow().maxOutputTokens);
+          groesseresLimit = groesser; // v1985 — gilt auch für die Fortsetzungen unten
           this.logger.warn({ groesser, outputTokens: response.usage?.outputTokens }, 'v1674 leere Antwort am Ausgabelimit — Wiederholung mit größerem Limit');
           onProgress?.({ kind: 'status', text: 'Antwort am Ausgabelimit – Wiederholung mit größerem Limit (kann Minuten dauern)' }); // v1975
           try {
@@ -1872,6 +1890,9 @@ export class MessagePipeline {
                   system,
                   tools: tools && tools.length > 0 ? tools : undefined,
                   tier: message.metadata?.tier,
+                  // v1985 — blieb schon die vergrößerte Wiederholung leer (Denken verbraucht das Limit), scheitert jede Fortsetzung
+                  // mit dem Standardlimit sicher; ohne bisherigen Text deshalb mit dem größeren Limit
+                  ...(!fullText && groesseresLimit ? { maxTokens: groesseresLimit } : {}),
                 });
                 totalInputTokens += response.usage?.inputTokens ?? 0;
                 totalOutputTokens += response.usage?.outputTokens ?? 0;
@@ -2021,7 +2042,7 @@ export class MessagePipeline {
           }
         }
       }
-      if (!responseText) responseText = '(no response)';
+      if (!responseText) { responseText = leereAntwortText(accumulatedToolCalls, amAusgabelimit); if (responseText !== '(no response)') this.logger.warn({ amAusgabelimit, werkzeuge: accumulatedToolCalls.length }, 'v1985 leere Schlussantwort — Ersatztext mit gelaufenen Werkzeugen'); }
       // v1449 — geplante Aufgaben: längere Textblöcke früherer Runden mitliefern (Realfall 14.10. 19:30: Bericht in Runde 1 neben
       // einem Werkzeugaufruf, Schluss nur „Notiz gespeichert“ — geliefert wurde nur der Schluss)
       // v1450 — Realfall 14.10. 22:27: die Fortsetzung nach einer Freigabe ist auch „scheduled“, lädt aber den Verlauf; die Schleife über

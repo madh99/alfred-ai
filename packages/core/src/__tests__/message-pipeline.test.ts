@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { MessagePipeline } from '../message-pipeline.js';
+import { MessagePipeline, leereAntwortText } from '../message-pipeline.js';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -225,6 +225,33 @@ describe('MessagePipeline', () => {
     expect(mockLLM.complete.mock.calls[1][0].maxTokens).toBeGreaterThan(0);
     expect(mockLLM.complete.mock.calls[1][0].messages).toEqual(mockLLM.complete.mock.calls[0][0].messages); // dieselbe Anfrage, kein „kürzer“-Zusatz
     expect(sandbox.execute.mock.calls.filter((c: any[]) => !(c[1] as Record<string, unknown>)?.action)).toHaveLength(1);
+  });
+
+  it('v1985 Schlussantwort bleibt am Ausgabelimit leer: Fortsetzungen mit größerem Limit, Ersatztext nennt die gelaufenen Werkzeuge', async () => {
+    const leer = { content: '', usage: { inputTokens: 1, outputTokens: 48000 }, stopReason: 'max_tokens' };
+    mockLLM.complete.mockResolvedValueOnce({ content: '', toolCalls: [{ id: 'tc1', name: 'calculator', input: { action: 'rechnen', expression: '2+2' } }], usage: { inputTokens: 1, outputTokens: 10 }, stopReason: 'tool_use' });
+    mockLLM.complete.mockResolvedValue(leer);
+    const skill = { metadata: { name: 'calculator', description: 'Calculator', riskLevel: 'read' as const, version: '1.0.0', inputSchema: { type: 'object', properties: {} } }, execute: vi.fn() };
+    const sandbox = { execute: vi.fn().mockResolvedValue({ success: true, data: 4, display: '4' }) };
+    const pipeline = new MessagePipeline({
+      llm: mockLLM as any, conversationManager: mockConversationManager as any, users: mockUsers as any, logger: mockLogger as any,
+      skillRegistry: { get: vi.fn(() => skill), getAll: vi.fn(() => [skill]), has: vi.fn(), toToolDefinitions: vi.fn() } as any,
+      skillSandbox: sandbox as any,
+    });
+    const result = await pipeline.process(makeMessage());
+    expect(result.text).not.toBe('(no response)');
+    expect(result.text).toContain('am Ausgabelimit des Modells leer geblieben');
+    expect(result.text).toContain('Bereits ausgeführt: calculator.rechnen');
+    const aufrufe = mockLLM.complete.mock.calls.map((c: any[]) => c[0].maxTokens);
+    // Aufruf 0 Werkzeug, 1 leer, 2 vergrößerte Wiederholung, danach die Fortsetzungen — alle mit dem größeren Limit
+    expect(aufrufe.length).toBeGreaterThanOrEqual(4);
+    expect(aufrufe.slice(2).every((x: unknown) => typeof x === 'number' && x === aufrufe[2])).toBe(true);
+  });
+
+  it('v1985 leereAntwortText: ohne Werkzeuge und ohne Limit bleibt „(no response)“', () => {
+    expect(leereAntwortText([], false)).toBe('(no response)');
+    expect(leereAntwortText([{ name: 'infrastruktur', input: { action: 'change_zeigen' } }, { name: 'infrastruktur', input: { action: 'change_zeigen' } }], false)).toContain('infrastruktur.change_zeigen ×2');
+    expect(leereAntwortText([], true)).toContain('Es wurde nichts ausgeführt');
   });
 
   it('v1674 Fortsetzung liefert einen Werkzeugaufruf → wird ausgeführt', async () => {

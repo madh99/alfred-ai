@@ -82,10 +82,21 @@ describe('Spec Stufe ultra U2.2 — Gegenprüfung in freigabe_anfragen', () => {
     expect(a.fragen).toHaveLength(0);
     expect(a.db.get(id)!.status).toBe('draft');
     expect(a.einwaende[0]).toMatchObject({ quelle: 'ultra', bezug: 'Schritt 2', status: 'offen' });
-    // ohne Antwort nicht änderbar
-    expect((await a.pl.aendern('o', id, planAusChange(a.db.get(id)!))).ok).toBe(false);
-    const ae = await a.pl.aendern('o', id, planAusChange(a.db.get(id)!), [{ einwand: a.einwaende[0]!.id, art: 'abgelehnt', text: 'list_vms zeigt den Snapshot-Namen, reicht als Beleg' }]);
-    expect(ae.ok).toBe(true);
+    // v1985 — ohne Antwort änderbar, der offene Einwand steht im Hinweis und sperrt freigabe_anfragen
+    const ae0 = await a.pl.aendern('o', id, planAusChange(a.db.get(id)!));
+    expect(ae0.ok).toBe(true);
+    if (ae0.ok) expect(ae0.hinweis).toContain('Noch 1 Einwand offen');
+    const fOffen = await a.pl.freigabeAnfragen('o', [id]);
+    expect(fOffen.ok).toBe(false);
+    if (!fOffen.ok) expect(fOffen.fehler.join('\n')).toContain('offene Einwände');
+    // unvollständige Antwort und Antwort auf einen unbekannten Einwand bleiben Fehler
+    expect((await a.pl.beantworten('o', id, [{ einwand: a.einwaende[0]!.id, art: 'abgelehnt', text: 'x' }])).ok).toBe(false);
+    expect((await a.pl.beantworten('o', id, [{ einwand: 'ffffffff-0000', art: 'abgelehnt', text: 'gibt es nicht' }])).ok).toBe(false);
+    // nur antworten, Plan bleibt
+    const abdruck = a.db.get(id)!.fingerabdruck;
+    const ae = await a.pl.beantworten('o', id, [{ einwand: a.einwaende[0]!.id, art: 'abgelehnt', text: 'list_vms zeigt den Snapshot-Namen, reicht als Beleg' }]);
+    expect(ae).toMatchObject({ ok: true, gespeichert: 1, offen: 0 });
+    expect(a.db.get(id)!.fingerabdruck).toBe(abdruck);
     const f2 = await a.pl.freigabeAnfragen('o', [id]);
     expect(f2.ok).toBe(true);
     expect(a.aufrufe()).toBe(1); // einmal je Change

@@ -226,7 +226,7 @@ export class InfrastrukturSkill extends Skill {
         zweck: { type: 'string', description: 'tresor_erzeugen: wofür' },
         text: { type: 'string', description: 'einwand: der Einwand des Owners' },
         aenderungen: { type: 'object', description: 'architektur_vorschlagen OHNE architektur: neue Fassung = gespeicherte Fassung + diese Änderungen — firewall_hinzu [{von,nach,protokoll,ports,begruendung}], firewall_entfernen [{von,nach,protokoll,ports}], einheit_verschieben [{einheit, nach_gruppe}], sonst oberste Felder ersetzen (z. B. zusammenfassung, offeneEntscheidungen). Für kleine Überarbeitungen immer so statt die ganze Architektur neu zu senden.' },
-        antworten: { type: 'array', description: 'change_aendern/architektur_vorschlagen: Antwort auf jeden offenen Einwand', items: { type: 'object', properties: { einwand: { type: 'string' }, art: { type: 'string', enum: ['umgesetzt', 'abgelehnt'] }, text: { type: 'string' } } } },
+        antworten: { type: 'array', description: 'architektur_vorschlagen: Antwort auf jeden offenen Einwand. change_aendern: Antworten auch stückweise und auch ohne Plan-Änderung (nur antworten); offene Einwände sperren erst freigabe_anfragen', items: { type: 'object', properties: { einwand: { type: 'string' }, art: { type: 'string', enum: ['umgesetzt', 'abgelehnt'] }, text: { type: 'string' } } } },
         name: { type: 'string', description: 'fenster_anlegen/sperre_anlegen/benachrichtigung_anlegen: Bezeichnung' },
         regel: { type: 'object', description: 'Fenster/Sperre', properties: { art: { type: 'string', enum: ['einmalig', 'woechentlich'] }, von: { type: 'string' }, bis: { type: 'string' }, tage: { type: 'array', items: { type: 'number' } } } },
         fuer: { type: 'array', items: { type: 'string' }, description: 'Asset-Namen/IDs; leer = global' },
@@ -550,6 +550,12 @@ export class InfrastrukturSkill extends Skill {
       return { success: true, data: c, display: anzeige.length > 11_000 ? `${anzeige}\n\n[Hinweis: lange Übersicht — einzelne Schritte vollständig mit change_zeigen nur_schritte=[nr…]]` : anzeige };
     }
     if (action === 'change_aendern') {
+      // v1985 — nur antworten (kein Plan, keine Schritt-Änderung): Einwände beantworten, Plan und Freigabe bleiben
+      if (input.plan === undefined && input.schritte_ersetzen === undefined && input.schritte_einfuegen === undefined && input.text_ersetzen === undefined && input.geplant_ab === undefined && input.antworten !== undefined) {
+        const r = await ch.beantworten(owner, String(input.change ?? ''), input.antworten);
+        if (!r.ok) return { success: false, error: `Antworten nicht gespeichert:\n${r.fehler.map(x => `- ${x}`).join('\n')}` };
+        return { success: true, data: { gespeichert: r.gespeichert, offen: r.offen }, display: `${r.gespeichert} ${r.gespeichert === 1 ? 'Antwort' : 'Antworten'} gespeichert, Plan unverändert.${r.hinweis ? `\n⚠️ ${r.hinweis}` : ' Alle Einwände beantwortet — freigabe_anfragen ist möglich.'}` };
+      }
       let plan: unknown = typeof input.plan === 'string' ? (() => { try { return JSON.parse(input.plan as string); } catch { return {}; } })() : input.plan;
       // v1680 — gezielte Schritt-Änderungen statt vollständigem Plan
       // v1701 — Realfall 28.10. (I9 umterminieren): geplant_ab allein ändern ging nur mit vollständigem Plan
