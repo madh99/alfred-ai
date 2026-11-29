@@ -287,6 +287,16 @@ describe('Fail-closed bei Quellenausfällen', () => {
     expect(k.nichtGeprueft).toContain('EPSS und KEV nicht abrufbar — zuletzt gespeicherte Werte');
     expect(k.treffer.find(t => t.id === 'CVE-2026-1')).toMatchObject({ kev: '2026-11-01', stufe: 'kritisch', erkannt: '2026-11-20T00:00:00Z' });
   });
+  it('v1982: Annahme des Owners (akzeptiert bis) geht in den neuen Lauf über und nimmt den Handlungsbedarf', async () => {
+    const abruf: Abruf = async (url) => (url.includes('security-advisories') ? { ok: true, status: 200, json: async () => [{ ghsa_id: 'G', cve_id: 'CVE-2026-1', severity: 'critical', cvss_severities: { cvss_v3: { score: 9.8 } }, vulnerabilities: [{ vulnerable_version_range: '<2', patched_versions: '2' }] }] }
+      : url.includes('cisa.gov') ? { ok: true, status: 200, json: async () => ({ vulnerabilities: [] }) } : { ok: true, status: 200, json: async () => ({ data: [] }) });
+    const r = await schwachstellenLauf({ ...basis, container: [{ host: 'h', name: 'vaultwarden', image: 'vaultwarden/server:1.0' }], abruf, erreichbar: () => false,
+      erkannt: () => new Map([['CVE-2026-1|Vaultwarden', { erkannt: '2026-11-20T00:00:00Z', akzeptiertBis: '2999-01-01T00:00:00.000Z' }]]) });
+    const t = r.komponenten[0]!.treffer.find(x => x.id === 'CVE-2026-1')!;
+    expect(t).toMatchObject({ stufe: 'kritisch', akzeptiertBis: '2999-01-01T00:00:00.000Z' });
+    expect(handlungsbedarf(t)).toBe(false);
+    expect(befunde(r.komponenten)).toEqual([]);
+  });
   it('Erreichbarkeit unbekannt wird als erreichbar gewertet und benannt', async () => {
     const r = await schwachstellenLauf({ ...basis, container: [{ host: 'h', name: 'x', image: 'unbekannt/app:1' }], abruf: abrufMit({ 'cisa.gov': { vulnerabilities: [] } }).abruf, erreichbar: () => undefined });
     expect(r.komponenten[0]).toMatchObject({ erreichbar: true });

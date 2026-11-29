@@ -60,7 +60,9 @@ const kennzahlNamen = <String, String>{
 /// die Lage selbst (kurz, mit „mehr“ und „Warum?“), Vorgänge, Befunde (auch erledigte), Geräte, Kennzahlen und eingeklappt die
 /// Technik. Jeder Teil lädt für sich; im Hintergrund pausiert die Aktualisierung.
 class Kacheln extends StatefulWidget {
-  const Kacheln({super.key, required this.server, this.aufHinweis, this.aufMeldung, this.aufNachfragen, this.aufBefunde, this.aufVorgaenge, this.bestaetigungen = 0, this.aufEingang});
+  const Kacheln({super.key, required this.server, this.aufHinweis, this.aufMeldung, this.aufNachfragen, this.aufBefunde, this.aufVorgaenge, this.bestaetigungen = 0, this.aufEingang, this.aufSicherheit});
+  /// 1.90.0 — Sprung in die Ansicht „Sicherheit“ (Kachel mit Ampel und Anzahl kritisch/hoch)
+  final VoidCallback? aufSicherheit;
   final VoidCallback? aufVorgaenge;
   final void Function(String? quelle)? aufBefunde;
   final Server server;
@@ -80,6 +82,9 @@ class _KachelnState extends State<Kacheln> with WidgetsBindingObserver {
   Map<String, dynamic>? vorgaenge;
   String? fehlerLeben, fehlerVorgaenge;
   DateTime? stand;
+  /// 1.90.0 — Kurzlage Schwachstellen (/api/geraete/sicherheit?kurz=1), höchstens alle 5 Minuten geladen
+  Map<String, dynamic>? sicherheit;
+  DateTime? sicherheitGeladen;
   Timer? takt;
   bool lageGanz = false;
   final _abschnitte = <String, GlobalKey>{for (final k in ['braucht', 'lage', 'befunde', 'geraete', 'kennzahlen', 'technik']) k: GlobalKey()};
@@ -110,6 +115,8 @@ class _KachelnState extends State<Kacheln> with WidgetsBindingObserver {
     await Future.wait([
       widget.server.json('/api/lebenszeichen').then((l) { if (mounted) setState(() { leben = l; fehlerLeben = null; stand = DateTime.now(); }); }, onError: (Object e) { if (mounted) setState(() => fehlerLeben = _kurz(e)); }),
       widget.server.json('/api/vorgaenge?limit=30').then((v) { if (mounted) setState(() { vorgaenge = v; fehlerVorgaenge = null; }); }, onError: (Object e) { if (mounted) setState(() => fehlerVorgaenge = _kurz(e)); }),
+      if (sicherheitGeladen == null || DateTime.now().difference(sicherheitGeladen!).inMinutes >= 5)
+        widget.server.json('/api/geraete/sicherheit?kurz=1').then((x) { if (mounted) setState(() { sicherheit = x; sicherheitGeladen = DateTime.now(); }); }, onError: (Object _) {}), // ohne Owner-Gerät/ältere Server: keine Kachel
     ]);
     if (erste && leben != null) {
       final l = leben!;
@@ -181,11 +188,23 @@ class _KachelnState extends State<Kacheln> with WidgetsBindingObserver {
         chip(z.ampel == Ampel.ok ? Icons.check_circle : z.ampel == Ampel.warn ? Icons.info : Icons.error, z.text, z.ampel, z.ampel == Ampel.bad ? 'technik' : 'befunde'),
         chip(Icons.devices, 'Geräte $online/${geraete.length}', online == geraete.length ? Ampel.ok : Ampel.warn, 'geraete'),
         if (heute != null) chip(Icons.payments_outlined, budget != null ? 'Heute ${heute.toStringAsFixed(2)} \$ von ${budget.toStringAsFixed(0)} \$' : 'Heute ${heute.toStringAsFixed(2)} \$', budget != null && heute > budget ? Ampel.bad : budget != null && heute > budget * 0.8 ? Ampel.warn : Ampel.ok, 'kennzahlen'),
+        if (sicherheit != null) _sicherheitChip(t),
         chip(Icons.memory, gestoert > 0 ? '$gestoert Modell${gestoert == 1 ? '' : 'e'} gestört' : 'Modelle ok', gestoert > 0 ? Ampel.bad : Ampel.ok, 'technik'),
       ]),
       Padding(padding: const EdgeInsets.only(top: 6, left: 2), child: Text('Stand ${stand == null ? '—' : _zeit(stand!)}${lageStand != null ? ' · Lage ${vorZeit(lageStand)}' : ''}${alt ? ' · veraltet' : ''}',
         style: t.textTheme.labelSmall?.copyWith(color: alt ? Colors.amber.shade700 : t.colorScheme.onSurfaceVariant))),
     ]);
+  }
+
+  /// 1.90.0 — Spec Schwachstellen §3.6: Kachel „Sicherheit“ mit Ampel und Anzahl kritisch/hoch
+  Widget _sicherheitChip(ThemeData t) {
+    final hb = (sicherheit!['handlungsbedarf'] as Map<String, dynamic>?) ?? {};
+    final k = (hb['kritisch'] as num?)?.toInt() ?? 0; final h = (hb['hoch'] as num?)?.toInt() ?? 0;
+    final ue = (sicherheit!['ueberfaellig'] as num?)?.toInt() ?? 0;
+    final a = sicherheit!['ampel'] == 'rot' ? Ampel.bad : sicherheit!['ampel'] == 'gelb' ? Ampel.warn : Ampel.ok;
+    final text = k + h == 0 ? 'Sicherheit ok' : 'Sicherheit $k kritisch · $h hoch${ue > 0 ? ' · $ue überfällig' : ''}';
+    return ActionChip(key: const Key('lage-sicherheit'), avatar: Icon(Icons.shield, size: 16, color: _farbe(t, a)), label: Text(text), onPressed: widget.aufSicherheit, visualDensity: VisualDensity.compact,
+      side: BorderSide(color: _farbe(t, a).withValues(alpha: 0.4)), backgroundColor: _farbe(t, a).withValues(alpha: 0.08));
   }
 
   // ── Braucht dich ──────────────────────────────────────────────────────────────────────────────────────────────

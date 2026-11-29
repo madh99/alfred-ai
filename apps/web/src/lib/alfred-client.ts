@@ -1770,6 +1770,8 @@ export class AlfredClient {
   fetchSicherheit(): Promise<SicherheitUebersicht> { return this.ownerAbruf('sicherheit'); }
   /** v1981 — Schwachstellen-Lauf sofort anstoßen (sonst täglich 06:00 und nach jeder Bestandsaufnahme) */
   sicherheitPruefen(): Promise<{ gestartet: boolean; text: string }> { return this.ownerAbruf('sicherheit/pruefen', {}); }
+  /** v1982 — akzeptieren bis (YYYY-MM-DD, Grund), Annahme aufheben, Change vorschlagen */
+  sicherheitAktion(id: string, body: { aktion: 'akzeptieren'; bis: string; grund: string } | { aktion: 'aufheben' | 'change_vorschlagen' }): Promise<{ ok: boolean; text: string }> { return this.ownerAbruf(`sicherheit/${encodeURIComponent(id)}`, body); }
   fetchSicherheitDetail(id: string): Promise<SicherheitDetail> { return this.ownerAbruf(`sicherheit/${encodeURIComponent(id)}`); }
   fetchRegeln(): Promise<{ vorschlaege: RegelZeile[]; aktiv: RegelZeile[] }> { return this.ownerAbruf('regeln'); }
   regelAendern(id: string, aktion: 'uebernehmen' | 'ablehnen' | 'widerrufen'): Promise<{ ok: boolean; text: string }> { return this.ownerAbruf(`regeln/${encodeURIComponent(id)}`, { aktion }); }
@@ -3376,16 +3378,22 @@ export type SicherheitStufe = 'kritisch' | 'hoch' | 'mittel' | 'niedrig';
 export interface SicherheitZeile {
   id?: string; schluessel: string; host: string; name: string; art: string; anwendung?: string; version?: string; ziel?: string; erreichbar: boolean;
   zaehler: Record<SicherheitStufe, number>; hoechste?: SicherheitStufe; cvss?: number; epss?: number; kev: boolean; handlungsbedarf: boolean;
-  frist?: string; ueberfaellig: boolean; status: 'offen' | 'Change geplant' | 'Change läuft' | 'kein Handlungsbedarf';
+  frist?: string; ueberfaellig: boolean; status: 'offen' | 'Change geplant' | 'Change läuft' | 'akzeptiert' | 'kein Handlungsbedarf';
   change?: { id: string; titel: string; status: string }; nichtGeprueft: string[]; zuletzt: string;
+  /** v1982 */ akzeptiertBis?: string; akzeptiertGrund?: string;
+}
+/** v1982 — Verlauf (offen je Tag und Stufe) und mittlere Zeit bis zur Behebung */
+export interface SicherheitVerlauf {
+  tage: Array<{ datum: string; kritisch: number; hoch: number; mittel: number }>;
+  behebung: Array<{ stufe: 'kritisch' | 'hoch'; anzahl: number; mittelTage?: number }>; zeitraumTage: number;
 }
 export interface SicherheitUebersicht {
   stand?: string; komponenten: number; ohneZuordnung: number; nichtGeprueft: number; offen: Record<SicherheitStufe, number>;
-  handlungsbedarf: { kritisch: number; hoch: number }; ueberfaellig: number; aeltesteUeberfaellig?: string; ampel: 'rot' | 'gelb' | 'gruen'; zeilen: SicherheitZeile[];
+  handlungsbedarf: { kritisch: number; hoch: number }; ueberfaellig: number; aeltesteUeberfaellig?: string; ampel: 'rot' | 'gelb' | 'gruen'; zeilen: SicherheitZeile[]; verlauf?: SicherheitVerlauf;
 }
 export interface SicherheitTreffer {
   id: string; paket: string; installiert: string; behoben?: string; cvss?: number; vektor?: string; schwere: string; stufe: SicherheitStufe;
-  epss?: number; kev?: string; titel: string; link: string; quellen: string[]; aliase: string[]; erkannt: string; basis: boolean; handlungsbedarf: boolean; frist?: string;
+  epss?: number; kev?: string; titel: string; link: string; quellen: string[]; aliase: string[]; erkannt: string; basis: boolean; handlungsbedarf: boolean; frist?: string; akzeptiertBis?: string; akzeptiertGrund?: string;
 }
 export interface SicherheitDetail {
   komponente: { id?: string; host: string; name: string; art: string; image?: string; version?: string; anwendung?: string; erreichbar: boolean; nichtGeprueft: string[]; zuletzt: string };

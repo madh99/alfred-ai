@@ -94,6 +94,7 @@ class _SicherheitAnsichtState extends State<SicherheitAnsicht> {
           ]),
           const SizedBox(height: 8),
           Text('Letzter Lauf ${zeitKurz(u!['stand'] as String?)} · ${u!['komponenten']} Komponenten · ${u!['nichtGeprueft']} mit Prüflücken', style: t.textTheme.labelSmall?.copyWith(color: dim)),
+          if (u!['verlauf'] is Map<String, dynamic>) _verlauf(t, u!['verlauf'] as Map<String, dynamic>),
         ]))),
       SegmentedButton<bool>(segments: [
         ButtonSegment(value: false, label: Text('Handlungsbedarf (${zeilen.where((z) => z['handlungsbedarf'] == true).length})')),
@@ -125,11 +126,29 @@ class _SicherheitAnsichtState extends State<SicherheitAnsicht> {
       title: Text('${z['name']}'),
       subtitle: Text([
         teile.join(' · '),
-        '${z['status']}${change != null ? ' (${'${change['id']}'.substring(0, 8)} · ${change['status']})' : ''}${z['frist'] != null ? ' · Frist ${zeitKurz(z['frist'] as String?)}' : ''}',
+        '${z['status'] == 'akzeptiert' && z['akzeptiertBis'] != null ? 'akzeptiert bis ${datumKurz(z['akzeptiertBis'] as String?)}' : z['status']}${change != null ? ' (${'${change['id']}'.substring(0, 8)} · ${change['status']})' : ''}${z['frist'] != null ? ' · Frist ${zeitKurz(z['frist'] as String?)}' : ''}',
       ].join('\n'), style: t.textTheme.bodySmall?.copyWith(color: z['ueberfaellig'] == true ? t.colorScheme.error : dim)),
       isThreeLine: true,
-      onTap: id == null ? null : () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SicherheitDetail(json: widget.json, id: id, titel: '${z['host']} / ${z['name']}'))),
+      onTap: id == null ? null : () async { await Navigator.of(context).push(MaterialPageRoute(builder: (_) => SicherheitDetail(json: widget.json, id: id, titel: '${z['host']} / ${z['name']}', art: '${z['art']}'))); _laden(); },
     );
+  }
+
+  /// 1.90.0 — offene Treffer je Stufe über die Zeit (Linien) und mittlere Zeit bis behoben
+  Widget _verlauf(ThemeData t, Map<String, dynamic> v) {
+    final tage = ((v['tage'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
+    final beh = ((v['behebung'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
+    final dim = t.colorScheme.onSurfaceVariant;
+    final farben = {'kritisch': stufeFarbe(t, 'kritisch'), 'hoch': stufeFarbe(t, 'hoch'), 'mittel': stufeFarbe(t, 'mittel')};
+    return Padding(padding: const EdgeInsets.only(top: 10), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (tage.length >= 2) SizedBox(height: 70, width: double.infinity, child: CustomPaint(key: const Key('sicherheit-verlauf'), painter: _VerlaufMaler(tage, farben, t.colorScheme.outlineVariant))),
+      if (tage.length >= 2) Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        Text('${tage.first['datum']}', style: t.textTheme.labelSmall?.copyWith(color: dim)),
+        Text(farben.keys.map((k) => '$k ${tage.last[k]}').join(' · '), style: t.textTheme.labelSmall?.copyWith(color: dim)),
+        Text('${tage.last['datum']}', style: t.textTheme.labelSmall?.copyWith(color: dim)),
+      ]),
+      Text('Mittlere Zeit bis behoben (${v['zeitraumTage']} Tage): ${beh.map((b) => '${b['stufe']} ${b['mittelTage'] != null ? '${b['mittelTage']} Tage (${b['anzahl']})' : '—'}').join(' · ')}',
+        key: const Key('sicherheit-behebung'), style: t.textTheme.labelSmall?.copyWith(color: dim)),
+    ]));
   }
 
   Widget _zahl(ThemeData t, String wert, String text) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -137,10 +156,40 @@ class _SicherheitAnsichtState extends State<SicherheitAnsicht> {
   ]);
 }
 
+class _VerlaufMaler extends CustomPainter {
+  _VerlaufMaler(this.tage, this.farben, this.achse);
+  final List<Map<String, dynamic>> tage;
+  final Map<String, Color> farben;
+  final Color achse;
+  @override
+  void paint(Canvas c, Size g) {
+    final n = tage.length;
+    var max = 1;
+    for (final x in tage) { for (final k in farben.keys) { final w = (x[k] as num?)?.toInt() ?? 0; if (w > max) max = w; } }
+    c.drawLine(Offset(0, g.height - 0.5), Offset(g.width, g.height - 0.5), Paint()..color = achse);
+    for (final e in farben.entries) {
+      final p = Path();
+      for (var i = 0; i < n; i++) {
+        final x = n <= 1 ? g.width / 2 : i / (n - 1) * g.width;
+        final y = g.height - ((tage[i][e.key] as num?)?.toDouble() ?? 0) / max * (g.height - 4);
+        if (i == 0) { p.moveTo(x, y); } else { p.lineTo(x, y); }
+      }
+      c.drawPath(p, Paint()..color = e.value..style = PaintingStyle.stroke..strokeWidth = 1.5);
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _VerlaufMaler alt) => alt.tage != tage;
+}
+
+/// ISO-Zeit → TT.MM.JJJJ, Datumsteil wie gespeichert (UTC): „bis“ ist das Tagesende in UTC, lokal wäre 31.12. sonst der 01.01.
+String datumKurz(String? iso) { final d = iso == null ? null : DateTime.tryParse(iso); return d == null ? '—' : '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.${d.year}'; }
+
 class SicherheitDetail extends StatefulWidget {
-  const SicherheitDetail({super.key, required this.json, required this.id, required this.titel});
+  const SicherheitDetail({super.key, required this.json, required this.id, required this.titel, this.art = 'container'});
   final JsonAbruf json;
   final String id, titel;
+  /// 1.90.0 — „Change vorschlagen“ nur für Container
+  final String art;
   @override
   State<SicherheitDetail> createState() => _SicherheitDetailState();
 }
@@ -149,11 +198,56 @@ class _SicherheitDetailState extends State<SicherheitDetail> {
   Map<String, dynamic>? d;
   String? fehler;
   bool nurHandlung = false;
+  String? antwort;
 
   @override
-  void initState() {
-    super.initState();
-    widget.json('/api/geraete/sicherheit/${Uri.encodeComponent(widget.id)}').then((r) { if (mounted) setState(() => d = r); }, onError: (e) { if (mounted) setState(() => fehler = '$e'); });
+  void initState() { super.initState(); _laden(); }
+
+  void _laden() => widget.json('/api/geraete/sicherheit/${Uri.encodeComponent(widget.id)}').then((r) { if (mounted) setState(() => d = r); }, onError: (e) { if (mounted) setState(() => fehler = '$e'); });
+
+  Future<void> _aktion(Map<String, dynamic> koerper) async {
+    setState(() => antwort = '…');
+    try {
+      final r = await widget.json('/api/geraete/sicherheit/${Uri.encodeComponent(widget.id)}', methode: 'POST', koerper: koerper);
+      if (!mounted) return;
+      setState(() => antwort = '${r['text'] ?? 'erledigt'}');
+      if (koerper['aktion'] != 'change_vorschlagen') _laden();
+    } catch (e) { if (mounted) setState(() => antwort = 'Nicht ausgeführt: $e'); }
+  }
+
+  /// 1.90.0 — Spec §3.6: „Change vorschlagen“ mit Bestätigung
+  Future<void> _vorschlagen() async {
+    final ja = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Change vorschlagen?'),
+      content: const Text('Alfred prüft per Trivy, ob ein neueres Image die Lücken mit Handlungsbedarf behebt, und plant dann einen Change im Infrastruktur-Faden. Ausgeführt wird nichts — die Freigabe bleibt bei dir. Das Ergebnis meldet Alfred im Chat.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Abbrechen')), FilledButton(key: const Key('vorschlagen-ja'), onPressed: () => Navigator.pop(ctx, true), child: const Text('Ja, Change planen'))],
+    ));
+    if (ja == true) await _aktion({'aktion': 'change_vorschlagen'});
+  }
+
+  /// 1.90.0 — Spec §3.6: „akzeptieren“ mit Ablauf und Grund, mit Bestätigung
+  Future<void> _akzeptieren() async {
+    var bis = DateTime.now().add(const Duration(days: 30));
+    final grund = TextEditingController();
+    final ja = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, neu) => AlertDialog(
+      title: const Text('Akzeptieren bis …'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Alle ${d?['gesamt'] ?? ''} offenen Treffer gelten bis zum Datum nicht als Handlungsbedarf (keine Befunde, keine Change-Planung). Aktiv ausgenutzte (KEV) bleiben Handlungsbedarf, neue Treffer zeigen sich wieder.'),
+        const SizedBox(height: 8),
+        TextButton.icon(key: const Key('akzeptieren-datum'), icon: const Icon(Icons.event), label: Text('bis ${datumKurz(bis.toIso8601String())}'), onPressed: () async {
+          final x = await showDatePicker(context: ctx, initialDate: bis, firstDate: DateTime.now().add(const Duration(days: 1)), lastDate: DateTime.now().add(const Duration(days: 365)));
+          if (x != null) neu(() => bis = x);
+        }),
+        TextField(key: const Key('akzeptieren-grund'), controller: grund, maxLength: 300, decoration: const InputDecoration(labelText: 'Grund', hintText: 'z. B. nur intern, kein Fix verfügbar'), onChanged: (_) => neu(() {})),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Abbrechen')),
+        FilledButton(key: const Key('akzeptieren-ja'), onPressed: grund.text.trim().length < 3 ? null : () => Navigator.pop(ctx, true), child: const Text('Ja, akzeptieren'))],
+    )));
+    if (ja == true) {
+      final tag = '${bis.year}-${bis.month.toString().padLeft(2, '0')}-${bis.day.toString().padLeft(2, '0')}';
+      await _aktion({'aktion': 'akzeptieren', 'bis': tag, 'grund': grund.text.trim()});
+    }
+    // kein dispose(): der Dialog nutzt den Controller noch während der Ausblend-Animation (Test 1.90.0)
   }
 
   @override
@@ -163,6 +257,8 @@ class _SicherheitDetailState extends State<SicherheitDetail> {
     final k = d?['komponente'] as Map<String, dynamic>?;
     final tr = ((d?['treffer'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>().where((x) => !nurHandlung || x['handlungsbedarf'] == true).toList();
     final ng = ((k?['nichtGeprueft'] as List<dynamic>?) ?? []).cast<String>();
+    final angenommen = ((d?['treffer'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>().map((x) => x['akzeptiertBis'] as String?)
+      .whereType<String>().where((b) => (DateTime.tryParse(b)?.isAfter(DateTime.now())) ?? false).toList()..sort();
     return Scaffold(
       appBar: AppBar(title: Text(widget.titel)),
       body: fehler != null ? Center(child: Text(fehler!, style: TextStyle(color: t.colorScheme.error))) : d == null ? const Center(child: CircularProgressIndicator()) : ListView(padding: const EdgeInsets.all(12), children: [
@@ -173,6 +269,12 @@ class _SicherheitDetailState extends State<SicherheitDetail> {
           'geprüft ${zeitKurz(k?['zuletzt'] as String?)}',
         ].join(' · '), style: t.textTheme.bodySmall?.copyWith(color: dim)),
         for (final n in ng) Text('• $n', style: t.textTheme.bodySmall?.copyWith(color: Colors.orange.shade700)),
+        Wrap(spacing: 8, children: [
+          if (widget.art == 'container') TextButton.icon(key: const Key('sicherheit-vorschlagen'), onPressed: _vorschlagen, icon: const Icon(Icons.auto_fix_high, size: 18), label: const Text('Change vorschlagen')),
+          TextButton.icon(key: const Key('sicherheit-akzeptieren'), onPressed: _akzeptieren, icon: const Icon(Icons.event_available, size: 18), label: const Text('Akzeptieren bis …')),
+          if (angenommen.isNotEmpty) TextButton(key: const Key('sicherheit-aufheben'), onPressed: () => _aktion({'aktion': 'aufheben'}), child: Text('Annahme aufheben (${angenommen.length} bis ${datumKurz(angenommen.first)})')),
+        ]),
+        if (antwort != null) Text(antwort!, key: const Key('sicherheit-antwort'), style: t.textTheme.bodySmall?.copyWith(color: dim)),
         SwitchListTile(dense: true, contentPadding: EdgeInsets.zero, value: nurHandlung, onChanged: (v) => setState(() => nurHandlung = v),
           title: Text('Nur mit Handlungsbedarf · ${d!['gesamt']} offen${d!['gekuerzt'] == true ? ', die dringendsten ${(d!['treffer'] as List).length} gezeigt' : ''}')),
         for (final x in tr) Card(elevation: 0, margin: const EdgeInsets.only(bottom: 6), color: t.colorScheme.surfaceContainerLow, child: Padding(padding: const EdgeInsets.all(10), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -189,6 +291,7 @@ class _SicherheitDetailState extends State<SicherheitDetail> {
             'EPSS ${prozent(x['epss'] as num?)}',
             if (x['kev'] != null) 'KEV ${x['kev']}',
             if (x['frist'] != null) 'Frist ${zeitKurz(x['frist'] as String?)}',
+            if (x['akzeptiertBis'] != null) 'akzeptiert bis ${datumKurz(x['akzeptiertBis'] as String?)}',
           ].join(' · '), style: t.textTheme.labelSmall?.copyWith(color: dim)),
         ]))),
       ]),

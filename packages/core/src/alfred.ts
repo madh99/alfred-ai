@@ -475,6 +475,8 @@ export class Alfred {
   private fernzugriffRef?: import('./fernzugriff/fernzugriff-skill.js').FernzugriffSkill;
   /** Schwachstellen-Überwachung — Lauf anstoßen (nach der CMDB-Discovery, damit Neues nicht bis 06:00 wartet) */
   private schwachstellenAnstoss?: (grund: string) => boolean;
+  /** v1982 — „Change vorschlagen“ für eine Komponente (Web/App): A2-Planung sofort, auch wenn heute schon versucht */
+  private schwachstellenVorschlag?: (schluessel: string) => Promise<{ gestartet: boolean; text: string }>;
   /** Dokument-Vorlagen V1 — gemeinsamer Kern für den Skill dokumentation und das Change-Ende (Task 7) */
   private dokumenteDienst?: import('./infrastruktur/dokumente/dokumente-skill.js').DokumenteDienst;
   /** PKI Etappe 3a — Codesignatur der Windows-Skripte */
@@ -8406,15 +8408,16 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
           // sichtbaren Infrastruktur-Faden und fragt die Freigabe an; nichts wird ausgeführt. Auswahl und Auftrag ohne Modell
           // (planung.ts), Runden nacheinander, je Komponente höchstens ein Versuch am Tag; der neue Change wird mit dem Problem verknüpft.
           let planungLaeuft = false;
-          const planeSchwachstellen = async (o: string, komponenten: import('./infrastruktur/schwachstellen/bewertung.js').Komponente[]): Promise<void> => {
-            if (planungLaeuft) { this.logger.info('A2 Schwachstellen-Planung läuft bereits — übersprungen'); return; }
+          type A2Ergebnis = { kandidaten: number; geplant: string[]; ohneChange: string[]; schonVersucht: string[]; ohneWirkung: string[]; fehler: string[] };
+          const planeSchwachstellen = async (o: string, komponenten: import('./infrastruktur/schwachstellen/bewertung.js').Komponente[], opt: { erzwingen?: boolean } = {}): Promise<A2Ergebnis | undefined> => {
+            if (planungLaeuft) { this.logger.info('A2 Schwachstellen-Planung läuft bereits — übersprungen'); return undefined; }
             planungLaeuft = true;
             try {
               const { planungsKandidaten, planungsAuftrag, neuerChange, planungsSchluessel, PLANUNGS_FADEN } = await import('./infrastruktur/schwachstellen/planung.js');
               const chatId = `owner:faden:${PLANUNGS_FADEN}`;
               // fail-closed: ohne den sichtbaren Faden keine Planung (Owner 25.10.: keine unsichtbaren Aufträge)
               const faden = this.conversationRepo ? await this.conversationRepo.findByPlatformChat('api' as Platform, chatId).catch(() => null) : null;
-              if (!faden || faden.deletedAt) { this.logger.warn({ chatId }, 'A2 Schwachstellen-Planung: Infrastruktur-Faden fehlt — nichts geplant'); return; }
+              if (!faden || faden.deletedAt) { this.logger.warn({ chatId }, 'A2 Schwachstellen-Planung: Infrastruktur-Faden fehlt — nichts geplant'); return { kandidaten: 0, geplant: [], ohneChange: [], schonVersucht: [], ohneWirkung: [], fehler: ['Infrastruktur-Faden fehlt'] }; }
               const { ProblemRepository: ProblemA2 } = await import('@alfred/storage');
               const prA2 = new ProblemA2(adapter);
               const vor = 'infrastruktur-bestand:';
@@ -8448,6 +8451,8 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 const zt = zielText(ziel);
                 // Sperre je Komponente, Befund und Zielprüfung (reasoning_slots sind dauerhaft je Schlüssel): neuer Versuch nur bei Änderung
                 const slot = planungsSchluessel(k, zt);
+                // v1982 — vom Owner angestoßen: Sperre des heutigen Versuchs aufheben
+                if (opt.erzwingen) await this.database?.getAdapter().execute('DELETE FROM reasoning_slots WHERE slot_key = ?', [slot]).catch(() => undefined);
                 if (!(await this.claimDailySlot(slot))) { schonVersucht.push(k.schluessel); continue; }
                 const freigeben = () => this.database?.getAdapter().execute('DELETE FROM reasoning_slots WHERE slot_key = ?', [slot]).catch(() => undefined);
                 try {
@@ -8460,7 +8465,8 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                   if (cid) { await prA2.linkChangeRequest(o, k.problemId, cid); geplant.push(`${k.host}/${k.name} → ${cid.slice(0, 8)}`); } else ohneChange.push(`${k.host}/${k.name}`);
                 } catch (err) { await freigeben(); fehler.push(`${k.host}/${k.name}: ${(err as Error).message.slice(0, 160)}`); }
               }
-              this.logger.info({ kandidaten: kand.length, nachverknuepft, geplant, ohneChange, schonVersucht, ohneWirkung, fehler }, 'A2 Schwachstellen-Planung');
+              this.logger.info({ kandidaten: kand.length, nachverknuepft, geplant, ohneChange, schonVersucht, ohneWirkung, fehler, ...(opt.erzwingen ? { erzwungen: true } : {}) }, 'A2 Schwachstellen-Planung');
+              return { kandidaten: kand.length, geplant, ohneChange, schonVersucht, ohneWirkung, fehler };
             } finally { planungLaeuft = false; }
           };
           const schwachstellenLauf = async (grund: string): Promise<{ ok: boolean; zaehler: Record<string, number> }> => {
@@ -8545,6 +8551,30 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             } finally { laeuft = false; }
           };
           this.schwachstellenAnstoss = (grund) => { if (laeuft) return false; void schwachstellenLauf(grund).catch(err => this.logger.warn({ err, grund }, 'Schwachstellen-Lauf fehlgeschlagen')); return true; };
+          // v1982 — „Change vorschlagen“: Komponente aus den gespeicherten Treffern, A2 nur für sie, Sperre des Tages aufgehoben; das Ergebnis
+          // meldet Alfred ohne Modell (Planung dauert Minuten: Zielprüfung per Trivy, dann die Planungsrunde im Infrastruktur-Faden)
+          this.schwachstellenVorschlag = async (schluessel) => {
+            const o = ownerFz(); if (!o) return { gestartet: false, text: 'Kein Owner.' };
+            if (laeuft || planungLaeuft) return { gestartet: false, text: 'Gerade läuft eine Prüfung oder Planung — bitte in ein paar Minuten noch einmal.' };
+            const { SchwachstellenRepository } = await import('@alfred/storage');
+            const { alsKomponente } = await import('./infrastruktur/schwachstellen/ansicht.js');
+            const repo = new SchwachstellenRepository(adapter);
+            const k = (await repo.komponenten(o)).find(x => x.schluessel === schluessel);
+            if (!k) return { gestartet: false, text: 'Komponente nicht gefunden.' };
+            if (k.art !== 'container') return { gestartet: false, text: 'Change-Vorschläge gibt es nur für Container (Image-Update); Host-Pakete laufen über die Paket-Updates.' };
+            const komp = alsKomponente(k, await repo.treffer(o, { komponente: schluessel }));
+            const name = `${k.host}/${k.name}`;
+            void planeSchwachstellen(o, [komp], { erzwingen: true }).then(async (e) => {
+              const text = !e ? `Change-Vorschlag ${name}: Planung lief schon — nichts gestartet.`
+                : e.geplant.length ? `🛡️ Change-Vorschlag ${name}: geplant (${e.geplant.join(', ')}) — Freigabe-Frage im Infrastruktur-Faden.`
+                : e.ohneWirkung.length ? `🛡️ Change-Vorschlag ${name}: kein Change — auch das neueste Image behebt die Lücken mit Handlungsbedarf nicht (${e.ohneWirkung.join(', ')}).`
+                : e.kandidaten === 0 ? `🛡️ Change-Vorschlag ${name}: kein Kandidat — kein offener Befund mit Handlungsbedarf, oder ein verknüpfter Change ist noch offen bzw. wurde abgelehnt/zurückgerollt.`
+                : e.ohneChange.length ? `🛡️ Change-Vorschlag ${name}: Planungsrunde lief, hat aber keinen Change angelegt — Antwort im Infrastruktur-Faden.`
+                : `🛡️ Change-Vorschlag ${name}: nicht geplant (${[...e.fehler, ...e.schonVersucht].join('; ').slice(0, 300) || 'ohne Grund'}).`;
+              await this.meldeOhneModell(text).catch(() => undefined);
+            }).catch(err => this.logger.warn({ err: (err as Error).message, schluessel }, 'Change-Vorschlag Schwachstellen fehlgeschlagen'));
+            return { gestartet: true, text: 'Planung gestartet — dauert einige Minuten; das Ergebnis meldet Alfred im Chat, ein Change erscheint unter Changes.' };
+          };
           this.registriereJob({
             key: 'schwachstellen', beschreibung: 'Schwachstellen-Überwachung: CVEs der gesamten Infrastruktur (Container, Linux-Hosts) täglich, Befunde ab hoch',
             takt: { art: 'taeglich', um: '06:00' }, bereich: 'global', slot: true, timeoutMin: 120,
@@ -18127,8 +18157,47 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
     };
     const sicherheit = async () => {
       const { uebersicht } = await import('./infrastruktur/schwachstellen/ansicht.js');
-      const [ks, ts, ch] = await Promise.all([sr.komponenten(owner), sr.treffer(owner), sicherheitChanges()]);
-      return uebersicht(ks, ts, ch);
+      const { verlauf } = await import('./infrastruktur/schwachstellen/ansicht.js');
+      // v1982 — alle Treffer (auch behobene) für Verlauf und Behebungszeit; die Übersicht zählt nur offene
+      const [ks, ts, ch] = await Promise.all([sr.komponenten(owner), sr.treffer(owner, { offen: false }), sicherheitChanges()]);
+      return { ...uebersicht(ks, ts, ch), verlauf: verlauf(ts) };
+    };
+    // v1982 — Kurzfassung für die Lage-Kachel der App (ohne Zeilen und Verlauf)
+    const sicherheitKurz = async () => {
+      const { uebersicht } = await import('./infrastruktur/schwachstellen/ansicht.js');
+      const [ks, ts] = await Promise.all([sr.komponenten(owner), sr.treffer(owner)]);
+      const { zeilen: _z, ...kopf } = uebersicht(ks, ts);
+      return kopf;
+    };
+    /**
+     * v1982 (Spec §3.6 „Change vorschlagen“ und „akzeptieren“ mit Bestätigung) — die Bestätigung ist der Dialog in Web/App des
+     * angemeldeten Owners. Akzeptieren gilt für alle gerade offenen Treffer der Komponente bis zum Datum (höchstens 1 Jahr) mit Grund;
+     * KEV-Treffer bleiben Handlungsbedarf (bewertung.ts akzeptiert). Befunde lösen sich beim nächsten Lauf.
+     */
+    const sicherheitAktion = async (id: string, b: Record<string, unknown>): Promise<{ ok: boolean; text: string } | null> => {
+      const k = (await sr.komponenten(owner)).find(x => x.id === id);
+      if (!k) return null;
+      const aktion = String(b.aktion ?? '');
+      if (aktion === 'akzeptieren') {
+        const bis = typeof b.bis === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.bis) ? Date.parse(`${b.bis}T23:59:59Z`) : NaN;
+        const grund = typeof b.grund === 'string' ? b.grund.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 300) : '';
+        if (!Number.isFinite(bis) || bis <= Date.now() || bis > Date.now() + 366 * 86_400_000) return { ok: false, text: 'Datum fehlt oder liegt nicht zwischen morgen und einem Jahr.' };
+        if (grund.length < 3) return { ok: false, text: 'Bitte einen Grund angeben.' };
+        const n = await sr.akzeptieren(owner, k.schluessel, new Date(bis).toISOString(), grund);
+        this.logger.info({ komponente: k.schluessel, bis: new Date(bis).toISOString(), treffer: n }, 'Schwachstellen akzeptiert (Owner)');
+        return { ok: true, text: `${n} offene Treffer von ${k.host}/${k.name} akzeptiert bis ${String(b.bis)}. Aktiv ausgenutzte (KEV) bleiben Handlungsbedarf; neue Treffer zeigen sich wieder.` };
+      }
+      if (aktion === 'aufheben') {
+        const n = await sr.akzeptieren(owner, k.schluessel, null, null);
+        this.logger.info({ komponente: k.schluessel, treffer: n }, 'Schwachstellen-Annahme aufgehoben (Owner)');
+        return { ok: true, text: `Annahme für ${k.host}/${k.name} aufgehoben.` };
+      }
+      if (aktion === 'change_vorschlagen') {
+        if (!this.schwachstellenVorschlag) return { ok: false, text: 'Schwachstellen-Planung ist nicht eingerichtet.' };
+        const r = await this.schwachstellenVorschlag(k.schluessel);
+        return { ok: r.gestartet, text: r.text };
+      }
+      return { ok: false, text: 'aktion: akzeptieren | aufheben | change_vorschlagen' };
     };
     const sicherheitDetail = async (id: string) => {
       const { detail } = await import('./infrastruktur/schwachstellen/ansicht.js');
@@ -18143,7 +18212,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
         ? { gestartet: true, text: 'Lauf gestartet — dauert je nach Anzahl der Images einige Minuten, danach neu laden.' }
         : { gestartet: false, text: 'Ein Schwachstellen-Lauf läuft bereits.' };
     };
-    return Object.assign(ansichten, this.weitereAnsichten(owner, db, geraetId), this.changesUebersicht ? { changes: this.changesUebersicht } : {}, this.architekturFassung ? { architekturFassung: this.architekturFassung } : {}, changeFreigeben ? { changeFreigeben } : {}, { sicherheit, sicherheitDetail, sicherheitPruefen });
+    return Object.assign(ansichten, this.weitereAnsichten(owner, db, geraetId), this.changesUebersicht ? { changes: this.changesUebersicht } : {}, this.architekturFassung ? { architekturFassung: this.architekturFassung } : {}, changeFreigeben ? { changeFreigeben } : {}, { sicherheit, sicherheitKurz, sicherheitDetail, sicherheitPruefen, sicherheitAktion });
   }
 
   /** v1536 (Owner 20.10. „1–5 wie vorgeschlagen“) — Notizen, Wissen, Interessen, Ziele und Nutzung für die Apps (nur Owner). */

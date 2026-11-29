@@ -287,6 +287,8 @@ export interface GeraetOwnerAnsichten {
   sicherheit?(): Promise<unknown>;
   sicherheitDetail?(id: string): Promise<unknown>;
   sicherheitPruefen?(): Promise<unknown>; // v1981 — Lauf anstoßen
+  sicherheitKurz?(): Promise<unknown>; // v1982 — Lage-Kachel
+  sicherheitAktion?(id: string, body: Record<string, unknown>): Promise<{ ok: boolean; text: string } | null>; // v1982 — akzeptieren, aufheben, change_vorschlagen
   liveMerken?(body: Record<string, unknown>): Promise<unknown>;
 }
 
@@ -7362,6 +7364,8 @@ export class HttpAdapter extends MessagingAdapter {
         if (typeof body.fingerabdruck !== 'string' || !body.fingerabdruck) { antwort(400, { error: 'fingerabdruck fehlt' }); return; }
         antwort(200, { ok: true, ...(await a.changeFreigeben(id, body.fingerabdruck) as object) }); return;
       }
+      if (bereich === 'sicherheit' && !id && m === 'GET' && url.searchParams.get('kurz') === '1' && a.sicherheitKurz) { antwort(200, await a.sicherheitKurz()); return; } // v1982
+      if (bereich === 'sicherheit' && id && id !== 'pruefen' && m === 'POST' && a.sicherheitAktion) { const x = await a.sicherheitAktion(id, body); antwort(x ? (x.ok ? 200 : 400) : 404, x ?? { error: 'nicht gefunden' }); return; } // v1982
       if (bereich === 'sicherheit' && !id && m === 'GET' && a.sicherheit) { antwort(200, await a.sicherheit()); return; } // v1980
       if (bereich === 'sicherheit' && id === 'pruefen' && m === 'POST' && a.sicherheitPruefen) { antwort(200, await a.sicherheitPruefen()); return; } // v1981
       if (bereich === 'sicherheit' && id && m === 'GET' && a.sicherheitDetail) { const x = await a.sicherheitDetail(id); antwort(x ? 200 : 404, x ?? { error: 'nicht gefunden' }); return; }

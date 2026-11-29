@@ -50,4 +50,53 @@ void main() {
     expect(abrufe.last, 'POST /api/geraete/sicherheit/pruefen');
     expect(find.text('Lauf gestartet'), findsOneWidget);
   });
+
+  testWidgets('1.90.0: Verlauf und Behebungszeit; Status „akzeptiert bis“ in der Liste', (t) async {
+    final u = {'stand': '2026-11-29T05:00:00Z', 'komponenten': 1, 'ohneZuordnung': 0, 'nichtGeprueft': 0, 'ueberfaellig': 0, 'ampel': 'gruen',
+      'offen': {'kritisch': 1, 'hoch': 0, 'mittel': 0, 'niedrig': 0}, 'handlungsbedarf': {'kritisch': 0, 'hoch': 0},
+      'zeilen': [{'id': 'k1', 'schluessel': 'h/a', 'host': 'h', 'name': 'a', 'art': 'container', 'erreichbar': false, 'zaehler': {'kritisch': 1, 'hoch': 0, 'mittel': 0, 'niedrig': 0},
+        'hoechste': 'kritisch', 'kev': false, 'handlungsbedarf': false, 'ueberfaellig': false, 'status': 'akzeptiert', 'akzeptiertBis': '2026-12-31T23:59:59.000Z', 'akzeptiertGrund': 'intern', 'nichtGeprueft': [], 'zuletzt': '2026-11-29T05:00:00Z'}],
+      'verlauf': {'zeitraumTage': 90, 'tage': [{'datum': '2026-11-28', 'kritisch': 2, 'hoch': 1, 'mittel': 0}, {'datum': '2026-11-29', 'kritisch': 1, 'hoch': 1, 'mittel': 0}],
+        'behebung': [{'stufe': 'kritisch', 'anzahl': 3, 'mittelTage': 1.5}, {'stufe': 'hoch', 'anzahl': 0}]}};
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: SicherheitAnsicht(json: (p, {methode = 'GET', koerper}) async => u))));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('sicherheit-verlauf')), findsOneWidget);
+    expect(find.text('Mittlere Zeit bis behoben (90 Tage): kritisch 1.5 Tage (3) · hoch —'), findsOneWidget);
+    await t.tap(find.textContaining('Alle ('));
+    await t.pumpAndSettle();
+    expect(find.textContaining('akzeptiert bis 31.12.2026'), findsOneWidget);
+  });
+
+  testWidgets('1.90.0: Detail — Change vorschlagen und akzeptieren mit Bestätigung, Annahme aufheben', (t) async {
+    final posts = <Map<String, dynamic>>[];
+    var d = <String, dynamic>{'komponente': {'id': 'k1', 'host': 'h', 'name': 'a', 'art': 'container', 'erreichbar': false, 'nichtGeprueft': [], 'zuletzt': '2026-11-29T05:00:00Z'},
+      'treffer': [{'id': 'CVE-1', 'paket': 'p', 'installiert': '1', 'behoben': '2', 'schwere': 'kritisch', 'stufe': 'kritisch', 'titel': '', 'link': '', 'quellen': ['github'], 'aliase': [], 'erkannt': '2026-11-28T00:00:00Z', 'basis': false, 'handlungsbedarf': true}],
+      'gesamt': 1, 'gekuerzt': false};
+    await t.pumpWidget(MaterialApp(home: SicherheitDetail(id: 'k1', titel: 'h / a', json: (p, {methode = 'GET', koerper}) async {
+      if (methode == 'POST') { posts.add(koerper!); if (koerper['aktion'] == 'akzeptieren') { d = {...d, 'treffer': [{...(d['treffer'] as List).first as Map<String, dynamic>, 'handlungsbedarf': false, 'akzeptiertBis': '2999-01-01T23:59:59.000Z'}]}; } return {'ok': true, 'text': 'ok ${koerper['aktion']}'}; }
+      return d;
+    })));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('sicherheit-vorschlagen')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('vorschlagen-ja')));
+    await t.pumpAndSettle();
+    expect(posts.last, {'aktion': 'change_vorschlagen'});
+    expect(find.text('ok change_vorschlagen'), findsOneWidget);
+
+    await t.tap(find.byKey(const Key('sicherheit-akzeptieren')));
+    await t.pumpAndSettle();
+    expect(t.widget<FilledButton>(find.byKey(const Key('akzeptieren-ja'))).onPressed, isNull); // ohne Grund nicht möglich
+    await t.enterText(find.byKey(const Key('akzeptieren-grund')), 'nur intern');
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('akzeptieren-ja')));
+    await t.pumpAndSettle();
+    expect(posts.last['aktion'], 'akzeptieren');
+    expect(posts.last['grund'], 'nur intern');
+    expect(posts.last['bis'], matches(RegExp(r'^\d{4}-\d{2}-\d{2}$')));
+    expect(find.byKey(const Key('sicherheit-aufheben')), findsOneWidget);
+    await t.tap(find.byKey(const Key('sicherheit-aufheben')));
+    await t.pumpAndSettle();
+    expect(posts.last, {'aktion': 'aufheben'});
+  });
 }

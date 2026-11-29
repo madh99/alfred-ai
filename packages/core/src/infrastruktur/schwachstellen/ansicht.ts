@@ -4,7 +4,7 @@
  * Zählung je CVE und Komponente, Handlungsbedarf (kritisch immer, hoch nur mit Fix, Basis ohne Fix/KEV nie), Frist ab dem ersten Erkennen.
  * Basis-Pakete sind die Treffer, die nur Trivy liefert (lauf.ts setzt `basis` genau dort).
  */
-import { FRIST_H, handlungsbedarf, hoechste, zaehle, zielVersion, type Stufe, type Treffer } from './bewertung.js';
+import { FRIST_H, akzeptiert, handlungsbedarfOhneAnnahme, hoechste, zaehle, zielVersion, type Komponente, type Stufe, type Treffer } from './bewertung.js';
 
 export interface AnsichtKomponente {
   id?: string; schluessel: string; host: string; name: string; art: string; image?: string; version?: string; anwendung?: string;
@@ -13,16 +13,19 @@ export interface AnsichtKomponente {
 export interface AnsichtTreffer {
   komponente: string; id: string; paket: string; installiert: string; behoben?: string; cvss?: number; vektor?: string; schwere: string; stufe: string;
   epss?: number; kev?: string; titel: string; link: string; quellen: string[]; aliase: string[]; erkannt: string; behobenAm?: string;
+  akzeptiertBis?: string; akzeptiertGrund?: string;
 }
 /** Verknüpfter Change des Befund-Problems (A2) — nur Status und Titel für die Anzeige */
 export interface AnsichtChange { id: string; titel: string; status: string }
 
-export type Status = 'offen' | 'Change geplant' | 'Change läuft' | 'kein Handlungsbedarf';
+export type Status = 'offen' | 'Change geplant' | 'Change läuft' | 'akzeptiert' | 'kein Handlungsbedarf';
 
 export interface UebersichtZeile {
   id?: string; schluessel: string; host: string; name: string; art: string; anwendung?: string; version?: string; ziel?: string; erreichbar: boolean;
   zaehler: Record<Stufe, number>; hoechste?: Stufe; cvss?: number; epss?: number; kev: boolean; handlungsbedarf: boolean;
   frist?: string; ueberfaellig: boolean; status: Status; change?: AnsichtChange; nichtGeprueft: string[]; zuletzt: string;
+  /** v1982 — Status „akzeptiert“: früheste Ablaufzeit und Grund der Annahme */
+  akzeptiertBis?: string; akzeptiertGrund?: string;
 }
 export interface Uebersicht {
   stand?: string; komponenten: number; ohneZuordnung: number; nichtGeprueft: number;
@@ -37,7 +40,7 @@ const alsTreffer = (t: AnsichtTreffer): Treffer => ({
   id: t.id, aliase: t.aliase, titel: t.titel, link: t.link, quellen: t.quellen as Treffer['quellen'], schwere: t.schwere as Treffer['schwere'],
   ...(t.cvss !== undefined ? { cvss: t.cvss } : {}), ...(t.vektor ? { vektor: t.vektor } : {}), ...(t.behoben ? { behoben: t.behoben } : {}),
   paket: t.paket, installiert: t.installiert, ...(t.epss !== undefined ? { epss: t.epss } : {}), ...(t.kev ? { kev: t.kev } : {}),
-  stufe: alsStufe(t.stufe), erkannt: t.erkannt, ...(istBasis(t) ? { basis: true } : {}),
+  stufe: alsStufe(t.stufe), erkannt: t.erkannt, ...(istBasis(t) ? { basis: true } : {}), ...(t.akzeptiertBis ? { akzeptiertBis: t.akzeptiertBis } : {}),
 } as Treffer);
 const fristVon = (t: Pick<AnsichtTreffer, 'erkannt' | 'stufe'>): string | undefined => {
   const h = FRIST_H[alsStufe(t.stufe)]; const ab = Date.parse(t.erkannt);
@@ -45,8 +48,8 @@ const fristVon = (t: Pick<AnsichtTreffer, 'erkannt' | 'stufe'>): string | undefi
 };
 const max = (xs: Array<number | undefined>) => { const v = xs.filter((x): x is number => typeof x === 'number'); return v.length ? Math.max(...v) : undefined; };
 
-function statusVon(handlung: boolean, change?: AnsichtChange): Status {
-  if (!handlung) return 'kein Handlungsbedarf';
+function statusVon(handlung: boolean, change?: AnsichtChange, angenommen = false): Status {
+  if (!handlung) return angenommen ? 'akzeptiert' : 'kein Handlungsbedarf';
   if (change && (change.status === 'draft' || change.status === 'submitted')) return 'Change geplant';
   if (change && (change.status === 'approved' || change.status === 'in_progress')) return 'Change läuft';
   return 'offen';
@@ -58,6 +61,7 @@ function statusVon(handlung: boolean, change?: AnsichtChange): Status {
  * `changes`: Schlüssel `sicherheit:<host>:<name>` → verknüpfter Change des Befund-Problems.
  */
 export function uebersicht(komponenten: AnsichtKomponente[], treffer: AnsichtTreffer[], changes: Map<string, AnsichtChange> = new Map(), jetzt = Date.now()): Uebersicht {
+  const handlungsbedarf = (t: Treffer) => handlungsbedarfOhneAnnahme(t) && !akzeptiert(t, jetzt);
   const je = new Map<string, AnsichtTreffer[]>();
   for (const t of treffer) { if (t.behobenAm) continue; const l = je.get(t.komponente) ?? []; l.push(t); je.set(t.komponente, l); }
   const zeilen: UebersichtZeile[] = komponenten.map(k => {
@@ -66,13 +70,16 @@ export function uebersicht(komponenten: AnsichtKomponente[], treffer: AnsichtTre
     const frist = h ? roh.filter((t, i) => rel.includes(tr[i]!) && tr[i]!.stufe === h).map(fristVon).filter((x): x is string => !!x).sort()[0] : undefined;
     const change = changes.get(`sicherheit:${k.host}:${k.name}`);
     const ziel = zielVersion(tr, k.anwendung);
+    // v1982 — ohne Annahme hätte es Handlungsbedarf gegeben → Status „akzeptiert“ mit frühestem Ablauf
+    const angenommen = !h ? roh.filter((t, i) => handlungsbedarfOhneAnnahme(tr[i]!) && akzeptiert(tr[i]!, jetzt)).sort((a, b) => a.akzeptiertBis!.localeCompare(b.akzeptiertBis!)) : [];
     return {
       ...(k.id ? { id: k.id } : {}), schluessel: k.schluessel, host: k.host, name: k.name, art: k.art,
       ...(k.anwendung ? { anwendung: k.anwendung } : {}), ...(k.version ? { version: k.version } : {}), ...(ziel ? { ziel } : {}),
       erreichbar: k.erreichbar, zaehler: zaehle(tr), ...(hoechste(tr) ? { hoechste: hoechste(tr)! } : {}),
       ...(max(tr.map(t => t.cvss)) !== undefined ? { cvss: max(tr.map(t => t.cvss))! } : {}), ...(max(tr.map(t => t.epss)) !== undefined ? { epss: max(tr.map(t => t.epss))! } : {}),
       kev: tr.some(t => !!t.kev), handlungsbedarf: !!h, ...(frist ? { frist } : {}), ueberfaellig: !!frist && Date.parse(frist) < jetzt,
-      status: statusVon(!!h, change), ...(change ? { change } : {}), nichtGeprueft: k.nichtGeprueft, zuletzt: k.zuletzt,
+      status: statusVon(!!h, change, angenommen.length > 0), ...(change ? { change } : {}), nichtGeprueft: k.nichtGeprueft, zuletzt: k.zuletzt,
+      ...(angenommen[0] ? { akzeptiertBis: angenommen[0].akzeptiertBis!, akzeptiertGrund: angenommen[0].akzeptiertGrund ?? '' } : {}),
     };
   });
   const rang = (z: UebersichtZeile) => (z.ueberfaellig ? 0 : 10) + (!z.handlungsbedarf ? 5 : 0) + STUFEN.indexOf(z.hoechste ?? 'niedrig') + (z.hoechste ? 0 : 1);
@@ -99,12 +106,64 @@ export interface DetailTreffer extends AnsichtTreffer { basis: boolean; handlung
 export const DETAIL_MAX = 500;
 
 /** Detail einer Komponente: jede CVE mit Stufe, Frist und Handlungsbedarf; höchstens DETAIL_MAX, dringende zuerst */
-export function detail(k: AnsichtKomponente, treffer: AnsichtTreffer[]): { komponente: AnsichtKomponente; treffer: DetailTreffer[]; gesamt: number; gekuerzt: boolean } {
+export function detail(k: AnsichtKomponente, treffer: AnsichtTreffer[], jetzt = Date.now()): { komponente: AnsichtKomponente; treffer: DetailTreffer[]; gesamt: number; gekuerzt: boolean } {
   const offen = treffer.filter(t => !t.behobenAm && t.komponente === k.schluessel).map(t => {
     const tr = alsTreffer(t); const f = fristVon(t);
-    return { ...t, basis: istBasis(t), handlungsbedarf: handlungsbedarf(tr), ...(f ? { frist: f } : {}) };
+    return { ...t, basis: istBasis(t), handlungsbedarf: handlungsbedarfOhneAnnahme(tr) && !akzeptiert(tr, jetzt), ...(f ? { frist: f } : {}) };
   });
   offen.sort((a, b) => Number(b.handlungsbedarf) - Number(a.handlungsbedarf) || STUFEN.indexOf(alsStufe(a.stufe)) - STUFEN.indexOf(alsStufe(b.stufe))
     || Number(!!b.kev) - Number(!!a.kev) || (b.cvss ?? 0) - (a.cvss ?? 0) || (b.epss ?? 0) - (a.epss ?? 0) || a.id.localeCompare(b.id));
   return { komponente: k, treffer: offen.slice(0, DETAIL_MAX), gesamt: offen.length, gekuerzt: offen.length > DETAIL_MAX };
+}
+
+/** v1982 — gespeicherte Komponente als Bewertungs-Komponente (für „Change vorschlagen“ ohne neuen Lauf); nur offene Treffer */
+export function alsKomponente(k: AnsichtKomponente, treffer: AnsichtTreffer[]): Komponente {
+  return {
+    schluessel: k.schluessel, host: k.host, name: k.name, art: k.art === 'host' ? 'host' : 'container',
+    ...(k.image ? { image: k.image } : {}), ...(k.version ? { version: k.version } : {}), ...(k.anwendung ? { anwendung: k.anwendung } : {}),
+    erreichbar: k.erreichbar, treffer: treffer.filter(t => !t.behobenAm && t.komponente === k.schluessel).map(alsTreffer),
+    nichtGeprueft: k.nichtGeprueft, geprueft: [], quellenFehler: false,
+  };
+}
+
+export interface VerlaufTag { datum: string; kritisch: number; hoch: number; mittel: number }
+export interface Behebungszeit { stufe: 'kritisch' | 'hoch'; anzahl: number; mittelTage?: number }
+export interface Verlauf { tage: VerlaufTag[]; behebung: Behebungszeit[]; zeitraumTage: number }
+
+/**
+ * v1982 (Spec §3.6 „Verlauf als Diagramm: offene Treffer je Stufe über 90 Tage; mittlere Zeit bis zur Behebung“) — aus erkannt/behoben_am
+ * der gespeicherten Treffer, ohne eigene Tabelle. Ein Tag zählt, was an seinem Ende offen war; die Stufe ist die zuletzt gespeicherte.
+ * Behebungszeit: Treffer, die im Zeitraum behoben wurden (auch durch Entfernen der Komponente), Mittel von erkannt bis behoben.
+ * Gezählt je Treffer-Zeile (CVE × Paket × Komponente), Stufe niedrig nur gezählt, nicht gespeichert — daher nicht im Verlauf.
+ */
+export function verlauf(treffer: Array<Pick<AnsichtTreffer, 'stufe' | 'erkannt' | 'behobenAm'>>, jetzt = Date.now(), zeitraumTage = 90): Verlauf {
+  const tagMs = 86_400_000;
+  const heute = Math.floor(jetzt / tagMs) * tagMs;
+  const erstes = treffer.map(t => Date.parse(t.erkannt)).filter(Number.isFinite).reduce((a, b) => Math.min(a, b), Infinity);
+  const ab = Math.max(heute - (zeitraumTage - 1) * tagMs, Number.isFinite(erstes) ? Math.floor(erstes / tagMs) * tagMs : heute);
+  const n = Math.round((heute - ab) / tagMs) + 1;
+  // Differenzen je Tag: +1 am Tag des Erkennens, −1 am Tag des Behebens (am Tagesende nicht mehr offen); Treffer vor dem Zeitraum gehen in den Startwert
+  const plus = { kritisch: new Array<number>(n + 1).fill(0), hoch: new Array<number>(n + 1).fill(0), mittel: new Array<number>(n + 1).fill(0) };
+  const idx = (ms: number) => Math.max(0, Math.floor((ms - ab) / tagMs));
+  for (const t of treffer) {
+    const s = alsStufe(t.stufe); if (s === 'niedrig') continue;
+    const e = Date.parse(t.erkannt); if (!Number.isFinite(e)) continue;
+    const b = t.behobenAm ? Date.parse(t.behobenAm) : NaN;
+    if (Number.isFinite(b) && b < ab) continue;
+    const ie = idx(e); if (ie > n - 1) continue;
+    plus[s][ie]! += 1;
+    if (Number.isFinite(b)) { const ib = idx(b); if (ib <= n - 1) plus[s][ib]! -= 1; }
+  }
+  const tage: VerlaufTag[] = []; const lauf = { kritisch: 0, hoch: 0, mittel: 0 };
+  for (let i = 0; i < n; i++) {
+    lauf.kritisch += plus.kritisch[i]!; lauf.hoch += plus.hoch[i]!; lauf.mittel += plus.mittel[i]!;
+    tage.push({ datum: new Date(ab + i * tagMs).toISOString().slice(0, 10), ...lauf });
+  }
+  const seit = jetzt - zeitraumTage * tagMs;
+  const behebung = (['kritisch', 'hoch'] as const).map(stufe => {
+    const d = treffer.filter(t => alsStufe(t.stufe) === stufe && t.behobenAm && Date.parse(t.behobenAm) >= seit)
+      .map(t => (Date.parse(t.behobenAm!) - Date.parse(t.erkannt)) / tagMs).filter(x => Number.isFinite(x) && x >= 0);
+    return { stufe, anzahl: d.length, ...(d.length ? { mittelTage: Math.round((d.reduce((a, b) => a + b, 0) / d.length) * 10) / 10 } : {}) };
+  });
+  return { tage, behebung, zeitraumTage };
 }

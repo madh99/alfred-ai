@@ -5,6 +5,19 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Schwachstellen: Verlauf, Behebungszeit, akzeptieren, Change vorschlagen, Lage-Kachel (v1982, App 1.90.0)
+
+- **Verlauf** (Web und App): offene Treffer je Stufe (kritisch, hoch, mittel) über bis zu 90 Tage, berechnet aus „erkannt“ und „behoben am“ der gespeicherten Treffer, ohne eigene Tabelle.
+- **Mittlere Zeit bis zur Behebung** für kritisch und hoch (Treffer, die in den letzten 90 Tagen behoben wurden, auch durch Entfernen der Komponente).
+- **Akzeptieren bis …** im Detail einer Komponente, mit Bestätigung, Datum (morgen bis ein Jahr) und Pflicht-Grund:
+  - Alle gerade offenen Treffer gelten bis dahin nicht als Handlungsbedarf. Das wirkt auf Befunde, A2-Change-Planung, Push-Meldungen und Ansicht; offene Befunde lösen sich beim nächsten Lauf.
+  - Aktiv ausgenutzte Lücken (KEV) bleiben immer Handlungsbedarf; später neu erkannte Treffer zeigen sich wieder.
+  - Status „akzeptiert bis …“ mit Grund in der Tabelle; „Annahme aufheben“ jederzeit.
+  - Speicher: neue Spalten `akzeptiert_bis`, `akzeptiert_grund` an `sicherheit_treffer` (PG v167, SQLite v163).
+- **Change vorschlagen** (nur Container), mit Bestätigung: Alfred plant für diese Komponente sofort, auch wenn sie heute schon versucht wurde (Zielprüfung per Trivy, dann eine Planungsrunde im Infrastruktur-Faden, Freigabe bleibt beim Owner). Das Ergebnis meldet Alfred im Chat: geplant, kein neueres Image mit Wirkung, kein Kandidat oder Fehler.
+- **Lage-Kachel „Sicherheit“** in der App: Ampel, Anzahl kritisch/hoch und überschrittene Fristen; Tippen öffnet die Ansicht. Daten über `GET /api/geraete/sicherheit?kurz=1` (ohne Zeilen und Verlauf), höchstens alle 5 Minuten.
+- API: `POST /api/owner|geraete/sicherheit/:id` mit `aktion` = `akzeptieren` (bis, grund) | `aufheben` | `change_vorschlagen`.
+
 ### Fixed — Sicherheit in der App, Lauf von Hand anstoßen (v1981, App 1.89.1)
 
 - **App-Ansicht „Sicherheit“ meldete HTTP 401:** `/api/geraete/sicherheit` fehlte in der Liste der Pfade, die das Geräte-Sitzungstoken aufrufen darf (`sitzung-pfade.ts`). Ergänzt, mit Test.

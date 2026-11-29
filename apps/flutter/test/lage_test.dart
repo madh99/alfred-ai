@@ -37,6 +37,21 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Lage'), findsOneWidget);
     expect(find.textContaining('HTTP 404'), findsOneWidget); // Fehler nur bei den Vorgängen
+    expect(find.byKey(const Key('lage-sicherheit')), findsNothing); // ohne Sicherheitsdaten keine Kachel
+  });
+
+  testWidgets('1.90.0: Kachel „Sicherheit“ mit Ampel und Anzahl kritisch/hoch, Tippen öffnet die Ansicht', (t) async {
+    final s = _FalscherServer({
+      '/api/lebenszeichen': {'lage': {'text': 'x', 'stand': DateTime.now().toIso8601String()}, 'befunde': {'offen': [], 'erledigt24h': []}},
+      '/api/vorgaenge': {'offene': []},
+      '/api/geraete/sicherheit?kurz=1': {'ampel': 'rot', 'handlungsbedarf': {'kritisch': 10, 'hoch': 21}, 'ueberfaellig': 9},
+    });
+    var geoeffnet = false;
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: Kacheln(server: s, aufSicherheit: () => geoeffnet = true))));
+    await t.pumpAndSettle();
+    expect(find.text('Sicherheit 10 kritisch · 21 hoch · 9 überfällig'), findsOneWidget);
+    await t.tap(find.byKey(const Key('lage-sicherheit')));
+    expect(geoeffnet, isTrue);
   });
 
   final lz = Platform.environment['ALFRED_LAGE_JSON'], vg = Platform.environment['ALFRED_VORGAENGE_JSON'];

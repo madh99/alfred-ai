@@ -3376,4 +3376,13 @@ export const MIGRATIONS: Migration[] = [
       db.exec('CREATE INDEX IF NOT EXISTS idx_sicherheit_treffer_komponente ON sicherheit_treffer (user_id, komponente, behoben_am)');
     },
   },
+  {
+    version: 163,
+    description: 'Schwachstellen-Überwachung B — akzeptiert bis mit Grund je Treffer (SQLite-Spiegel zu PG v167).',
+    up(db) {
+      const spalten = new Set((db.prepare('PRAGMA table_info(sicherheit_treffer)').all() as Array<{ name: string }>).map(s => s.name));
+      if (!spalten.has('akzeptiert_bis')) db.exec('ALTER TABLE sicherheit_treffer ADD COLUMN akzeptiert_bis TEXT');
+      if (!spalten.has('akzeptiert_grund')) db.exec('ALTER TABLE sicherheit_treffer ADD COLUMN akzeptiert_grund TEXT');
+    },
+  },
 ];

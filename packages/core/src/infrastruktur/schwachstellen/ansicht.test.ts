@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { uebersicht, detail, type AnsichtKomponente, type AnsichtTreffer } from './ansicht.js';
+import { uebersicht, detail, verlauf, alsKomponente, type AnsichtKomponente, type AnsichtTreffer } from './ansicht.js';
+import { handlungsbedarf } from './bewertung.js';
 
 const JETZT = Date.parse('2026-11-29T12:00:00Z');
 const k = (host: string, name: string, x: Partial<AnsichtKomponente> = {}): AnsichtKomponente => ({ id: `id-${name}`, schluessel: `${host}/${name}`, host, name, art: 'container', erreichbar: false, nichtGeprueft: [], zuletzt: '2026-11-29T05:00:00Z', ...x });
@@ -51,5 +52,49 @@ describe('v1980 Schwachstellen-Übersicht (Etappe B)', () => {
     expect(d.treffer.map(x => [x.id, x.handlungsbedarf, x.basis])).toEqual([['CVE-A', true, false], ['CVE-B', false, true]]);
     expect(d.gesamt).toBe(2);
     expect(d.gekuerzt).toBe(false);
+  });
+});
+
+describe('v1982 akzeptieren, Verlauf, Behebungszeit, Change vorschlagen', () => {
+  it('akzeptiert bis: kein Handlungsbedarf, Status „akzeptiert“; abgelaufen oder KEV → wieder Handlungsbedarf', () => {
+    const offen = t('h/a', 'CVE-1', { stufe: 'kritisch', behoben: '2', akzeptiertBis: '2026-12-31T23:59:59.000Z', akzeptiertGrund: 'kein Netz' });
+    const u = uebersicht([k('h', 'a')], [offen], new Map(), JETZT);
+    expect(u.zeilen[0]).toMatchObject({ handlungsbedarf: false, status: 'akzeptiert', akzeptiertBis: '2026-12-31T23:59:59.000Z', akzeptiertGrund: 'kein Netz' });
+    expect(u.ampel).toBe('gruen');
+    expect(uebersicht([k('h', 'a')], [{ ...offen, akzeptiertBis: '2026-11-01T00:00:00Z' }], new Map(), JETZT).zeilen[0]!.status).toBe('offen');
+    expect(uebersicht([k('h', 'a')], [{ ...offen, kev: '2026-11-20' }], new Map(), JETZT).zeilen[0]!.handlungsbedarf).toBe(true);
+    // nichts, was ohnehin kein Handlungsbedarf ist, wird als „akzeptiert“ ausgewiesen
+    expect(uebersicht([k('h', 'a')], [t('h/a', 'CVE-2', { stufe: 'mittel', akzeptiertBis: '2026-12-31T00:00:00Z' })], new Map(), JETZT).zeilen[0]!.status).toBe('kein Handlungsbedarf');
+    expect(detail(k('h', 'a'), [offen], JETZT).treffer[0]!.handlungsbedarf).toBe(false);
+    expect(handlungsbedarf({ stufe: 'kritisch', behoben: '2', akzeptiertBis: '2999-01-01T00:00:00Z' })).toBe(false);
+  });
+
+  it('Verlauf: offen je Tag und Stufe aus erkannt/behoben; Behebungszeit nur im Zeitraum behobene', () => {
+    const v = verlauf([
+      { stufe: 'kritisch', erkannt: '2026-11-26T08:00:00Z', behobenAm: '2026-11-28T06:00:00Z' }, // 26., 27. offen; am 28. behoben
+      { stufe: 'hoch', erkannt: '2026-11-27T08:00:00Z' },
+      { stufe: 'hoch', erkannt: '2026-11-27T08:00:00Z', behobenAm: '2026-11-27T20:00:00Z' }, // am selben Tag behoben → nie am Tagesende offen
+      { stufe: 'niedrig', erkannt: '2026-11-26T08:00:00Z' }, // nicht im Verlauf
+      { stufe: 'mittel', erkannt: '2026-01-01T00:00:00Z', behobenAm: '2026-02-01T00:00:00Z' }, // vor dem Zeitraum behoben
+    ], JETZT);
+    expect(v.tage[0]!.datum).toBe('2026-09-01');
+    const tag = (d: string) => v.tage.find(x => x.datum === d)!;
+    expect(tag('2026-11-26')).toEqual({ datum: '2026-11-26', kritisch: 1, hoch: 0, mittel: 0 });
+    expect(tag('2026-11-27')).toEqual({ datum: '2026-11-27', kritisch: 1, hoch: 1, mittel: 0 });
+    expect(tag('2026-11-29')).toEqual({ datum: '2026-11-29', kritisch: 0, hoch: 1, mittel: 0 });
+    expect(v.tage.at(-1)!.datum).toBe('2026-11-29');
+    expect(v.behebung).toEqual([{ stufe: 'kritisch', anzahl: 1, mittelTage: 1.9 }, { stufe: 'hoch', anzahl: 1, mittelTage: 0.5 }]);
+    // erst seit kurzem Daten → Verlauf beginnt beim ersten Erkennen
+    expect(verlauf([{ stufe: 'hoch', erkannt: '2026-11-28T00:00:00Z' }], JETZT).tage.map(x => x.datum)).toEqual(['2026-11-28', '2026-11-29']);
+  });
+
+  it('alsKomponente: nur offene Treffer, Basis aus den Quellen, Annahme bleibt erhalten', () => {
+    const komp = alsKomponente(k('h', 'a', { image: 'x:1' }), [
+      t('h/a', 'CVE-1', { stufe: 'kritisch', behoben: '2', akzeptiertBis: '2999-01-01T00:00:00Z' }),
+      t('h/a', 'CVE-2', { quellen: ['trivy'] }),
+      t('h/a', 'CVE-3', { behobenAm: '2026-11-28T00:00:00Z' }),
+    ]);
+    expect(komp).toMatchObject({ art: 'container', image: 'x:1', geprueft: [], quellenFehler: false });
+    expect(komp.treffer.map(x => [x.id, !!x.basis, x.akzeptiertBis ?? null])).toEqual([['CVE-1', false, '2999-01-01T00:00:00Z'], ['CVE-2', true, null]]);
   });
 });

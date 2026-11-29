@@ -2683,4 +2683,12 @@ export const PG_MIGRATIONS: PgMigration[] = [
       await db.execute('CREATE INDEX IF NOT EXISTS idx_sicherheit_treffer_komponente ON sicherheit_treffer (user_id, komponente, behoben_am)', []);
     },
   },
+  {
+    version: 167,
+    description: 'Schwachstellen-Überwachung B — akzeptiert bis mit Grund je Treffer (PG-Spiegel zu SQLite v163).',
+    async up(db) {
+      await db.execute('ALTER TABLE sicherheit_treffer ADD COLUMN IF NOT EXISTS akzeptiert_bis TEXT', []);
+      await db.execute('ALTER TABLE sicherheit_treffer ADD COLUMN IF NOT EXISTS akzeptiert_grund TEXT', []);
+    },
+  },
 ];

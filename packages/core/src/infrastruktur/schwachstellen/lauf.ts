@@ -24,7 +24,7 @@ export interface LaufDeps {
   pause?: (ms: number) => Promise<void>;
 }
 
-export interface Vorher { erkannt: string; epss?: number; kev?: string; stufe?: string }
+export interface Vorher { erkannt: string; epss?: number; kev?: string; stufe?: string; akzeptiertBis?: string }
 
 export interface LaufErgebnis { komponenten: Komponente[]; fehler: string[]; abfragen: { github: number; nvd: number; osv: number; trivy: number } }
 
@@ -129,7 +129,7 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
       if (e !== undefined) t.epss = e;
       if (v) t.kev = v;
       t.stufe = stufe(t, k.erreichbar);
-      if (alt) t.erkannt = alt.erkannt;
+      if (alt) { t.erkannt = alt.erkannt; if (alt.akzeptiertBis) t.akzeptiertBis = alt.akzeptiertBis; } // v1982 Annahme des Owners mitnehmen
     }
   }
   return { komponenten, fehler, abfragen };

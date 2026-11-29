@@ -218,4 +218,11 @@ Die Prüfung geht nicht von einer festen Liste aus, sondern vom Bestand:
   - Auswertung ohne Modell in `schwachstellen/ansicht.ts`: Übersicht je Komponente (Zählung, Handlungsbedarf, Frist, Status über den verknüpften Change des Befund-Problems) und Detail (höchstens 500 Treffer). Basis-Paket = nur Trivy als Quelle.
   - API `GET /api/owner/sicherheit[/:id]` (Web) und `/api/geraete/sicherheit[/:id]` (App), nur Owner.
   - Web-Seite „Sicherheit“ mit Kennzahlen, Tabelle, Filter, Sortierung, Suche und Detail; App-Ansicht „Sicherheit“ mit Ampel, Liste und Detail.
-  - Noch offen aus B/C: Verlauf als Diagramm und mittlere Zeit bis zur Behebung, „akzeptieren bis …“ (braucht Speicherfelder), Aktion „Change vorschlagen“, Kachel auf der Lage-Seite der App.
+  - v1981 / App 1.89.1: App-Pfad in der Sitzungs-Allowlist ergänzt (401 behoben); „Jetzt prüfen“ in Web und App.
+- **B und C abgeschlossen** (v1982 / App 1.90.0, 29.11.2026, Owner: „mach mit den offenen Punkten weiter“):
+  - Verlauf (offen je Stufe, bis 90 Tage) und mittlere Behebungszeit aus `erkannt`/`behoben_am`, ohne eigene Tabelle (`ansicht.ts` `verlauf`).
+  - „Akzeptieren bis …“ je Komponente für alle gerade offenen Treffer, mit Datum (≤ 1 Jahr) und Grund; `akzeptiert_bis`/`akzeptiert_grund` an `sicherheit_treffer`. Wirkt über `handlungsbedarf` (bewertung.ts) auf Befunde, A2, Push und Ansicht; KEV nie akzeptierbar; der Lauf übernimmt die Annahme aus der Vorgeschichte.
+  - „Change vorschlagen“ (Container): A2 für eine Komponente mit aufgehobener Tagessperre; Ergebnis als Meldung ohne Modell.
+  - Bestätigung beider Aktionen = Dialog in Web/App des angemeldeten Owners (kein eigener Bestätigungs-Eintrag).
+  - Lage-Kachel der App über `?kurz=1`.
+  - Offen aus der Spec: Push bei neuem kritisch läuft seit A; Detail-Felder „verknüpfte Mail“ und „EPSS-Perzentil“ kommen mit Etappe D (Mail-Eingang) bzw. sobald das Perzentil gespeichert wird.

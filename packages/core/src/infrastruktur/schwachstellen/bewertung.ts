@@ -21,7 +21,7 @@ export type Stufe = 'kritisch' | 'hoch' | 'mittel' | 'niedrig';
 export const FRIST_H: Record<Stufe, number | undefined> = { kritisch: 48, hoch: 7 * 24, mittel: 30 * 24, niedrig: undefined };
 
 /** `basis`: Paket im Image (Trivy), nicht die Anwendung selbst */
-export interface Treffer extends Advisory { paket: string; installiert: string; epss?: number; kev?: string; stufe: Stufe; erkannt?: string; basis?: boolean }
+export interface Treffer extends Advisory { paket: string; installiert: string; epss?: number; kev?: string; stufe: Stufe; erkannt?: string; basis?: boolean; akzeptiertBis?: string }
 
 const EPSS_HOCH = 0.1;
 
@@ -87,8 +87,15 @@ const cvssAngabe = (t: Pick<Treffer, 'cvss' | 'schwere'>) => (t.cvss !== undefin
  * ohne KEV (Realfall CVE-2011-3389 BEAST in libgnutls, Vaultwarden 1.37.5) ist nie Handlungsbedarf — ein neues Image hilft nicht;
  * es bleibt in Ansicht und Bericht sichtbar. Aktiv ausgenutzt (KEV) bleibt immer ein Befund, auch ohne Fix.
  */
-export const handlungsbedarf = (t: Pick<Treffer, 'stufe' | 'basis' | 'behoben' | 'kev'>): boolean =>
+export const handlungsbedarfOhneAnnahme = (t: Pick<Treffer, 'stufe' | 'basis' | 'behoben' | 'kev'>): boolean =>
   (t.stufe === 'kritisch' && (!t.basis || !!t.behoben || !!t.kev)) || (t.stufe === 'hoch' && !!t.behoben);
+
+/** v1982 — vom Owner akzeptiert und noch nicht abgelaufen; aktiv ausgenutzt (KEV) lässt sich nie wegakzeptieren */
+export const akzeptiert = (t: Pick<Treffer, 'akzeptiertBis' | 'kev'>, jetzt = Date.now()): boolean =>
+  !t.kev && !!t.akzeptiertBis && Date.parse(t.akzeptiertBis) > jetzt;
+
+export const handlungsbedarf = (t: Pick<Treffer, 'stufe' | 'basis' | 'behoben' | 'kev' | 'akzeptiertBis'>): boolean =>
+  handlungsbedarfOhneAnnahme(t) && !akzeptiert(t);
 
 /** Befunde je Komponente (Schlüssel sicherheit:<host>:<name>) — Kategorie sicherheit */
 export function befunde(k: Komponente[], jetzt = new Date()): Auffaelligkeit[] {

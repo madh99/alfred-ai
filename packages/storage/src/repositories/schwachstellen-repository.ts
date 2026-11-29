@@ -15,6 +15,8 @@ export interface SicherheitsKomponente {
 export interface SicherheitsTreffer {
   komponente: string; id: string; paket: string; installiert: string; behoben?: string; cvss?: number; vektor?: string; schwere: string; stufe: string;
   epss?: number; kev?: string; titel: string; link: string; quellen: string[]; aliase: string[]; erkannt: string; zuletzt: string; behobenAm?: string;
+  /** v1982 — vom Owner akzeptiert bis (ISO-Zeit) mit Grund; danach wieder Handlungsbedarf */
+  akzeptiertBis?: string; akzeptiertGrund?: string;
 }
 export interface LaufTreffer { id: string; paket: string; installiert: string; behoben?: string; cvss?: number; vektor?: string; schwere: string; stufe: string; epss?: number; kev?: string; titel: string; link: string; quellen: string[]; aliase: string[] }
 
@@ -25,14 +27,14 @@ export class SchwachstellenRepository {
   constructor(private readonly db: AsyncDbAdapter) {}
 
   /** Vorgeschichte der offenen Treffer je Komponente: `${id}|${paket}` → erstes Erkennen, zuletzt gespeicherte EPSS/KEV und Stufe (neu kritisch = vorher nicht kritisch) */
-  async erkannt(userId: string): Promise<Map<string, Map<string, { erkannt: string; epss?: number; kev?: string; stufe: string }>>> {
-    const rows = await this.db.query('SELECT komponente, treffer_id, paket, erkannt, epss, kev, stufe FROM sicherheit_treffer WHERE user_id = ? AND behoben_am IS NULL', [userId]);
-    const m = new Map<string, Map<string, { erkannt: string; epss?: number; kev?: string; stufe: string }>>();
+  async erkannt(userId: string): Promise<Map<string, Map<string, { erkannt: string; epss?: number; kev?: string; stufe: string; akzeptiertBis?: string }>>> {
+    const rows = await this.db.query('SELECT komponente, treffer_id, paket, erkannt, epss, kev, stufe, akzeptiert_bis FROM sicherheit_treffer WHERE user_id = ? AND behoben_am IS NULL', [userId]);
+    const m = new Map<string, Map<string, { erkannt: string; epss?: number; kev?: string; stufe: string; akzeptiertBis?: string }>>();
     for (const r of rows as Array<Record<string, unknown>>) {
       const k = String(r.komponente);
       if (!m.has(k)) m.set(k, new Map());
       const e = zahl(r.epss);
-      m.get(k)!.set(`${String(r.treffer_id)}|${String(r.paket)}`, { erkannt: String(r.erkannt), stufe: String(r.stufe), ...(e !== undefined ? { epss: e } : {}), ...(r.kev ? { kev: String(r.kev) } : {}) });
+      m.get(k)!.set(`${String(r.treffer_id)}|${String(r.paket)}`, { erkannt: String(r.erkannt), stufe: String(r.stufe), ...(e !== undefined ? { epss: e } : {}), ...(r.kev ? { kev: String(r.kev) } : {}), ...(r.akzeptiert_bis ? { akzeptiertBis: String(r.akzeptiert_bis) } : {}) });
     }
     return m;
   }
@@ -101,6 +103,16 @@ export class SchwachstellenRepository {
       ...(zahl(x.cvss) !== undefined ? { cvss: zahl(x.cvss) } : {}), ...(x.vektor ? { vektor: String(x.vektor) } : {}), schwere: String(x.schwere), stufe: String(x.stufe),
       ...(zahl(x.epss) !== undefined ? { epss: zahl(x.epss) } : {}), ...(x.kev ? { kev: String(x.kev) } : {}), titel: String(x.titel ?? ''), link: String(x.link ?? ''),
       quellen: json(x.quellen, [] as string[]), aliase: json(x.aliase, [] as string[]), erkannt: String(x.erkannt), zuletzt: String(x.zuletzt), ...(x.behoben_am ? { behobenAm: String(x.behoben_am) } : {}),
+      ...(x.akzeptiert_bis ? { akzeptiertBis: String(x.akzeptiert_bis), akzeptiertGrund: String(x.akzeptiert_grund ?? '') } : {}),
     }));
+  }
+
+  /**
+   * v1982 — alle gerade offenen Treffer einer Komponente akzeptieren (bis, Grund) oder die Annahme aufheben (bis = null).
+   * Später neu erkannte Treffer sind nicht erfasst und zeigen sich wieder. Rückgabe: Anzahl betroffener Treffer.
+   */
+  async akzeptieren(userId: string, komponente: string, bis: string | null, grund: string | null): Promise<number> {
+    const r = await this.db.execute('UPDATE sicherheit_treffer SET akzeptiert_bis = ?, akzeptiert_grund = ? WHERE user_id = ? AND komponente = ? AND behoben_am IS NULL', [bis, bis ? grund : null, userId, komponente]);
+    return r.changes ?? 0;
   }
 }
