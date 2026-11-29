@@ -134,9 +134,20 @@ export interface Verlauf { tage: VerlaufTag[]; behebung: Behebungszeit[]; zeitra
  * v1982 (Spec §3.6 „Verlauf als Diagramm: offene Treffer je Stufe über 90 Tage; mittlere Zeit bis zur Behebung“) — aus erkannt/behoben_am
  * der gespeicherten Treffer, ohne eigene Tabelle. Ein Tag zählt, was an seinem Ende offen war; die Stufe ist die zuletzt gespeicherte.
  * Behebungszeit: Treffer, die im Zeitraum behoben wurden (auch durch Entfernen der Komponente), Mittel von erkannt bis behoben.
- * Gezählt je Treffer-Zeile (CVE × Paket × Komponente), Stufe niedrig nur gezählt, nicht gespeichert — daher nicht im Verlauf.
+ * Gezählt wie die Kennzahlen (zaehle): je Komponente und CVE einmal, mit der höchsten Stufe ihrer Zeilen (v1982 live: Zeilen gezählt ergab
+ * 18 kritisch neben der Kennzahl 13). Eine CVE gilt ab ihrem ersten Erkennen als offen, bis keine ihrer Zeilen mehr offen ist.
+ * Stufe niedrig wird nur mit Fix gespeichert — daher nicht im Verlauf.
  */
-export function verlauf(treffer: Array<Pick<AnsichtTreffer, 'stufe' | 'erkannt' | 'behobenAm'>>, jetzt = Date.now(), zeitraumTage = 90): Verlauf {
+export function verlauf(zeilen: Array<Pick<AnsichtTreffer, 'komponente' | 'id' | 'stufe' | 'erkannt' | 'behobenAm'>>, jetzt = Date.now(), zeitraumTage = 90): Verlauf {
+  const gruppen = new Map<string, { stufe: Stufe; erkannt: string; behobenAm?: string; offen: boolean }>();
+  for (const z of zeilen) {
+    const key = `${z.komponente}|${z.id}`; const s = alsStufe(z.stufe); const g = gruppen.get(key);
+    if (!g) { gruppen.set(key, { stufe: s, erkannt: z.erkannt, ...(z.behobenAm ? { behobenAm: z.behobenAm } : {}), offen: !z.behobenAm }); continue; }
+    if (STUFEN.indexOf(s) < STUFEN.indexOf(g.stufe)) g.stufe = s;
+    if (z.erkannt < g.erkannt) g.erkannt = z.erkannt;
+    if (!z.behobenAm) g.offen = true; else if (!g.behobenAm || z.behobenAm > g.behobenAm) g.behobenAm = z.behobenAm;
+  }
+  const treffer = [...gruppen.values()].map(g => ({ stufe: g.stufe, erkannt: g.erkannt, ...(g.offen || !g.behobenAm ? {} : { behobenAm: g.behobenAm }) }));
   const tagMs = 86_400_000;
   const heute = Math.floor(jetzt / tagMs) * tagMs;
   const erstes = treffer.map(t => Date.parse(t.erkannt)).filter(Number.isFinite).reduce((a, b) => Math.min(a, b), Infinity);

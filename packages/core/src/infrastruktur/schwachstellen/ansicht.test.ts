@@ -71,11 +71,11 @@ describe('v1982 akzeptieren, Verlauf, Behebungszeit, Change vorschlagen', () => 
 
   it('Verlauf: offen je Tag und Stufe aus erkannt/behoben; Behebungszeit nur im Zeitraum behobene', () => {
     const v = verlauf([
-      { stufe: 'kritisch', erkannt: '2026-11-26T08:00:00Z', behobenAm: '2026-11-28T06:00:00Z' }, // 26., 27. offen; am 28. behoben
-      { stufe: 'hoch', erkannt: '2026-11-27T08:00:00Z' },
-      { stufe: 'hoch', erkannt: '2026-11-27T08:00:00Z', behobenAm: '2026-11-27T20:00:00Z' }, // am selben Tag behoben → nie am Tagesende offen
-      { stufe: 'niedrig', erkannt: '2026-11-26T08:00:00Z' }, // nicht im Verlauf
-      { stufe: 'mittel', erkannt: '2026-01-01T00:00:00Z', behobenAm: '2026-02-01T00:00:00Z' }, // vor dem Zeitraum behoben
+      { komponente: 'h/a', id: 'CVE-1', stufe: 'kritisch', erkannt: '2026-11-26T08:00:00Z', behobenAm: '2026-11-28T06:00:00Z' }, // 26., 27. offen; am 28. behoben
+      { komponente: 'h/a', id: 'CVE-2', stufe: 'hoch', erkannt: '2026-11-27T08:00:00Z' },
+      { komponente: 'h/b', id: 'CVE-3', stufe: 'hoch', erkannt: '2026-11-27T08:00:00Z', behobenAm: '2026-11-27T20:00:00Z' }, // am selben Tag behoben → nie am Tagesende offen
+      { komponente: 'h/a', id: 'CVE-4', stufe: 'niedrig', erkannt: '2026-11-26T08:00:00Z' }, // nicht im Verlauf
+      { komponente: 'h/a', id: 'CVE-5', stufe: 'mittel', erkannt: '2026-01-01T00:00:00Z', behobenAm: '2026-02-01T00:00:00Z' }, // vor dem Zeitraum behoben
     ], JETZT);
     expect(v.tage[0]!.datum).toBe('2026-09-01');
     const tag = (d: string) => v.tage.find(x => x.datum === d)!;
@@ -85,7 +85,19 @@ describe('v1982 akzeptieren, Verlauf, Behebungszeit, Change vorschlagen', () => 
     expect(v.tage.at(-1)!.datum).toBe('2026-11-29');
     expect(v.behebung).toEqual([{ stufe: 'kritisch', anzahl: 1, mittelTage: 1.9 }, { stufe: 'hoch', anzahl: 1, mittelTage: 0.5 }]);
     // erst seit kurzem Daten → Verlauf beginnt beim ersten Erkennen
-    expect(verlauf([{ stufe: 'hoch', erkannt: '2026-11-28T00:00:00Z' }], JETZT).tage.map(x => x.datum)).toEqual(['2026-11-28', '2026-11-29']);
+    expect(verlauf([{ komponente: 'h/a', id: 'CVE-1', stufe: 'hoch', erkannt: '2026-11-28T00:00:00Z' }], JETZT).tage.map(x => x.datum)).toEqual(['2026-11-28', '2026-11-29']);
+  });
+
+  it('Verlauf zählt wie die Kennzahl: je Komponente und CVE einmal (v1982 live: 18 Zeilen neben Kennzahl 13)', () => {
+    const zeilen: AnsichtTreffer[] = [
+      t('h/a', 'CVE-1', { stufe: 'kritisch', paket: 'libssl' }), t('h/a', 'CVE-1', { stufe: 'kritisch', paket: 'libcrypto' }), // gleiche CVE, zwei Pakete
+      t('h/b', 'CVE-1', { stufe: 'hoch' }), // andere Komponente zählt eigen
+      t('h/a', 'CVE-2', { stufe: 'hoch', paket: 'x', behobenAm: '2026-11-28T10:00:00Z' }), t('h/a', 'CVE-2', { stufe: 'hoch', paket: 'y' }), // eine Zeile noch offen
+    ];
+    const u = uebersicht([k('h', 'a'), k('h', 'b')], zeilen, new Map(), JETZT);
+    const heute = verlauf(zeilen, JETZT).tage.at(-1)!;
+    expect({ kritisch: heute.kritisch, hoch: heute.hoch }).toEqual({ kritisch: u.offen.kritisch, hoch: u.offen.hoch });
+    expect(heute).toMatchObject({ kritisch: 1, hoch: 2 });
   });
 
   it('alsKomponente: nur offene Treffer, Basis aus den Quellen, Annahme bleibt erhalten', () => {

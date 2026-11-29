@@ -5,6 +5,10 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Schwachstellen-Verlauf zählt wie die Kennzahlen (v1983)
+
+- Der Verlauf zählte jede gespeicherte Zeile (CVE × Paket), die Kennzahlen jede CVE einmal je Komponente. Live stand daher heute „18 kritisch“ im Diagramm neben „13“ in der Kennzahl. Der Verlauf fasst jetzt je Komponente und CVE zusammen (höchste Stufe, offen bis keine Zeile mehr offen ist); die mittlere Behebungszeit ebenso.
+
 ### Added — Schwachstellen: Verlauf, Behebungszeit, akzeptieren, Change vorschlagen, Lage-Kachel (v1982, App 1.90.0)
 
 - **Verlauf** (Web und App): offene Treffer je Stufe (kritisch, hoch, mittel) über bis zu 90 Tage, berechnet aus „erkannt“ und „behoben am“ der gespeicherten Treffer, ohne eigene Tabelle.
