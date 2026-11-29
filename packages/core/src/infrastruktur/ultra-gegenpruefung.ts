@@ -115,7 +115,8 @@ export function leseBefunde(antwort: string): UltraBefund[] | undefined {
  * Fassung nicht gegengeprüft ist (der Owner entscheidet mit diesem Wissen).
  */
 export interface GegenpruefungVermerk { fingerabdruck: string; befunde: number; modell?: string; zeit: string; pruefungen?: number; grund?: string }
-export const MAX_GEGENPRUEFUNGEN = 3;
+/** v1980 — Owner 29.11. („viel Geld für wenig Nutzen“: 114 Läufe für 53 Changes, 61 davon Wiederholungen nach Korrekturen): ein Lauf je Change */
+export const MAX_GEGENPRUEFUNGEN = 1;
 /** v1934 — Realfall 23.11. (29b2f140): bei 16.000 verbrauchte das Thinking das ganze Limit → leerer Text, keine Freigabefrage. */
 export const GEGENPRUEFUNG_MAX_TOKENS = 48_000;
 
@@ -127,5 +128,6 @@ export function vermerkText(v: GegenpruefungVermerk): string {
 }
 
 export function grenzeText(v: GegenpruefungVermerk): string {
-  return `⚠️ Von ultra ${v.pruefungen ?? 1}× gegengeprüft, der Plan wurde danach noch einmal geändert — Grenze von ${MAX_GEGENPRUEFUNGEN} Prüfungen je Change erreicht, diese Fassung ist NICHT gegengeprüft.`;
+  const b = v.befunde === 0 ? 'keine Befunde' : `${v.befunde} ${v.befunde === 1 ? 'Befund' : 'Befunde'}`;
+  return `⚠️ Von ultra an einer früheren Fassung gegengeprüft (${b}), der Plan wurde danach geändert — ${MAX_GEGENPRUEFUNGEN === 1 ? 'ein Lauf' : `${MAX_GEGENPRUEFUNGEN} Läufe`} je Change, diese Fassung ist NICHT gegengeprüft.`;
 }

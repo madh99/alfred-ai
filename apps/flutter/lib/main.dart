@@ -41,6 +41,7 @@ import 'beobachter.dart'; // 1.20.0
 import 'projekte.dart'; // 1.15.0
 import 'vorgaenge_ansicht.dart'; // 1.34.0
 import 'changes_ansicht.dart'; // 1.75.0
+import 'sicherheit_ansicht.dart'; // 1.89.0
 import 'eingang.dart'; // 1.36.0
 import 'faden_liste.dart'; // 1.41.0
 import 'faden_aktionen.dart'; // 1.43.0 D2
@@ -238,6 +239,7 @@ class _SitzungState extends State<Sitzung> with WindowListener, TrayListener {
   // 1.4.0 — Owner-Befund 10.10. 19:46: lange Antworten im Zuhören wurden als „nicht an mich" verworfen, weil das
   // Gesprächsfenster erst am Ende der Transkription geprüft wurde. Jetzt zählt der Zustand beim Beginn der Äußerung.
   int hinweiseOffen = 0; // 1.4.0 — Zähler der Sammlung Hinweise (Symbolleiste)
+  int sicherheitZuTun = 0; // 1.89.0 — Komponenten mit Handlungsbedarf (beim Öffnen der Ansicht gezählt)
   int changesOffen = 0; // 1.75.0 — Changes, die laufen, angehalten sind oder auf Freigabe warten
   bool aeusserungImFenster = false;
   /// 1.4.1 — gehörter Text, der eintraf, während Alfred noch antwortete; wird danach gesendet statt verworfen.
@@ -587,6 +589,7 @@ class _SitzungState extends State<Sitzung> with WindowListener, TrayListener {
           Ansicht.notizen => server == null ? const Center(child: Text('Noch nicht mit dem Satelliten verbunden.')) : NotizenAnsicht(json: server!.json), // 1.71.0
           Ansicht.wissen => server == null ? const Center(child: Text('Noch nicht mit dem Satelliten verbunden.')) : WissenAnsicht(json: server!.json), // 1.71.0
           Ansicht.changes => server == null ? const Center(child: Text('Noch nicht mit dem Satelliten verbunden.')) : ChangesAnsicht(json: server!.json, aufNachfragen: _nachfragen, aufSenden: (t) { _neu(() => ansicht = Ansicht.chat); _senden(text: t); }, aufBestaetigungen: () => _neu(() { ansicht = Ansicht.chat; seitenleisteOffen = true; }), aufAnzahl: (n) { if (mounted && n != changesOffen) _neu(() => changesOffen = n); }), // 1.75.0
+          Ansicht.sicherheit => server == null ? const Center(child: Text('Noch nicht mit dem Satelliten verbunden.')) : SicherheitAnsicht(json: server!.json, aufAnzahl: (n) { if (mounted && n != sicherheitZuTun) _neu(() => sicherheitZuTun = n); }), // 1.89.0
           Ansicht.einstellungen => _einstellungen(theme),
           Ansicht.chat => _chat(theme),
         };

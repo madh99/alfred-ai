@@ -446,6 +446,19 @@ export class ChangePlanung {
     return { fehler: `${kurz}: von ultra gegengeprüft — ${r.befunde.length} ${r.befunde.length === 1 ? 'Befund' : 'Befunde'}, der Change ist zurück im Entwurf. Jeden Befund beantworten: change_aendern mit antworten [{einwand, art umgesetzt|abgelehnt, text}] (Plan bei „umgesetzt“ entsprechend ändern), danach erneut freigabe_anfragen. Die Antworten stehen in der Freigabe-Frage.\n${zeilen.join('\n')}` };
   }
 
+  /**
+   * v1980 (Owner 29.11.: Web- und App-Freigabe ohne ultra, aber sichtbar) — Stand der Gegenprüfung für den Freigabe-Dialog, ohne
+   * eine Prüfung auszulösen: nicht nötig / geprüft (dieser Plan) / an früherer Fassung geprüft / nicht gegengeprüft.
+   */
+  async gegenpruefungStand(owner: string, c: CmdbChangeRequest): Promise<string> {
+    const g = this.d.gegenpruefung;
+    if (!g) return 'Gegenprüfung durch ultra nicht verfügbar.';
+    if (!gegenpruefungAusloeser(c, await this.d.assets().catch(() => []))) return 'Keine Gegenprüfung nötig (kein heikler Change).';
+    const v = await g.vermerk(owner, c.id).catch(() => undefined);
+    if (!v) return '⚠️ NICHT von ultra gegengeprüft (keine Freigabe-Frage gestellt).';
+    return v.fingerabdruck === c.fingerabdruck ? vermerkText(v) : grenzeText(v);
+  }
+
   /** Nach dem Owner-Ja: Einmal-Freigabe verbrauchen und jeden Change mit seinem Fingerabdruck freigeben. */
   async freigebenNachJa(owner: string, input: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
     const changes = Array.isArray(input.changes) ? (input.changes as Array<{ id?: unknown; fingerabdruck?: unknown }>).filter(c => typeof c?.id === 'string' && typeof c?.fingerabdruck === 'string') as Array<{ id: string; fingerabdruck: string }> : [];

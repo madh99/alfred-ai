@@ -153,6 +153,12 @@ class _ChangesAnsichtState extends State<ChangesAnsicht> {
           Text('$kurz · Plan ${fp.length > 12 ? fp.substring(0, 12) : fp}', style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
           const SizedBox(height: 8),
           for (final s in plan) Text('${s['nr']}. ${s['titel']}', style: t.textTheme.bodySmall),
+          // 1.89.0 (Server v1980) — Stand der Gegenprüfung durch ultra; die App-Freigabe löst selbst keine Prüfung aus
+          if (c['gegenpruefung'] is String) ...[
+            const SizedBox(height: 8),
+            Text('${c['gegenpruefung']}', key: const Key('freigeben-gegenpruefung'), style: t.textTheme.bodySmall?.copyWith(
+              color: '${c['gegenpruefung']}'.startsWith('⚠️') ? t.colorScheme.error : t.colorScheme.onSurfaceVariant)),
+          ],
           const SizedBox(height: 8),
           Text(korrigiertWartet(c) ? 'Der korrigierte Plan wird freigegeben; der Change macht am Haltepunkt weiter.' : 'Alfred prüft den Plan vor der Freigabe noch einmal und startet ihn danach.', style: t.textTheme.bodySmall),
         ]))),

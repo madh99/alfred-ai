@@ -1766,6 +1766,9 @@ export class AlfredClient {
   vorgangAbschliessen(id: string, e: { ergebnis: VorgangErgebnisEingabe; kuenftig?: { art: 'wie_heute' | 'stumm' | 'immer_fragen'; tage?: number } }): Promise<{ ok: boolean; titel: string; ergebnis?: string; regel?: string; vorschlag?: string }> { return this.ownerAbruf(`vorgaenge/${encodeURIComponent(id)}`, e as unknown as Record<string, unknown>); }
   fetchBefunde(): Promise<{ offen: BefundZeile[]; erledigt: BefundZeile[] }> { return this.ownerAbruf('befunde'); }
   befundAktion(id: string, b: { aktion: 'stumm'; tage: 7 | 30 | 90 } | { aktion: 'vorgang' }): Promise<{ ok: boolean; titel: string; regel?: string; vorgangId?: string; neu?: boolean }> { return this.ownerAbruf(`befunde/${encodeURIComponent(id)}`, b); }
+  /** v1980 — Spec Schwachstellen-Überwachung Etappe B: Übersicht und Detail einer Komponente */
+  fetchSicherheit(): Promise<SicherheitUebersicht> { return this.ownerAbruf('sicherheit'); }
+  fetchSicherheitDetail(id: string): Promise<SicherheitDetail> { return this.ownerAbruf(`sicherheit/${encodeURIComponent(id)}`); }
   fetchRegeln(): Promise<{ vorschlaege: RegelZeile[]; aktiv: RegelZeile[] }> { return this.ownerAbruf('regeln'); }
   regelAendern(id: string, aktion: 'uebernehmen' | 'ablehnen' | 'widerrufen'): Promise<{ ok: boolean; text: string }> { return this.ownerAbruf(`regeln/${encodeURIComponent(id)}`, { aktion }); }
   fetchHinweise(): Promise<{ hinweise: HinweisZeile[] }> { return this.ownerAbruf('hinweise'); }
@@ -3366,6 +3369,26 @@ export interface VorgangDto { id: string; titel: string; ziel?: string; besitzer
   vorschlag?: { ausfuehrbar: boolean; text: string; grund?: string }; zurueckBis?: string; befund?: string; nieStumm?: boolean; keinProblemBisher?: number }
 /** v1487 — Abschluss eines Vorgangs (wie App): was war es? */
 export interface VorgangErgebnisEingabe { art: 'behoben' | 'entschieden' | 'kein_problem' | 'anders'; ursache?: string; massnahme?: string; entscheidung?: string; text?: string }
+/** v1980 — Schwachstellen-Übersicht (Server: core/infrastruktur/schwachstellen/ansicht.ts) */
+export type SicherheitStufe = 'kritisch' | 'hoch' | 'mittel' | 'niedrig';
+export interface SicherheitZeile {
+  id?: string; schluessel: string; host: string; name: string; art: string; anwendung?: string; version?: string; ziel?: string; erreichbar: boolean;
+  zaehler: Record<SicherheitStufe, number>; hoechste?: SicherheitStufe; cvss?: number; epss?: number; kev: boolean; handlungsbedarf: boolean;
+  frist?: string; ueberfaellig: boolean; status: 'offen' | 'Change geplant' | 'Change läuft' | 'kein Handlungsbedarf';
+  change?: { id: string; titel: string; status: string }; nichtGeprueft: string[]; zuletzt: string;
+}
+export interface SicherheitUebersicht {
+  stand?: string; komponenten: number; ohneZuordnung: number; nichtGeprueft: number; offen: Record<SicherheitStufe, number>;
+  handlungsbedarf: { kritisch: number; hoch: number }; ueberfaellig: number; aeltesteUeberfaellig?: string; ampel: 'rot' | 'gelb' | 'gruen'; zeilen: SicherheitZeile[];
+}
+export interface SicherheitTreffer {
+  id: string; paket: string; installiert: string; behoben?: string; cvss?: number; vektor?: string; schwere: string; stufe: SicherheitStufe;
+  epss?: number; kev?: string; titel: string; link: string; quellen: string[]; aliase: string[]; erkannt: string; basis: boolean; handlungsbedarf: boolean; frist?: string;
+}
+export interface SicherheitDetail {
+  komponente: { id?: string; host: string; name: string; art: string; image?: string; version?: string; anwendung?: string; erreichbar: boolean; nichtGeprueft: string[]; zuletzt: string };
+  treffer: SicherheitTreffer[]; gesamt: number; gekuerzt: boolean;
+}
 export interface BefundZeile { id: string; quelle: string; regel?: string; titel: string; detail?: string; entstanden: string; zuletzt: string; erledigt?: string; anzahl: number; vorgang: boolean; vorgangId?: string; nieStumm?: boolean }
 export interface RegelZeile { id: string; text: string; wirkung: string; bis?: string; begruendung?: string; herkunft: string; status: string; abgelaufen: boolean; erstellt: string }
 export interface HinweisFeld { key: string; label: string; type: 'text' | 'date' | 'number' }

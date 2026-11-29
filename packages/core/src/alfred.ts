@@ -15324,7 +15324,9 @@ A clean, idiomatic scaffold matching the stack. After this, "npm run dev" (or eq
             return new Set(offen.filter(p => p.skillName === 'infrastruktur' && (p.skillParams as { action?: string } | undefined)?.action === 'freigeben')
               .flatMap(p => ((p.skillParams as { changes?: Array<{ id?: string }> }).changes ?? []).map(x => x.id).filter((x): x is string => !!x)));
           };
-          const kurz = (c: import('@alfred/types').CmdbChangeRequest, frei?: Set<string>) => {
+          // v1980 — Stand der Gegenprüfung (ultra) für den Freigabe-Dialog, nur bei freigebbaren Changes, ohne eine Prüfung auszulösen
+          const gpStand = async (o: string, cs: import('@alfred/types').CmdbChangeRequest[]): Promise<Map<string, string>> => new Map(await Promise.all(cs.filter(c => freigabeMoeglich(c)).map(async c => [c.id, this.changePlanung ? await this.changePlanung.gegenpruefungStand(o, c).catch(() => 'Stand der Gegenprüfung nicht lesbar.') : 'Gegenprüfung nicht verfügbar.'] as const)));
+          const kurz = (c: import('@alfred/types').CmdbChangeRequest, frei?: Set<string>, gp?: Map<string, string>) => {
             const l = c.lauf as { phase?: string; schritt?: number; start?: string; ende?: string; grund?: string; ergebnisse?: Array<{ nr: number; ok: boolean; aktionOk?: boolean; ende?: string; fehler?: string }> } | undefined;
             const st = (c.schritte ?? []) as Array<{ nr: number; titel: string; art: string }>;
             const akt = l?.schritt ? st.find(x => x.nr === l.schritt) : undefined;
@@ -15332,16 +15334,17 @@ A clean, idiomatic scaffold matching the stack. After this, "npm run dev" (or eq
               id: c.id, titel: c.title, status: c.status, typ: c.type, risiko: c.riskLevel, schritte: st.length, geplantAb: c.scheduledAt, ausfallMinuten: c.ausfallMinuten, freigegebenUeber: c.freigegebenUeber, phase: l?.phase, erstellt: c.createdAt,
               ...(frei && c.status === 'submitted' ? { freigabeOffen: frei.has(c.id) } : {}),
               // v1979 — App-Knopf „Freigeben …“: auch für korrigierte, angehaltene Changes; der Fingerabdruck bindet die Freigabe an diesen Plan
-              ...(freigabeMoeglich(c) ? { freigabeMoeglich: true, fingerabdruck: c.fingerabdruck, planSchritte: st.map(x => ({ nr: x.nr, titel: x.titel })) } : {}),
+              ...(freigabeMoeglich(c) ? { freigabeMoeglich: true, fingerabdruck: c.fingerabdruck, ...(gp?.has(c.id) ? { gegenpruefung: gp.get(c.id) } : {}), planSchritte: st.map(x => ({ nr: x.nr, titel: x.titel })) } : {}),
               ...(l ? { lauf: { schritt: l.schritt, schrittTitel: akt?.titel, fertig: (l.ergebnisse ?? []).filter(e => e.ok).length, start: l.start, ende: l.ende, grund: l.grund?.slice(0, 300), schrittListe: st.map(x => ({ nr: x.nr, titel: x.titel, art: x.art, ok: (l.ergebnisse ?? []).find(e => e.nr === x.nr)?.ok ?? null })) } } : {}),
             };
           };
           const listeFuer = async (o: string) => {
             const [vs, cs, frei] = await Promise.all([vr.liste(o), ir.listChangeRequests(o, { limit: 500 }), offeneFreigaben()]);
             const mitSchritten = cs.filter(c => c.schritte?.length);
+            const gp = await gpStand(o, mitSchritten);
             return {
-              vorhaben: vs.map(v => ({ id: v.id, titel: v.titel, ziel: v.ziel, status: v.status, hosts: v.hosts, architekturVersion: v.architekturVersion, geaendert: v.geaendert, changes: mitSchritten.filter(c => c.vorhabenId === v.id).map(c => kurz(c, frei)) })),
-              ohneVorhaben: mitSchritten.filter(c => !c.vorhabenId).map(c => kurz(c, frei)),
+              vorhaben: vs.map(v => ({ id: v.id, titel: v.titel, ziel: v.ziel, status: v.status, hosts: v.hosts, architekturVersion: v.architekturVersion, geaendert: v.geaendert, changes: mitSchritten.filter(c => c.vorhabenId === v.id).map(c => kurz(c, frei, gp)) })),
+              ohneVorhaben: mitSchritten.filter(c => !c.vorhabenId).map(c => kurz(c, frei, gp)),
             };
           };
           // v1601 — dieselbe Liste für die App-Ansicht „Changes“ (nur Owner-Geräte, siehe ownerAnsichten)
@@ -15370,7 +15373,9 @@ A clean, idiomatic scaffold matching the stack. After this, "npm run dev" (or eq
               if (!v) throw Object.assign(new Error('Vorhaben nicht gefunden'), { status: 404 });
               const doc = v.architekturDocId ? await cr.getDocumentById(o, v.architekturDocId).catch(() => null) : null;
               const frei = await offeneFreigaben();
-              const cs = (await ir.listChangeRequests(o, { limit: 500 })).filter(c => c.vorhabenId === v.id).map(c => kurz(c, frei));
+              const roh = (await ir.listChangeRequests(o, { limit: 500 })).filter(c => c.vorhabenId === v.id);
+              const gp = await gpStand(o, roh);
+              const cs = roh.map(c => kurz(c, frei, gp));
               const einwaende = this.einwandDienst ? await this.einwandDienst.liste(o, 'vorhaben', v.id) : [];
               return { vorhaben: { id: v.id, titel: v.titel, ziel: v.ziel, status: v.status, hosts: v.hosts, entscheidungen: v.entscheidungen, architekturVersion: v.architekturVersion, bestandDocId: v.bestandDocId }, architektur: doc ? { titel: doc.title, inhalt: doc.content, version: doc.version } : null, changes: cs, einwaende };
             },
@@ -15418,7 +15423,15 @@ A clean, idiomatic scaffold matching the stack. After this, "npm run dev" (or eq
             }
             return itsmRepo.updateIncident(await resolveUser(uid), id, mapped as any);
           },
-          listChanges: async (uid: string, filters?: Record<string, unknown>) => itsmRepo.listChangeRequests(await resolveUser(uid), filters as any),
+          listChanges: async (uid: string, filters?: Record<string, unknown>) => {
+            const u = await resolveUser(uid);
+            const cs = await itsmRepo.listChangeRequests(u, filters as any);
+            // v1980 — Web-Freigabe-Dialog zeigt den Stand der Gegenprüfung (ultra), ohne eine Prüfung auszulösen
+            const { freigabeMoeglich: fm } = await import('./infrastruktur/change-planung.js');
+            const cp = this.changePlanung;
+            if (!cp) return cs;
+            return Promise.all(cs.map(async c => (fm(c) ? { ...c, gegenpruefung: await cp.gegenpruefungStand(u, c).catch(() => 'Stand der Gegenprüfung nicht lesbar.') } : c)));
+          },
           createChange: async (uid: string, data: Record<string, unknown>) => itsmRepo.createChangeRequest(await resolveUser(uid), data as any),
           updateChange: async (uid: string, id: string, data: Record<string, unknown>) => {
             const mapped: Record<string, unknown> = {};
@@ -18100,7 +18113,30 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       this.logger.info({ geraetId, change: f.id, ueber }, 'v1979 Change-Freigabe');
       return { id: f.id, titel: f.title, status: f.status };
     } : undefined;
-    return Object.assign(ansichten, this.weitereAnsichten(owner, db, geraetId), this.changesUebersicht ? { changes: this.changesUebersicht } : {}, this.architekturFassung ? { architekturFassung: this.architekturFassung } : {}, changeFreigeben ? { changeFreigeben } : {});
+    // v1980 — Spec Schwachstellen-Überwachung Etappe B/C: Übersicht und Detail aus den gespeicherten Treffern (nur lesend, ohne Modell)
+    const { SchwachstellenRepository, ProblemRepository: ProblemSi, ItsmRepository: ItsmSi } = await import('@alfred/storage');
+    const sr = new SchwachstellenRepository(db);
+    const sicherheitChanges = async () => {
+      const vor = 'infrastruktur-bestand:';
+      const probs = (await new ProblemSi(db).listProblemsByDetection(owner, `${vor}sicherheit:`).catch(() => [])).filter(p => p.status !== 'resolved' && p.status !== 'closed' && p.linkedChangeRequestId);
+      if (!probs.length) return new Map<string, { id: string; titel: string; status: string }>();
+      const cs = new Map((await new ItsmSi(db).listChangeRequests(owner, { limit: 500 }).catch(() => [])).map(c => [c.id, c] as const));
+      const m = new Map<string, { id: string; titel: string; status: string }>();
+      for (const p of probs) { const c = cs.get(p.linkedChangeRequestId!); if (c) m.set(String(p.detectionMethod).slice(vor.length), { id: c.id, titel: c.title, status: c.status }); }
+      return m;
+    };
+    const sicherheit = async () => {
+      const { uebersicht } = await import('./infrastruktur/schwachstellen/ansicht.js');
+      const [ks, ts, ch] = await Promise.all([sr.komponenten(owner), sr.treffer(owner), sicherheitChanges()]);
+      return uebersicht(ks, ts, ch);
+    };
+    const sicherheitDetail = async (id: string) => {
+      const { detail } = await import('./infrastruktur/schwachstellen/ansicht.js');
+      const k = (await sr.komponenten(owner)).find(x => x.id === id);
+      if (!k) return null;
+      return detail(k, await sr.treffer(owner, { komponente: k.schluessel }));
+    };
+    return Object.assign(ansichten, this.weitereAnsichten(owner, db, geraetId), this.changesUebersicht ? { changes: this.changesUebersicht } : {}, this.architekturFassung ? { architekturFassung: this.architekturFassung } : {}, changeFreigeben ? { changeFreigeben } : {}, { sicherheit, sicherheitDetail });
   }
 
   /** v1536 (Owner 20.10. „1–5 wie vorgeschlagen“) — Notizen, Wissen, Interessen, Ziele und Nutzung für die Apps (nur Owner). */

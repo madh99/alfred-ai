@@ -212,5 +212,10 @@ Die Prüfung geht nicht von einer festen Liste aus, sondern vom Bestand:
   - Ohne Wirkung: embyserver.
 - **Offen:**
   - Doppeltes CMDB-Asset at-uls2024-media01p: e4c7a51e (unknown) und c615d4a6 (active).
-  - B: Web, C: Apps, D: Windows/SQL Server, Netzwerk, Home Assistant direkt, Mail-Regel Bitwarden.
+  - D: Windows/SQL Server, Netzwerk, Home Assistant direkt, Mail-Regel Bitwarden.
   - Trivy-Dateisystem-Scan der Hosts.
+- **B und C, erster Teil** (v1980 / App 1.89.0, 29.11.2026, Owner: „wann kommt die Übersicht in der App und im Web?“):
+  - Auswertung ohne Modell in `schwachstellen/ansicht.ts`: Übersicht je Komponente (Zählung, Handlungsbedarf, Frist, Status über den verknüpften Change des Befund-Problems) und Detail (höchstens 500 Treffer). Basis-Paket = nur Trivy als Quelle.
+  - API `GET /api/owner/sicherheit[/:id]` (Web) und `/api/geraete/sicherheit[/:id]` (App), nur Owner.
+  - Web-Seite „Sicherheit“ mit Kennzahlen, Tabelle, Filter, Sortierung, Suche und Detail; App-Ansicht „Sicherheit“ mit Ampel, Liste und Detail.
+  - Noch offen aus B/C: Verlauf als Diagramm und mittlere Zeit bis zur Behebung, „akzeptieren bis …“ (braucht Speicherfelder), Aktion „Change vorschlagen“, Kachel auf der Lage-Seite der App.

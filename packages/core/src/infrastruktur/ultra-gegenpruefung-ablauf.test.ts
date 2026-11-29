@@ -94,24 +94,30 @@ describe('Spec Stufe ultra U2.2 — Gegenprüfung in freigabe_anfragen', () => {
     expect(a.fragen[0]).toContain('nicht umgesetzt: list_vms zeigt');
   });
 
-  it('Vermerk gilt nur für den geprüften Plan: geänderter Plan → neu prüfen; ab der Grenze offen ausgewiesen', async () => {
-    const a = aufbau([{ befunde: [] }, { befunde: [] }, { befunde: [] }]);
+  it('v1980 ein Lauf je Change: geänderter Plan → keine neue Prüfung, offen ausgewiesen; Stand für den Dialog', async () => {
+    const a = aufbau([{ befunde: [] }, { befunde: [] }]);
     const r = await a.pl.planen('o', [plan('hoch')]);
     if (!r.ok) throw new Error(r.fehler.join('\n'));
     const id = r.changes[0]!.id;
     const aendere = async (name: string) => { const p = plan('hoch'); (p.schritte[1]!.parameter as { name: string }).name = name; (p.schritte[1]!.pruefung as { erwartet: string }).erwartet = name; (p.schritte[1]!.rueckweg as { parameter: { name: string } }).parameter.name = name; expect((await a.pl.aendern('o', id, p)).ok).toBe(true); };
+    const stand = async () => a.pl.gegenpruefungStand('o', (await a.pl.liste('o')).find(c => c.id === id)!);
+    expect(await stand()).toContain('NICHT von ultra gegengeprüft');
     expect((await a.pl.freigabeAnfragen('o', [id])).ok).toBe(true);
     expect(a.aufrufe()).toBe(1);
+    expect(await stand()).toBe('Von ultra gegengeprüft (Anlass: Risiko high): keine Befunde.');
     await aendere('zwei');
     expect((await a.pl.freigabeAnfragen('o', [id])).ok).toBe(true);
-    expect(a.aufrufe()).toBe(2);
-    expect(a.fragen[1]).toContain('Von ultra gegengeprüft (2. Prüfung, nach Überarbeitung; Anlass: Risiko high): keine Befunde.');
-    await aendere('drei');
-    expect((await a.pl.freigabeAnfragen('o', [id])).ok).toBe(true);
-    await aendere('vier');
-    expect((await a.pl.freigabeAnfragen('o', [id])).ok).toBe(true);
-    expect(a.aufrufe()).toBe(3);
-    expect(a.fragen[3]).toContain('diese Fassung ist NICHT gegengeprüft');
+    expect(a.aufrufe()).toBe(1);
+    expect(a.fragen[1]).toContain('an einer früheren Fassung gegengeprüft (keine Befunde)');
+    expect(a.fragen[1]).toContain('diese Fassung ist NICHT gegengeprüft');
+    expect(await stand()).toContain('diese Fassung ist NICHT gegengeprüft');
+  });
+
+  it('v1980 Stand: Risiko low ohne heiklen Schritt → keine Gegenprüfung nötig', async () => {
+    const a = aufbau([]);
+    const r = await a.pl.planen('o', [plan('niedrig')]);
+    if (!r.ok) throw new Error(r.fehler.join('\n'));
+    expect(await a.pl.gegenpruefungStand('o', (await a.pl.liste('o')).find(c => c.id === r.changes[0]!.id)!)).toContain('Keine Gegenprüfung nötig');
   });
 
   it('Risiko high ohne Befunde: Frage mit „keine Befunde“', async () => {

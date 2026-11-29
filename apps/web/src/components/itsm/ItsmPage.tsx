@@ -64,6 +64,8 @@ interface ChangeRequest {
   auswirkung?: { assets: string[]; abhaengige: string[]; services: Array<{ name: string; kritikalitaet: string }>; kritisch: boolean; offeneIncidents: string[]; ueberschneidungen: string[] };
   pruefung?: { fehler: string[]; hinweise: string[]; zeit: string };
   fingerabdruck?: string;
+  /** v1980 — Stand der Gegenprüfung durch ultra (nur freigebbare Changes) */
+  gegenpruefung?: string;
   freigabeFingerabdruck?: string;
   freigegebenAt?: string;
   freigegebenUeber?: string;
@@ -1752,7 +1754,7 @@ export function ItsmPage() {
               {/* Action Buttons — mit Modal für Pflichtfelder */}
               <div className="flex gap-2 flex-wrap pt-2 border-t border-[#1f1f1f]">
                 {mitSchritten && wartetAufFreigabe(selectedChange) && (
-                  <button onClick={() => { if (confirm(`Change „${selectedChange.title}“ mit ${selectedChange.schritte!.length} Schritten freigeben?\nDie Freigabe gilt genau für Plan ${selectedChange.fingerabdruck?.slice(0, 12)} — jede Änderung braucht eine neue Freigabe.`)) submitChangeTransition(selectedChange.id, 'approved', {}); }}
+                  <button onClick={() => { if (confirm(`Change „${selectedChange.title}“ mit ${selectedChange.schritte!.length} Schritten freigeben?\nDie Freigabe gilt genau für Plan ${selectedChange.fingerabdruck?.slice(0, 12)} — jede Änderung braucht eine neue Freigabe.${selectedChange.gegenpruefung ? `\n\n${selectedChange.gegenpruefung}` : ''}`)) submitChangeTransition(selectedChange.id, 'approved', {}); }}
                     className="px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-500 text-white rounded">Freigeben (Plan {selectedChange.fingerabdruck?.slice(0, 8)})</button>
                 )}
                 {mitSchritten && selectedChange.status === 'approved' && <span className="text-xs text-gray-500 self-center">Ausführung über den Ausführungsmotor (folgt)</span>}

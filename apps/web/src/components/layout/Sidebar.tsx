@@ -34,6 +34,7 @@ const TOOLS = [
 const HAUS = [
   { href: `${BASE}/lebenszeichen/`, label: 'Lage', icon: '💓' },
   { href: `${BASE}/befunde/`, label: 'Befunde', icon: '⚠️' },
+  { href: `${BASE}/sicherheit/`, label: 'Sicherheit', icon: '🛡️' }, // v1980 Schwachstellen (CVE)
   { href: `${BASE}/beobachter/`, label: 'Beobachter', icon: '🔭' }, // v1429
   { href: `${BASE}/vorhaben/`, label: 'Vorhaben', icon: '🗺️' }, // Vorhaben-Übersicht
   { href: `${BASE}/wartung/`, label: 'Wartung', icon: '🛠️' }, // I4b

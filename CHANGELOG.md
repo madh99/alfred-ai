@@ -5,6 +5,24 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Schwachstellen-Übersicht im Web und in der App (v1980, App 1.89.0)
+
+- **Web-Seite „Sicherheit“** (Gruppe „Haus & Systeme“):
+  - Kennzahlen: Lage, Handlungsbedarf kritisch/hoch, überschrittene Fristen, offene Treffer je Stufe, letzter Lauf, Prüflücken.
+  - Tabelle je Komponente: Version → behobene Version, höchste Stufe, offene Treffer, CVSS als Balken, EPSS, KEV, Erreichbarkeit von außen, Frist und Status (offen / Change geplant / Change läuft / kein Handlungsbedarf, mit verknüpftem Change).
+  - Filter (Handlungsbedarf, Frist überschritten, alle), Sortierung (Dringlichkeit, CVSS, Frist, Host) und Suche.
+  - Detail je Komponente: jede offene CVE mit Aliasen, Titel, Link, Paket, installierter und behobener Version, CVSS-Vektor, EPSS, KEV-Datum, Frist und Markierung „Basis-Image“. Höchstens 500 Treffer, die dringendsten zuerst.
+- **App: Ansicht „Sicherheit“** mit Ampel, Kennzahlen, Liste (Handlungsbedarf oder alle) und Detail je Komponente. Der Zähler in der Symbolleiste zeigt die Komponenten mit Handlungsbedarf.
+- **Server:** `GET /api/owner/sicherheit` und `/api/geraete/sicherheit` (Übersicht) sowie `…/sicherheit/:id` (Detail), nur für den Owner.
+  - Die Auswertung kommt ohne Modell aus und nutzt dieselben Regeln wie Befunde und Tagesdokument: gezählt wird je CVE und Komponente; Handlungsbedarf heißt kritisch immer, hoch nur mit Fix, Basis-Pakete ohne Fix und ohne KEV nie; die Frist läuft ab dem ersten Erkennen.
+- Noch nicht enthalten: Verlauf als Diagramm, mittlere Zeit bis zur Behebung, „akzeptieren bis …“.
+
+### Changed — Gegenprüfung durch ultra: ein Lauf je Change (v1980, App 1.89.0)
+
+- **Höchstens ein Lauf der Gegenprüfung je Change** (bisher drei). Ändert sich der Plan danach, prüft ultra nicht erneut. Die Freigabe-Frage sagt dann offen, dass die neue Fassung nicht gegengeprüft ist, und nennt das Ergebnis der früheren Prüfung.
+- **Freigabe-Dialoge in Web (ITSM) und App zeigen den Stand der Gegenprüfung:** geprüft (mit Anzahl der Befunde), an früherer Fassung geprüft, nicht gegengeprüft oder nicht nötig. Die Freigabe im Web oder in der App löst selbst keine Prüfung aus.
+- Anlass: Vom 22. bis 28.11. liefen 114 Gegenprüfungen für 53 Changes für 167,51 $. 61 davon waren Wiederholungen nach Korrekturen, die jedes Mal neue, meist kleinere Befunde brachten.
+
 ### Added — Changes in der App freigeben (v1979, App 1.88.0)
 
 - **Knopf „Freigeben …“ in der Changes-Ansicht der App:** Er erscheint bei Changes im Status `submitted` und bei korrigierten, angehaltenen Changes, deren neuer Plan noch nicht freigegeben ist.

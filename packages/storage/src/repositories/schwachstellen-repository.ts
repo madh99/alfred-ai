@@ -7,6 +7,8 @@ import { randomUUID } from 'node:crypto';
  * Strukturen: core/infrastruktur/schwachstellen/bewertung.ts.
  */
 export interface SicherheitsKomponente {
+  /** v1980 — Zeilen-ID für die Ansicht (Web/App-Detail); beim Speichern ohne Bedeutung */
+  id?: string;
   schluessel: string; host: string; name: string; art: string; image?: string; version?: string; anwendung?: string; erreichbar: boolean;
   nichtGeprueft: string[]; zaehler: Record<string, number>; zuletzt: string;
 }
@@ -84,7 +86,7 @@ export class SchwachstellenRepository {
   async komponenten(userId: string): Promise<SicherheitsKomponente[]> {
     const rows = await this.db.query('SELECT * FROM sicherheit_komponenten WHERE user_id = ? ORDER BY host, name', [userId]);
     return (rows as Array<Record<string, unknown>>).map(x => ({
-      schluessel: String(x.schluessel), host: String(x.host), name: String(x.name), art: String(x.art), ...(x.image ? { image: String(x.image) } : {}), ...(x.version ? { version: String(x.version) } : {}),
+      id: String(x.id), schluessel: String(x.schluessel), host: String(x.host), name: String(x.name), art: String(x.art), ...(x.image ? { image: String(x.image) } : {}), ...(x.version ? { version: String(x.version) } : {}),
       ...(x.anwendung ? { anwendung: String(x.anwendung) } : {}), erreichbar: Number(x.erreichbar) === 1 || x.erreichbar === true, nichtGeprueft: json(x.nicht_geprueft, [] as string[]), zaehler: json(x.zaehler, {} as Record<string, number>), zuletzt: String(x.zuletzt),
     }));
   }

@@ -123,7 +123,7 @@ void main() {
   testWidgets('1.88.0: korrigierter, angehaltener Change lässt sich in der App freigeben — Nein schickt nichts, Ja mit Fingerabdruck', (t) async {
     final d = {'vorhaben': [], 'ohneVorhaben': [
       {'id': '811c766d-aaaa', 'titel': 'Guacamole 1.6.0', 'status': 'in_progress', 'phase': 'angehalten', 'schritte': 2, 'erstellt': '2026-11-28T18:00:00Z',
-        'freigabeMoeglich': true, 'fingerabdruck': 'abcdef0123456789', 'planSchritte': [{'nr': 1, 'titel': 'Sichern'}, {'nr': 2, 'titel': 'Neu starten'}],
+        'freigabeMoeglich': true, 'fingerabdruck': 'abcdef0123456789', 'planSchritte': [{'nr': 1, 'titel': 'Sichern'}, {'nr': 2, 'titel': 'Neu starten'}], 'gegenpruefung': '⚠️ diese Fassung ist NICHT gegengeprüft.',
         'lauf': {'schritt': 2, 'fertig': 1, 'grund': 'Plan korrigiert', 'schrittListe': []}},
       {'id': 'bbbb0000-ffff', 'titel': 'Ohne Freigabe', 'status': 'in_progress', 'phase': 'angehalten', 'schritte': 1, 'erstellt': '2026-11-28T18:00:00Z', 'lauf': {'schritt': 1, 'fertig': 0, 'schrittListe': []}},
     ]};
@@ -138,6 +138,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('2. Neu starten'), findsOneWidget);
     expect(find.textContaining('Plan abcdef012345'), findsOneWidget);
+    expect(find.byKey(const Key('freigeben-gegenpruefung')), findsOneWidget); // 1.89.0
     await t.tap(find.text('Nein'));
     await t.pumpAndSettle();
     expect(posts, isEmpty);

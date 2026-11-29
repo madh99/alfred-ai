@@ -283,6 +283,9 @@ export interface GeraetOwnerAnsichten {
   architekturFassung?(vorhabenId: string): Promise<unknown>;
   /** v1979 — Owner-Freigabe eines Changes aus der App (gleiche Prüfung wie der Web-Knopf, gebunden an den angezeigten Fingerabdruck) */
   changeFreigeben?(id: string, fingerabdruck: string): Promise<unknown>;
+  /** v1980 — Spec Schwachstellen-Überwachung Etappe B/C: Übersicht (Kennzahlen, Komponenten) und Detail einer Komponente, nur lesend */
+  sicherheit?(): Promise<unknown>;
+  sicherheitDetail?(id: string): Promise<unknown>;
   liveMerken?(body: Record<string, unknown>): Promise<unknown>;
 }
 
@@ -2265,9 +2268,9 @@ export class HttpAdapter extends MessagingAdapter {
       this.handleGeraetHinweise(req, res).catch(err => this.safeError(res, err)); // v1343
     } else if (/^\/api\/geraete\/hinweise\/[A-Za-z0-9-]{1,64}$/.test(url.pathname) && req.method === 'POST') {
       this.handleGeraetHinweisEntscheiden(req, res, url).catch(err => this.safeError(res, err)); // v1343
-    } else if (/^\/api\/owner\/(aufgaben|erinnerungen|gedaechtnis|vorgaenge|befunde|regeln|hinweise)(\/[A-Za-z0-9_-]{1,64})?$/.test(url.pathname)) {
+    } else if (/^\/api\/owner\/(aufgaben|erinnerungen|gedaechtnis|vorgaenge|befunde|regeln|hinweise|sicherheit)(\/[A-Za-z0-9_-]{1,64})?$/.test(url.pathname)) {
       this.handleWebOwnerAnsicht(req, res, url).catch(err => this.safeError(res, err)); // v1487
-    } else if (/^\/api\/geraete\/(aufgaben|erinnerungen|gedaechtnis|vorgaenge|befunde|regeln|projekte|beobachter|notizen|wissen|interessen|ziele|nutzung|lage|live|changes|vorhaben)(\/[A-Za-z0-9_-]{1,64})?$/.test(url.pathname)) { // v1401 projekte, v1429 beobachter, v1536 notizen/wissen/interessen/ziele/nutzung
+    } else if (/^\/api\/geraete\/(aufgaben|erinnerungen|gedaechtnis|vorgaenge|befunde|regeln|projekte|beobachter|notizen|wissen|interessen|ziele|nutzung|lage|live|changes|vorhaben|sicherheit)(\/[A-Za-z0-9_-]{1,64})?$/.test(url.pathname)) { // v1401 projekte, v1429 beobachter, v1536 notizen/wissen/interessen/ziele/nutzung
       this.handleGeraetOwnerAnsicht(req, res, url).catch(err => this.safeError(res, err)); // v1353
     } else if ((url.pathname === '/api/app/update' || url.pathname === '/api/app/update/datei') && req.method === 'GET') {
       this.handleAppUpdate(req, res, url, url.pathname.endsWith('/datei')).catch(err => this.safeError(res, err)); // v1322
@@ -7358,6 +7361,8 @@ export class HttpAdapter extends MessagingAdapter {
         if (typeof body.fingerabdruck !== 'string' || !body.fingerabdruck) { antwort(400, { error: 'fingerabdruck fehlt' }); return; }
         antwort(200, { ok: true, ...(await a.changeFreigeben(id, body.fingerabdruck) as object) }); return;
       }
+      if (bereich === 'sicherheit' && !id && m === 'GET' && a.sicherheit) { antwort(200, await a.sicherheit()); return; } // v1980
+      if (bereich === 'sicherheit' && id && m === 'GET' && a.sicherheitDetail) { const x = await a.sicherheitDetail(id); antwort(x ? 200 : 404, x ?? { error: 'nicht gefunden' }); return; }
       if (bereich === 'vorhaben' && id && m === 'GET' && a.architekturFassung) { const x = await a.architekturFassung(id); antwort(x ? 200 : 404, x ?? { error: 'nicht gefunden' }); return; } // v1657
       if (bereich === 'live' && !id && m === 'POST' && a.liveMerken) { antwort(200, await a.liveMerken(body)); return; } // v1540
       if (bereich === 'nutzung' && !id && m === 'GET' && a.nutzung) { antwort(200, await a.nutzung(Number(url.searchParams.get('tage')) || undefined)); return; }
