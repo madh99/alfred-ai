@@ -1768,6 +1768,8 @@ export class AlfredClient {
   befundAktion(id: string, b: { aktion: 'stumm'; tage: 7 | 30 | 90 } | { aktion: 'vorgang' }): Promise<{ ok: boolean; titel: string; regel?: string; vorgangId?: string; neu?: boolean }> { return this.ownerAbruf(`befunde/${encodeURIComponent(id)}`, b); }
   /** v1980 — Spec Schwachstellen-Überwachung Etappe B: Übersicht und Detail einer Komponente */
   fetchSicherheit(): Promise<SicherheitUebersicht> { return this.ownerAbruf('sicherheit'); }
+  /** v1981 — Schwachstellen-Lauf sofort anstoßen (sonst täglich 06:00 und nach jeder Bestandsaufnahme) */
+  sicherheitPruefen(): Promise<{ gestartet: boolean; text: string }> { return this.ownerAbruf('sicherheit/pruefen', {}); }
   fetchSicherheitDetail(id: string): Promise<SicherheitDetail> { return this.ownerAbruf(`sicherheit/${encodeURIComponent(id)}`); }
   fetchRegeln(): Promise<{ vorschlaege: RegelZeile[]; aktiv: RegelZeile[] }> { return this.ownerAbruf('regeln'); }
   regelAendern(id: string, aktion: 'uebernehmen' | 'ablehnen' | 'widerrufen'): Promise<{ ok: boolean; text: string }> { return this.ownerAbruf(`regeln/${encodeURIComponent(id)}`, { aktion }); }

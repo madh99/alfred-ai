@@ -118,6 +118,11 @@ export function SicherheitPage() {
   const [sort, setSort] = useState<Sortierung>('dringend');
   const [suche, setSuche] = useState('');
   const [offen, setOffen] = useState<string | null>(null);
+  const [laufText, setLaufText] = useState<string | null>(null);
+  const pruefen = async () => {
+    setLaufText('…');
+    try { setLaufText((await client.sicherheitPruefen()).text); } catch (e) { setLaufText(`Nicht gestartet: ${(e as Error).message}`); }
+  };
 
   const laden = useCallback(async () => {
     try { setU(await client.fetchSicherheit()); setFehler(null); } catch (e) { setFehler((e as Error).message); }
@@ -143,7 +148,11 @@ export function SicherheitPage() {
     <div className="p-6 max-w-6xl mx-auto space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold text-gray-200">🛡️ Sicherheit</h1>
-        <button onClick={() => laden()} className="px-2.5 py-1 text-xs rounded border border-[#1f1f1f] text-gray-500 hover:text-gray-300">Aktualisieren</button>
+        <div className="flex items-center gap-2">
+          {laufText && <span className="text-xs text-gray-500">{laufText}</span>}
+          <button onClick={() => void pruefen()} title="Schwachstellen-Lauf sofort starten (dauert einige Minuten)" className="px-2.5 py-1 text-xs rounded border border-blue-500/40 text-blue-300 hover:bg-blue-500/10">Jetzt prüfen</button>
+          <button onClick={() => laden()} className="px-2.5 py-1 text-xs rounded border border-[#1f1f1f] text-gray-500 hover:text-gray-300">Aktualisieren</button>
+        </div>
       </div>
       <div className="text-xs text-gray-500">Bekannte Schwachstellen (CVE) in Containern und Hosts. Geprüft täglich um 06:00 und nach jeder Bestandsaufnahme. Handlungsbedarf: kritisch immer, hoch nur mit verfügbarem Fix.</div>
 

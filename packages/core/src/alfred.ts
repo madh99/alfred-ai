@@ -18136,7 +18136,14 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       if (!k) return null;
       return detail(k, await sr.treffer(owner, { komponente: k.schluessel }));
     };
-    return Object.assign(ansichten, this.weitereAnsichten(owner, db, geraetId), this.changesUebersicht ? { changes: this.changesUebersicht } : {}, this.architekturFassung ? { architekturFassung: this.architekturFassung } : {}, changeFreigeben ? { changeFreigeben } : {}, { sicherheit, sicherheitDetail });
+    // v1981 — Lauf von Web/App anstoßen (gleicher Weg wie schwachstellen_pruefen im Chat; läuft schon einer, startet kein zweiter)
+    const sicherheitPruefen = async () => {
+      if (!this.schwachstellenAnstoss) return { gestartet: false, text: 'Schwachstellen-Überwachung ist nicht eingerichtet.' };
+      return this.schwachstellenAnstoss('auf Anfrage (Web/App)')
+        ? { gestartet: true, text: 'Lauf gestartet — dauert je nach Anzahl der Images einige Minuten, danach neu laden.' }
+        : { gestartet: false, text: 'Ein Schwachstellen-Lauf läuft bereits.' };
+    };
+    return Object.assign(ansichten, this.weitereAnsichten(owner, db, geraetId), this.changesUebersicht ? { changes: this.changesUebersicht } : {}, this.architekturFassung ? { architekturFassung: this.architekturFassung } : {}, changeFreigeben ? { changeFreigeben } : {}, { sicherheit, sicherheitDetail, sicherheitPruefen });
   }
 
   /** v1536 (Owner 20.10. „1–5 wie vorgeschlagen“) — Notizen, Wissen, Interessen, Ziele und Nutzung für die Apps (nur Owner). */

@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Sicherheit in der App, Lauf von Hand anstoßen (v1981, App 1.89.1)
+
+- **App-Ansicht „Sicherheit“ meldete HTTP 401:** `/api/geraete/sicherheit` fehlte in der Liste der Pfade, die das Geräte-Sitzungstoken aufrufen darf (`sitzung-pfade.ts`). Ergänzt, mit Test.
+- **„Jetzt prüfen“** in Web und App: startet den Schwachstellen-Lauf sofort (`POST …/sicherheit/pruefen`, gleicher Weg wie `schwachstellen_pruefen` im Chat). Läuft bereits einer, startet kein zweiter; die Antwort wird neben dem Knopf angezeigt.
+
 ### Added — Schwachstellen-Übersicht im Web und in der App (v1980, App 1.89.0)
 
 - **Web-Seite „Sicherheit“** (Gruppe „Haus & Systeme“):

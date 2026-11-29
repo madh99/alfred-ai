@@ -37,4 +37,17 @@ void main() {
     expect(find.text('CVE-2024-1'), findsOneWidget);
     expect(find.textContaining('1.30.5 → 1.32.0'), findsOneWidget);
   });
+
+  testWidgets('1.89.1: „Jetzt prüfen“ stößt den Lauf per POST an und zeigt die Antwort', (t) async {
+    final abrufe = <String>[];
+    final u = {'stand': '2026-11-29T05:00:00Z', 'komponenten': 0, 'ohneZuordnung': 0, 'nichtGeprueft': 0, 'ueberfaellig': 0, 'ampel': 'gruen',
+      'offen': {'kritisch': 0, 'hoch': 0, 'mittel': 0, 'niedrig': 0}, 'handlungsbedarf': {'kritisch': 0, 'hoch': 0}, 'zeilen': <dynamic>[]};
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: SicherheitAnsicht(
+      json: (p, {methode = 'GET', koerper}) async { abrufe.add('$methode $p'); return p.endsWith('/pruefen') ? {'gestartet': true, 'text': 'Lauf gestartet'} : u; }))));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('sicherheit-pruefen')));
+    await t.pumpAndSettle();
+    expect(abrufe.last, 'POST /api/geraete/sicherheit/pruefen');
+    expect(find.text('Lauf gestartet'), findsOneWidget);
+  });
 }

@@ -38,9 +38,18 @@ class _SicherheitAnsichtState extends State<SicherheitAnsicht> {
   Map<String, dynamic>? u;
   String? fehler;
   bool alle = false;
+  String? laufText;
 
   @override
   void initState() { super.initState(); _laden(); }
+
+  Future<void> _pruefen() async {
+    setState(() => laufText = '…');
+    try {
+      final r = await widget.json('/api/geraete/sicherheit/pruefen', methode: 'POST', koerper: <String, dynamic>{});
+      if (mounted) setState(() => laufText = '${r['text'] ?? 'gestartet'}');
+    } catch (e) { if (mounted) setState(() => laufText = 'Nicht gestartet: $e'); }
+  }
 
   Future<void> _laden() async {
     try {
@@ -71,8 +80,11 @@ class _SicherheitAnsichtState extends State<SicherheitAnsicht> {
           Row(children: [
             Icon(Icons.shield, color: ampelFarbe, key: const Key('sicherheit-ampel')),
             const SizedBox(width: 8),
-            Text(ampel == 'rot' ? 'Kritischer Handlungsbedarf' : ampel == 'gelb' ? 'Handlungsbedarf (hoch)' : 'Kein Handlungsbedarf', style: t.textTheme.titleSmall),
+            Expanded(child: Text(ampel == 'rot' ? 'Kritischer Handlungsbedarf' : ampel == 'gelb' ? 'Handlungsbedarf (hoch)' : 'Kein Handlungsbedarf', style: t.textTheme.titleSmall)),
+            // 1.89.1 — Lauf sofort anstoßen (sonst täglich 06:00 und nach jeder Bestandsaufnahme)
+            TextButton.icon(key: const Key('sicherheit-pruefen'), onPressed: _pruefen, icon: const Icon(Icons.play_arrow, size: 18), label: const Text('Jetzt prüfen')),
           ]),
+          if (laufText != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(laufText!, key: const Key('sicherheit-lauftext'), style: t.textTheme.labelSmall?.copyWith(color: dim))),
           const SizedBox(height: 10),
           Wrap(spacing: 18, runSpacing: 8, children: [
             _zahl(t, '${hb['kritisch'] ?? 0}', 'kritisch zu tun'),

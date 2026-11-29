@@ -286,6 +286,7 @@ export interface GeraetOwnerAnsichten {
   /** v1980 — Spec Schwachstellen-Überwachung Etappe B/C: Übersicht (Kennzahlen, Komponenten) und Detail einer Komponente, nur lesend */
   sicherheit?(): Promise<unknown>;
   sicherheitDetail?(id: string): Promise<unknown>;
+  sicherheitPruefen?(): Promise<unknown>; // v1981 — Lauf anstoßen
   liveMerken?(body: Record<string, unknown>): Promise<unknown>;
 }
 
@@ -7362,6 +7363,7 @@ export class HttpAdapter extends MessagingAdapter {
         antwort(200, { ok: true, ...(await a.changeFreigeben(id, body.fingerabdruck) as object) }); return;
       }
       if (bereich === 'sicherheit' && !id && m === 'GET' && a.sicherheit) { antwort(200, await a.sicherheit()); return; } // v1980
+      if (bereich === 'sicherheit' && id === 'pruefen' && m === 'POST' && a.sicherheitPruefen) { antwort(200, await a.sicherheitPruefen()); return; } // v1981
       if (bereich === 'sicherheit' && id && m === 'GET' && a.sicherheitDetail) { const x = await a.sicherheitDetail(id); antwort(x ? 200 : 404, x ?? { error: 'nicht gefunden' }); return; }
       if (bereich === 'vorhaben' && id && m === 'GET' && a.architekturFassung) { const x = await a.architekturFassung(id); antwort(x ? 200 : 404, x ?? { error: 'nicht gefunden' }); return; } // v1657
       if (bereich === 'live' && !id && m === 'POST' && a.liveMerken) { antwort(200, await a.liveMerken(body)); return; } // v1540
