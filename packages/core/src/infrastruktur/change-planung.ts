@@ -13,10 +13,22 @@ export interface ChangeSpeicher {
   hole(owner: string, id: string): Promise<CmdbChangeRequest | null>;
   legeAn(owner: string, d: ChangeSchrittDaten): Promise<CmdbChangeRequest>;
   setzeSchritte(owner: string, id: string, d: ChangeSchrittDaten, o?: { haltOhneWirkung?: boolean; korrekturAb?: number }): Promise<CmdbChangeRequest>;
-  freigeben(owner: string, id: string, fingerabdruck: string, ueber: 'frage' | 'web'): Promise<CmdbChangeRequest>;
+  freigeben(owner: string, id: string, fingerabdruck: string, ueber: FreigabeWeg): Promise<CmdbChangeRequest>;
   setzeFreigabeAnfrage(owner: string, id: string, a: { hash: string; bis: string; fingerabdruck: string } | null): Promise<void>;
   /** I4b Teil 4 — Change aus freigegebener Standard-Vorlage (sofort freigegeben) */
   legeStandardAn?(owner: string, d: ChangeSchrittDaten, vorlage: string): Promise<CmdbChangeRequest>;
+}
+/** Weg der Owner-Freigabe: Ja auf die Freigabe-Frage, Knopf im Web oder (v1979) Knopf in der App */
+export type FreigabeWeg = 'frage' | 'web' | 'app';
+/**
+ * v1979 — Owner 28.11. („ich kann weder im web noch in der app etwas freigeben“): braucht dieser Change jetzt eine Freigabe?
+ * submitted, oder korrigiert und angehalten mit einem Plan, den der Owner noch nicht freigegeben hat (dieselbe Regel wie freigabeBereit).
+ */
+export function freigabeMoeglich(c: Pick<CmdbChangeRequest, 'status' | 'lauf' | 'fingerabdruck' | 'freigabeFingerabdruck' | 'schritte'>): boolean {
+  if (!c.schritte?.length) return false;
+  if (c.status === 'submitted') return true;
+  const l = c.lauf as { korrektur?: unknown; phase?: string } | undefined;
+  return c.status === 'in_progress' && !!l?.korrektur && l.phase === 'angehalten' && c.freigabeFingerabdruck !== c.fingerabdruck;
 }
 /** Gültigkeit einer Freigabe-Frage (das Ja kann auch Stunden später kommen; der Fingerabdruck bindet sie an den Plan) */
 export const FREIGABE_FRAGE_GUELTIG_MS = 24 * 3_600_000;
@@ -458,15 +470,20 @@ export class ChangePlanung {
     return { ok: z.every(x => x.startsWith('✓')), text: z.join('\n') };
   }
 
-  /** Freigabe über das Web (angemeldeter Owner, Knopf „Approve“). */
-  async freigebenWeb(owner: string, id: string): Promise<CmdbChangeRequest> {
+  /**
+   * Freigabe über das Web (angemeldeter Owner, Knopf „Approve“) oder — v1979 — über die App (Gerät des Owners). Die App schickt den
+   * Fingerabdruck des Plans mit, den sie angezeigt hat: hat sich der Plan seither geändert, gilt die Freigabe nicht.
+   */
+  async freigebenWeb(owner: string, id: string, o: { ueber?: 'web' | 'app'; fingerabdruck?: string } = {}): Promise<CmdbChangeRequest> {
+    const ueber = o.ueber ?? 'web';
     const c = await this.finde(owner, id);
     if (!c) throw new Error(`Change ${id} nicht gefunden`);
+    if (o.fingerabdruck !== undefined && o.fingerabdruck !== c.fingerabdruck) throw new Error('Der Plan hat sich seit der Anzeige geändert — bitte neu laden und erneut prüfen');
     const b = await this.freigabeBereit(owner, c);
     if (!b.ok) throw new Error(b.grund);
-    const f = await this.d.itsm.freigeben(owner, c.id, c.fingerabdruck!, 'web');
+    const f = await this.d.itsm.freigeben(owner, c.id, c.fingerabdruck!, ueber);
     await this.d.einwand?.erledigeBeantwortete(owner, 'change', f.id);
-    this.d.protokoll?.('I3 Owner-Freigabe', { id: c.id, ueber: 'web' });
+    this.d.protokoll?.('I3 Owner-Freigabe', { id: c.id, ueber });
     this.d.nachFreigabe?.();
     return f;
   }
@@ -478,7 +495,7 @@ export class ChangePlanung {
  * freigabeAnfrage zum aktuellen Plan passt und nicht abgelaufen ist.
  */
 export function freigabeStand(c: CmdbChangeRequest, jetzt = Date.now()): string {
-  if (c.status === 'approved') return `freigegeben ${c.freigegebenAt?.slice(0, 16).replace('T', ' ')} UTC über ${c.freigegebenUeber === 'web' ? 'Web' : 'Freigabe-Frage'}`;
+  if (c.status === 'approved') return `freigegeben ${c.freigegebenAt?.slice(0, 16).replace('T', ' ')} UTC über ${c.freigegebenUeber === 'web' ? 'Web' : c.freigegebenUeber === 'app' ? 'App' : 'Freigabe-Frage'}`;
   const l = c.lauf as { korrektur?: unknown; phase?: string } | undefined;
   const korrigiert = c.status === 'in_progress' && !!l?.korrektur && l.phase === 'angehalten' && c.freigabeFingerabdruck !== c.fingerabdruck;
   if (c.status !== 'submitted' && !korrigiert) return c.status;
@@ -487,7 +504,7 @@ export function freigabeStand(c: CmdbChangeRequest, jetzt = Date.now()): string 
   const was = korrigiert ? 'korrigiert, angehalten — ' : '';
   return offen
     ? `${was}wartet auf die Freigabe des Owners (Frage offen bis ${a!.bis.slice(0, 16).replace('T', ' ')} UTC)`
-    : `${was}bereit zur Freigabe — KEINE Freigabe-Frage offen (freigabe_anfragen stellt sie; der Owner kann auch im Web freigeben)`;
+    : `${was}bereit zur Freigabe — KEINE Freigabe-Frage offen (freigabe_anfragen stellt sie; der Owner kann auch im Web oder in der App freigeben)`;
 }
 
 /** Darstellung eines Changes mit Schritten (Chat). */

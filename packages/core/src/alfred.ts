@@ -15307,6 +15307,7 @@ A clean, idiomatic scaffold matching the stack. After this, "npm run dev" (or eq
           const { VorhabenRepository: VRw, CmdbRepository: CRw, ItsmRepository: IRw } = await import('@alfred/storage');
           const vr = new VRw(dbAdapter), cr = new CRw(dbAdapter), ir = new IRw(dbAdapter);
           const { zeilenUnterschied, fassungAusTitel, vergleichsBasis } = await import('./infrastruktur/fassung-vergleich.js'); // v1657
+          const { freigabeMoeglich } = await import('./infrastruktur/change-planung.js'); // v1979
           const owner = async (uid: string): Promise<string> => {
             const o = this.ownerMasterUserId ?? this.tryOwner();
             const m = uid ? await this.userRepo.getMasterUserId(uid).catch(() => undefined) : o;
@@ -15330,6 +15331,8 @@ A clean, idiomatic scaffold matching the stack. After this, "npm run dev" (or eq
             return {
               id: c.id, titel: c.title, status: c.status, typ: c.type, risiko: c.riskLevel, schritte: st.length, geplantAb: c.scheduledAt, ausfallMinuten: c.ausfallMinuten, freigegebenUeber: c.freigegebenUeber, phase: l?.phase, erstellt: c.createdAt,
               ...(frei && c.status === 'submitted' ? { freigabeOffen: frei.has(c.id) } : {}),
+              // v1979 — App-Knopf „Freigeben …“: auch für korrigierte, angehaltene Changes; der Fingerabdruck bindet die Freigabe an diesen Plan
+              ...(freigabeMoeglich(c) ? { freigabeMoeglich: true, fingerabdruck: c.fingerabdruck, planSchritte: st.map(x => ({ nr: x.nr, titel: x.titel })) } : {}),
               ...(l ? { lauf: { schritt: l.schritt, schrittTitel: akt?.titel, fertig: (l.ergebnisse ?? []).filter(e => e.ok).length, start: l.start, ende: l.ende, grund: l.grund?.slice(0, 300), schrittListe: st.map(x => ({ nr: x.nr, titel: x.titel, art: x.art, ok: (l.ergebnisse ?? []).find(e => e.nr === x.nr)?.ok ?? null })) } } : {}),
             };
           };
@@ -18090,7 +18093,14 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       projekte: geraetId === WEB_OWNER_QUELLE ? undefined : await this.geraeteProjekteFuerApp(owner, geraetId), // v1487 — das Web hat eigene Projekt-Routen
       ...(this.beobachterDienst ? { beobachter: { liste: () => this.beobachterDienst!.liste(), anlegen: (b: Record<string, unknown>) => this.beobachterDienst!.anlegen(b), aendern: (id: string, b: Record<string, unknown>) => this.beobachterDienst!.aendern(id, b) } } : {}), // v1429
     });
-    return Object.assign(ansichten, this.weitereAnsichten(owner, db, geraetId), this.changesUebersicht ? { changes: this.changesUebersicht } : {}, this.architekturFassung ? { architekturFassung: this.architekturFassung } : {});
+    // v1979 — Freigabe aus der App: dieselbe geprüfte Owner-Freigabe wie der Web-Knopf (freigabeBereit), gebunden an den angezeigten Plan
+    const changeFreigeben = this.changePlanung ? async (id: string, fingerabdruck: string) => {
+      const ueber = geraetId === WEB_OWNER_QUELLE ? 'web' as const : 'app' as const;
+      const f = await this.changePlanung!.freigebenWeb(owner, id, { ueber, fingerabdruck });
+      this.logger.info({ geraetId, change: f.id, ueber }, 'v1979 Change-Freigabe');
+      return { id: f.id, titel: f.title, status: f.status };
+    } : undefined;
+    return Object.assign(ansichten, this.weitereAnsichten(owner, db, geraetId), this.changesUebersicht ? { changes: this.changesUebersicht } : {}, this.architekturFassung ? { architekturFassung: this.architekturFassung } : {}, changeFreigeben ? { changeFreigeben } : {});
   }
 
   /** v1536 (Owner 20.10. „1–5 wie vorgeschlagen“) — Notizen, Wissen, Interessen, Ziele und Nutzung für die Apps (nur Owner). */

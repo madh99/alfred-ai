@@ -5,6 +5,18 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Changes in der App freigeben (v1979, App 1.88.0)
+
+- **Knopf „Freigeben …“ in der Changes-Ansicht der App:** Er erscheint bei Changes im Status `submitted` und bei korrigierten, angehaltenen Changes, deren neuer Plan noch nicht freigegeben ist.
+  - Der Dialog zeigt Titel, Fingerabdruck des Plans und alle Schritte. Nein schickt nichts.
+  - Korrigierte Changes heißen in der Liste „korrigiert, wartet auf Freigabe“.
+- **Server:** `POST /api/geraete/changes/:id` mit `{ aktion: "freigeben", fingerabdruck }` (nur Owner-Geräte).
+  - Die Freigabe durchläuft dieselbe Prüfung wie der Web-Knopf: Einwände, erneute Plan-Prüfung und kritische Incidents.
+  - Sie gilt nur, wenn der mitgeschickte Fingerabdruck zum aktuellen Plan passt. Hat sich der Plan seit der Anzeige geändert, wird sie abgewiesen.
+  - Der Weg wird als `app` vermerkt.
+- Die Liste der Changes liefert dafür `freigabeMoeglich`, `fingerabdruck` und die Schritttitel.
+- Anlass: Ein korrigierter, angehaltener Change ließ sich bisher in der App gar nicht freigeben und im Web erst ab v1976.
+
 ### Fixed — Plan-Prüfung: D-Bus-Werkzeuge als Prüfbefehl (v1978)
 
 - **Prüfbefehle mit D-Bus-Werkzeugen werden beim Planen abgewiesen.** Prüfbefehle laufen im Lese-Käfig, und der hat keinen D-Bus-Zugang. Betroffen sind die `*ctl`-Werkzeuge von systemd: `timedatectl`, `hostnamectl`, `loginctl`, `busctl`, `resolvectl`, `networkctl` und `localectl`.

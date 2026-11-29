@@ -1057,7 +1057,7 @@ export class ItsmRepository {
    * I3 — Owner-Freigabe eines Changes mit Schritten: nur, wenn die gespeicherte Prüfung fehlerfrei ist und der freigegebene
    * Fingerabdruck dem aktuellen Plan entspricht. Der Aufrufer stellt sicher, dass die Freigabe vom Owner kommt.
    */
-  async freigebeSchrittChange(userId: string, id: string, fingerabdruck: string, ueber: 'frage' | 'web'): Promise<CmdbChangeRequest> {
+  async freigebeSchrittChange(userId: string, id: string, fingerabdruck: string, ueber: 'frage' | 'web' | 'app'): Promise<CmdbChangeRequest> {
     const e = await this.getChangeRequestById(userId, id);
     if (!e?.schritte?.length) throw new Error(`Change ${id} nicht gefunden oder ohne Schritte`);
     // v1661 — korrigierter angehaltener Change: Freigabe des neuen Plans, Status bleibt in_progress (der Motor macht am Haltepunkt weiter)

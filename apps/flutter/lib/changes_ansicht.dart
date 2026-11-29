@@ -78,11 +78,18 @@ String fassungVergleichTitel(Map<String, dynamic> j) {
 /// (dann wie bisher „Zur Freigabe“).
 bool freigabeAngefragt(Map<String, dynamic> c) => c['freigabeOffen'] != false;
 
+/// 1.88.0 — Owner 28.11. („ich kann weder im web noch in der app etwas freigeben“): kann der Owner den Change hier direkt freigeben?
+/// Der Server liefert das (ab v1979) für submitted und für korrigierte, angehaltene Changes — mit dem Fingerabdruck des Plans.
+bool freigabeMoeglich(Map<String, dynamic> c) => c['freigabeMoeglich'] == true && '${c['fingerabdruck'] ?? ''}'.isNotEmpty;
+
+/// korrigierter, angehaltener Change, dessen neuer Plan noch nicht freigegeben ist
+bool korrigiertWartet(Map<String, dynamic> c) => freigabeMoeglich(c) && '${c['status']}' == 'in_progress';
+
 /// Kurztext zum Status (deutsch), mit Phase für laufende/angehaltene Changes.
 String changeStatusText(Map<String, dynamic> c) {
   final phase = '${c['phase'] ?? ''}';
   if (phase == 'rueckweg') return 'Rückweg läuft';
-  if (phase == 'angehalten') return 'angehalten';
+  if (phase == 'angehalten') return korrigiertWartet(c) ? 'korrigiert, wartet auf Freigabe' : 'angehalten';
   if (phase == 'wartet_owner') return 'wartet auf dich';
   return switch ('${c['status']}') {
     'draft' => 'in Planung',
@@ -129,6 +136,39 @@ class _ChangesAnsichtState extends State<ChangesAnsicht> {
         FilledButton(key: const Key('direkt-ja'), onPressed: () => Navigator.pop(ctx, true), child: const Text('Ja, ausführen')),
       ]));
     if (ja == true) senden(befehl);
+  }
+
+  /// 1.88.0 — Freigabe direkt aus der App: Dialog mit Plan (Schritte, Fingerabdruck), dann dieselbe geprüfte Freigabe wie im Web
+  Future<void> _freigeben(BuildContext context, Map<String, dynamic> c) async {
+    final id = '${c['id']}', kurz = id.length > 8 ? id.substring(0, 8) : id;
+    final fp = '${c['fingerabdruck']}';
+    final plan = ((c['planSchritte'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final ja = await showDialog<bool>(context: context, builder: (ctx) {
+      final t = Theme.of(ctx);
+      return AlertDialog(
+        title: const Text('Change freigeben?'),
+        content: SizedBox(width: 520, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${c['titel'] ?? ''}', style: t.textTheme.titleSmall),
+          Text('$kurz · Plan ${fp.length > 12 ? fp.substring(0, 12) : fp}', style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+          const SizedBox(height: 8),
+          for (final s in plan) Text('${s['nr']}. ${s['titel']}', style: t.textTheme.bodySmall),
+          const SizedBox(height: 8),
+          Text(korrigiertWartet(c) ? 'Der korrigierte Plan wird freigegeben; der Change macht am Haltepunkt weiter.' : 'Alfred prüft den Plan vor der Freigabe noch einmal und startet ihn danach.', style: t.textTheme.bodySmall),
+        ]))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Nein')),
+          FilledButton(key: const Key('freigeben-ja'), onPressed: () => Navigator.pop(ctx, true), child: const Text('Ja, freigeben')),
+        ]);
+    });
+    if (ja != true) return;
+    try {
+      await widget.json('/api/geraete/changes/$id', methode: 'POST', koerper: {'aktion': 'freigeben', 'fingerabdruck': fp});
+      messenger?.showSnackBar(SnackBar(content: Text('Change $kurz freigegeben')));
+    } catch (e) {
+      messenger?.showSnackBar(SnackBar(content: Text('Freigabe nicht möglich: $e')));
+    }
+    await _laden();
   }
 
   DateTime get _jetzt => widget.jetzt?.call() ?? DateTime.now();
@@ -316,6 +356,8 @@ class _ChangesAnsichtState extends State<ChangesAnsicht> {
           const SizedBox(height: 6),
           Wrap(spacing: 6, runSpacing: 4, children: [
             if (schritte.isNotEmpty) TextButton.icon(onPressed: () => setState(() => aufgeklappt ? offen.remove(id) : offen.add(id)), icon: Icon(aufgeklappt ? Icons.expand_less : Icons.expand_more, size: 18), label: Text(aufgeklappt ? 'Schritte ausblenden' : 'Schritte')),
+            // 1.88.0 — direkt freigeben (auch korrigiert-angehaltene Changes), mit Plan-Dialog
+            if (freigabeMoeglich(c)) FilledButton.icon(key: Key('freigeben-$kurz'), onPressed: () => _freigeben(context, c), icon: const Icon(Icons.verified, size: 18), label: const Text('Freigeben …')),
             if (status == 'submitted' && freigabeAngefragt(c) && widget.aufBestaetigungen != null) FilledButton.tonalIcon(onPressed: widget.aufBestaetigungen, icon: const Icon(Icons.verified_outlined, size: 18), label: const Text('Zur Freigabe')),
             // 1.84.0 — Owner 05.11.: „Zur Freigabe“ führte bei nur geplanten Changes in einen leeren Chat
             if (status == 'submitted' && !freigabeAngefragt(c)) FilledButton.tonalIcon(key: Key('freigabe-anfragen-$kurz'), onPressed: () => widget.aufNachfragen('Change $kurz: Freigabe anfragen'), icon: const Icon(Icons.outgoing_mail, size: 18), label: const Text('Freigabe anfragen …')),

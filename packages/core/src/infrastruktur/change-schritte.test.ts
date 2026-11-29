@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { CmdbChangeRequest } from '@alfred/types';
 import type { ChangeSchrittDaten } from '@alfred/storage';
 import { aktionsArt, changeFingerabdruck, plaeneAusSchritten, pruefeChangePlan, zyklus, type PruefKontext, type ChangeSchritt } from './change-schritte.js';
-import { ChangePlanung, planAusChange, vorgaengerAbdruckVon, FREIGABE_FRAGE_GUELTIG_MS } from './change-planung.js';
+import { ChangePlanung, planAusChange, vorgaengerAbdruckVon, FREIGABE_FRAGE_GUELTIG_MS, freigabeMoeglich } from './change-planung.js';
 
 // I3 — Changes mit Schritten: Prüfung beim Anlegen, Fingerabdruck, Paket, Owner-Freigabe
 const skill = (name: string, aktionen: string[], props: Record<string, { type?: string }> = {}, pruefe?: (i: Record<string, unknown>) => string | undefined) =>
@@ -153,7 +153,7 @@ function speicher() {
     hole: async (_o: string, id: string) => db.get(id) ?? null,
     legeAn: async (_o: string, d: ChangeSchrittDaten) => { const id = `chg-${String(++n).padStart(4, '0')}-0000`; db.set(id, aus(d, id)); return db.get(id)!; },
     setzeSchritte: async (_o: string, id: string, d: ChangeSchrittDaten) => { const e = db.get(id)!; const bleibt = e.status === 'approved' && e.freigabeFingerabdruck === d.fingerabdruck; const neu = aus(d, id, e); neu.status = bleibt ? 'approved' : 'submitted'; if (bleibt) neu.freigabeFingerabdruck = e.freigabeFingerabdruck; db.set(id, neu); return neu; },
-    freigeben: async (_o: string, id: string, fp: string, ueber: 'frage' | 'web') => { const e = db.get(id)!; if (e.status !== 'submitted' || e.fingerabdruck !== fp) throw new Error('Freigabe ungültig'); Object.assign(e, { status: 'approved', freigabeFingerabdruck: fp, freigegebenUeber: ueber }); return e; },
+    freigeben: async (_o: string, id: string, fp: string, ueber: 'frage' | 'web' | 'app') => { const e = db.get(id)!; if (e.status !== 'submitted' || e.fingerabdruck !== fp) throw new Error('Freigabe ungültig'); Object.assign(e, { status: 'approved', freigabeFingerabdruck: fp, freigegebenUeber: ueber }); return e; },
     setzeFreigabeAnfrage: async (_o: string, id: string, a: CmdbChangeRequest['freigabeAnfrage'] | null) => { const e = db.get(id)!; if (a) e.freigabeAnfrage = a; else delete e.freigabeAnfrage; },
   };
 }
@@ -286,6 +286,29 @@ describe('I3 Paket planen und Owner-Freigabe', () => {
     await expect(pl.freigebenWeb('o', r.changes[0]!.id)).rejects.toThrow('Offener kritischer Incident');
     incidents = [];
     expect((await pl.freigebenWeb('o', r.changes[0]!.id)).freigegebenUeber).toBe('web');
+  });
+
+  it('v1979 App-Freigabe: nur mit dem angezeigten Fingerabdruck, Weg „app“', async () => {
+    const it3 = speicher();
+    const pl = new ChangePlanung({ itsm: it3, skill: n => SKILLS[n] as never, assets: async () => assets, auswirkung: keineAuswirkung });
+    const r = await pl.planen('o', [snapshotChange()]);
+    if (!r.ok) throw new Error('x');
+    const c = r.changes[0]!;
+    await expect(pl.freigebenWeb('o', c.id, { ueber: 'app', fingerabdruck: 'veraltet' })).rejects.toThrow('Plan hat sich seit der Anzeige geändert');
+    expect((await it3.hole('o', c.id))!.status).toBe('submitted');
+    expect((await pl.freigebenWeb('o', c.id, { ueber: 'app', fingerabdruck: c.fingerabdruck! })).freigegebenUeber).toBe('app');
+  });
+});
+
+describe('v1979 freigabeMoeglich', () => {
+  const s = [{ nr: 1 }] as never;
+  it('submitted mit Schritten, korrigiert-angehalten mit neuem Plan — sonst nicht', () => {
+    expect(freigabeMoeglich({ status: 'submitted', schritte: s })).toBe(true);
+    expect(freigabeMoeglich({ status: 'submitted', schritte: [] as never })).toBe(false);
+    expect(freigabeMoeglich({ status: 'in_progress', schritte: s, lauf: { korrektur: { ab: 2 }, phase: 'angehalten' }, fingerabdruck: 'neu', freigabeFingerabdruck: 'alt' } as never)).toBe(true);
+    expect(freigabeMoeglich({ status: 'in_progress', schritte: s, lauf: { korrektur: { ab: 2 }, phase: 'angehalten' }, fingerabdruck: 'neu', freigabeFingerabdruck: 'neu' } as never)).toBe(false);
+    expect(freigabeMoeglich({ status: 'in_progress', schritte: s, lauf: { phase: 'angehalten' }, fingerabdruck: 'neu', freigabeFingerabdruck: 'alt' } as never)).toBe(false);
+    expect(freigabeMoeglich({ status: 'approved', schritte: s })).toBe(false);
   });
 });
 

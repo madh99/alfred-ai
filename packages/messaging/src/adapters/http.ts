@@ -281,6 +281,8 @@ export interface GeraetOwnerAnsichten {
   changes?(): Promise<unknown>;
   /** v1657 — vorgeschlagene Architektur-Fassung mit Unterschied zur zuletzt angenommenen (Karte „Architektur wartet auf dich“) */
   architekturFassung?(vorhabenId: string): Promise<unknown>;
+  /** v1979 — Owner-Freigabe eines Changes aus der App (gleiche Prüfung wie der Web-Knopf, gebunden an den angezeigten Fingerabdruck) */
+  changeFreigeben?(id: string, fingerabdruck: string): Promise<unknown>;
   liveMerken?(body: Record<string, unknown>): Promise<unknown>;
 }
 
@@ -7352,6 +7354,10 @@ export class HttpAdapter extends MessagingAdapter {
       if (bereich === 'ziele' && id && m === 'GET' && a.ziel) { const x = await a.ziel(id); antwort(x ? 200 : 404, x ?? { error: 'nicht gefunden' }); return; }
       if (bereich === 'lage' && !id && m === 'GET' && a.lageKurz) { antwort(200, await a.lageKurz()); return; } // v1540
       if (bereich === 'changes' && !id && m === 'GET' && a.changes) { antwort(200, await a.changes()); return; } // v1601
+      if (bereich === 'changes' && id && m === 'POST' && body.aktion === 'freigeben' && a.changeFreigeben) { // v1979
+        if (typeof body.fingerabdruck !== 'string' || !body.fingerabdruck) { antwort(400, { error: 'fingerabdruck fehlt' }); return; }
+        antwort(200, { ok: true, ...(await a.changeFreigeben(id, body.fingerabdruck) as object) }); return;
+      }
       if (bereich === 'vorhaben' && id && m === 'GET' && a.architekturFassung) { const x = await a.architekturFassung(id); antwort(x ? 200 : 404, x ?? { error: 'nicht gefunden' }); return; } // v1657
       if (bereich === 'live' && !id && m === 'POST' && a.liveMerken) { antwort(200, await a.liveMerken(body)); return; } // v1540
       if (bereich === 'nutzung' && !id && m === 'GET' && a.nutzung) { antwort(200, await a.nutzung(Number(url.searchParams.get('tage')) || undefined)); return; }

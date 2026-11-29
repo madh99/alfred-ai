@@ -120,6 +120,37 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('1.88.0: korrigierter, angehaltener Change lässt sich in der App freigeben — Nein schickt nichts, Ja mit Fingerabdruck', (t) async {
+    final d = {'vorhaben': [], 'ohneVorhaben': [
+      {'id': '811c766d-aaaa', 'titel': 'Guacamole 1.6.0', 'status': 'in_progress', 'phase': 'angehalten', 'schritte': 2, 'erstellt': '2026-11-28T18:00:00Z',
+        'freigabeMoeglich': true, 'fingerabdruck': 'abcdef0123456789', 'planSchritte': [{'nr': 1, 'titel': 'Sichern'}, {'nr': 2, 'titel': 'Neu starten'}],
+        'lauf': {'schritt': 2, 'fertig': 1, 'grund': 'Plan korrigiert', 'schrittListe': []}},
+      {'id': 'bbbb0000-ffff', 'titel': 'Ohne Freigabe', 'status': 'in_progress', 'phase': 'angehalten', 'schritte': 1, 'erstellt': '2026-11-28T18:00:00Z', 'lauf': {'schritt': 1, 'fertig': 0, 'schrittListe': []}},
+    ]};
+    final posts = <(String, Map<String, dynamic>?)>[];
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: ChangesAnsicht(
+      json: (p, {methode = 'GET', koerper}) async { if (methode == 'POST') { posts.add((p, koerper)); return {'ok': true}; } return d; },
+      aufNachfragen: (_) {}, jetzt: () => _jetzt))));
+    await t.pump();
+    expect(find.text('korrigiert, wartet auf Freigabe'), findsOneWidget);
+    expect(find.byKey(const Key('freigeben-bbbb0000')), findsNothing);
+    await t.tap(find.byKey(const Key('freigeben-811c766d')));
+    await t.pumpAndSettle();
+    expect(find.text('2. Neu starten'), findsOneWidget);
+    expect(find.textContaining('Plan abcdef012345'), findsOneWidget);
+    await t.tap(find.text('Nein'));
+    await t.pumpAndSettle();
+    expect(posts, isEmpty);
+    await t.tap(find.byKey(const Key('freigeben-811c766d')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('freigeben-ja')));
+    await t.pumpAndSettle();
+    expect(posts.single.$1, '/api/geraete/changes/811c766d-aaaa');
+    expect(posts.single.$2, {'aktion': 'freigeben', 'fingerabdruck': 'abcdef0123456789'});
+    expect(find.text('Change 811c766d freigegeben'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('1.76.0: vorgeschlagene Architektur zeigt eine Karte; Annehmen füllt nur die Eingabe vor und zählt mit', (t) async {
     final d = _daten();
     (d['vorhaben'] as List).add({'id': 'cf82f3f2-9859', 'titel': 'Dockerhost auf neue Docker-VMs aufteilen', 'status': 'architektur_vorgeschlagen', 'architekturVersion': 6, 'changes': []});
