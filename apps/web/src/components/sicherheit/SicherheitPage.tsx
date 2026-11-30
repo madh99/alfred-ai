@@ -119,10 +119,8 @@ function Detail({ id, zeile, onSchliessen, onGeaendert }: { id: string; zeile?: 
       {d && (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            {d.komponente.art === 'container' && (
-              <button onClick={() => setFormular(f => (f === 'vorschlagen' ? null : 'vorschlagen'))} className="px-2.5 py-1 rounded border border-blue-500/40 text-blue-300 hover:bg-blue-500/10"
-                title="Alfred plant sofort einen Update-Change für diese Komponente (Zielprüfung per Trivy, dann Freigabe-Frage)">Change vorschlagen</button>
-            )}
+            <button onClick={() => setFormular(f => (f === 'vorschlagen' ? null : 'vorschlagen'))} className="px-2.5 py-1 rounded border border-blue-500/40 text-blue-300 hover:bg-blue-500/10"
+              title={d.komponente.art === 'container' ? 'Alfred plant sofort einen Update-Change für diese Komponente (Zielprüfung per Trivy, dann Freigabe-Frage)' : 'Alfred plant einen Change für die Sicherheitsupdates dieses Hosts (Freigabe-Frage, nichts läuft ohne dein Ja)'}>Change vorschlagen</button>
             <button onClick={() => setFormular(f => (f === 'akzeptieren' ? null : 'akzeptieren'))} className="px-2.5 py-1 rounded border border-[#2a2a2a] text-gray-300 hover:bg-[#161616]"
               title="Offene Treffer dieser Komponente bis zu einem Datum nicht als Handlungsbedarf werten">Akzeptieren bis …</button>
             {angenommen.length > 0 && (
@@ -152,6 +150,12 @@ function Detail({ id, zeile, onSchliessen, onGeaendert }: { id: string; zeile?: 
             </div>
           )}
           {antwort && <div className="text-xs text-gray-400">{antwort}</div>}
+        </div>
+      )}
+      {d?.planung && (
+        <div className="text-xs text-gray-300 border border-[#2a2a2a] rounded px-2 py-1" title={`Stand ${zeit(d.planung.zeit)}`}>
+          <span className="text-gray-500">Automatische Planung: </span>
+          {{ geplant: 'geplant', ohne_wirkung: 'kein Fix beim Hersteller', ohne_change: 'Planung ohne Change', nur_auf_anforderung: 'nur auf Anforderung' }[d.planung.art]} — {d.planung.text}
         </div>
       )}
       {d && d.komponente.nichtGeprueft.length > 0 && (

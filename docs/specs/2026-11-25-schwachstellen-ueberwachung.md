@@ -226,3 +226,11 @@ Die Prüfung geht nicht von einer festen Liste aus, sondern vom Bestand:
   - Bestätigung beider Aktionen = Dialog in Web/App des angemeldeten Owners (kein eigener Bestätigungs-Eintrag).
   - Lage-Kachel der App über `?kurz=1`.
   - Offen aus der Spec: Push bei neuem kritisch läuft seit A; Detail-Feld „verknüpfte Mail“ kommt mit Etappe D (Mail-Eingang). EPSS-Perzentil seit v1984 gespeichert und im Detail (Web, App 1.91.0).
+- **A2 entblockt, Hosts, Lage** (v1987 / App 1.92.0, 30.11.2026). Owner: „ich sehe sie, aber es geschieht nichts damit“. Belegt: 27.–30.11. 0 Changes geplant, 33 von 40 Sicherheits-Befunden ohne Change.
+  - **Reihenfolge:** Die hohen folgen nach den kritischen. Bisher kamen sie erst dran, wenn kein kritischer Kandidat mehr offen war, und alle 9 kritischen hingen fest (6 „ohne Wirkung“, 3 „schon versucht“). Dadurch wurden 459 hohe Treffer in 32 Containern nie geplant.
+  - **Tagesgrenze:** höchstens 3 automatische Planungsrunden je Tag (`MAX_PLANUNGSRUNDEN_TAG`). „Change vorschlagen“ des Owners zählt nicht dazu.
+  - **Hosts mit offenen Sicherheitsupdates** (Befund `updates:<zugang>`; Owner: „Proxmox-Hosts miteinbeziehen, aber nicht automatisch“):
+    - Proxmox-VMs werden automatisch geplant, mit Snapshot-Rückweg.
+    - Hosts ohne VM (Proxmox-Knoten, physische Server) werden nur auf Anforderung geplant („Change vorschlagen“ jetzt auch für Hosts).
+    - Windows und Hosts mit Schalter „an“ bleiben bei ihren Vorlagen bzw. der Wochen-Serie S4.
+  - **Stand je Komponente** (`skill_state` a2): geplant, ohne Wirkung, ohne Change (Grund aus der Antwort der Runde) oder nur auf Anforderung. Sichtbar im Detail (Web, App) und in einer täglichen Lage-Meldung ohne Modell: was nicht von selbst behoben wird, und warum.

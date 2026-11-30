@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { planungsKandidaten, planungsAuftrag, neuerChange, planungsMarke, hatMarke, nachVerknuepfen,planungsSchluessel, zielReferenzen, zielVergleich, zielOhneWirkung, zielText, type PlanProblem } from './planung.js';
+import { planungsKandidaten, planungsAuftrag, neuerChange, planungsMarke, hatMarke, nachVerknuepfen,planungsSchluessel, zielReferenzen, zielVergleich, zielOhneWirkung, zielText, hostKandidaten, hostPlanungsAuftrag, planungsLage, grundAusAntwort, MAX_PLANUNGSRUNDEN_TAG, type PlanProblem, type HostInfo } from './planung.js';
 import type { Komponente, Treffer } from './bewertung.js';
 
 const t = (id: string, stufe: Treffer['stufe'], x: Partial<Treffer> = {}): Treffer => ({ id, aliase: [id], titel: '', schwere: 'hoch', link: '', quellen: ['trivy'], paket: 'p', installiert: '1', stufe, basis: true, behoben: '2', erkannt: '2026-11-25T05:00:00Z', ...x });
@@ -20,9 +20,9 @@ describe('Schwachstellen A2 — Planungskandidaten', () => {
   const probs = komp.map(c => p(c.host, c.name));
 
   it('kritische zuerst: KEV und erreichbar, dann KEV, dann erreichbar, dann Rest; ohne Fix und Host-Pakete nie', () => {
-    expect(planungsKandidaten(komp, probs, []).map(x => x.name)).toEqual(['kev-aussen', 'kev', 'aussen', 'nur-krit']);
+    expect(planungsKandidaten(komp, probs, []).map(x => x.name)).toEqual(['kev-aussen', 'kev', 'aussen', 'nur-krit', 'hoch']);
   });
-  it('hohe erst, wenn kein kritischer Kandidat mehr offen ist (nach frühester Erkennung)', () => {
+  it('v1987 hohe folgen nach den kritischen (Realfall 27.–30.11.: hängende kritische blockierten 459 hohe Treffer)', () => {
     const changes = ['kev-aussen', 'kev', 'aussen', 'nur-krit'].map(n => ({ id: `c-${n}`, status: 'submitted', affectedAssetIds: [`a-${n}`] }));
     expect(planungsKandidaten(komp, probs, changes).map(x => x.name)).toEqual(['hoch']);
   });
@@ -141,5 +141,45 @@ describe('Schwachstellen A2 — Zielprüfung (v1966)', () => {
     expect(a.indexOf('Zielprüfung')).toBeLessThan(a.indexOf('DATEN>>>'));
     expect(planungsSchluessel(k, 'Ziel A')).not.toBe(planungsSchluessel(k, 'Ziel B'));
     expect(planungsSchluessel(k)).toBe(planungsSchluessel(k, ''));
+  });
+});
+
+describe('v1987 Schwachstellen A2 — Hosts, Lage, Grund', () => {
+  const hp = (z: string, x: Partial<PlanProblem & { erkannt: string }> = {}) => ({ id: `p-${z}-00000000`, schluessel: `updates:${z}`, text: `${z}: 5 Sicherheitsupdates offen`, affectedAssetIds: [], erkannt: '2026-11-20T00:00:00Z', ...x });
+  const info = (z: string): HostInfo | undefined => ({
+    pve: { windows: false, schalterAn: false, vm: false, assetId: 'a-pve' }, pgsql: { windows: false, schalterAn: false, vm: true, assetId: 'a-pg' },
+    dc01: { windows: true, schalterAn: false, vm: true }, docker: { windows: false, schalterAn: true, vm: true },
+  } as Record<string, HostInfo>)[z];
+
+  it('Proxmox-VM automatisch, Hosts ohne VM nur auf Anforderung; Windows, Schalter „an“ und unbekannte Zugänge nie', () => {
+    const a = hostKandidaten([hp('pve'), hp('pgsql'), hp('dc01'), hp('docker'), hp('weg'), { ...hp('x'), schluessel: 'sicherheit:h:c' }], [], info);
+    expect(a.planen.map(x => x.zugang)).toEqual(['pgsql']);
+    expect(a.nurAufAnforderung.map(x => x.zugang)).toEqual(['pve']);
+  });
+  it('offener Change am Host-Asset oder verknüpfter offener Change → kein zweiter Plan', () => {
+    expect(hostKandidaten([hp('pgsql')], [{ id: 'c', status: 'submitted', affectedAssetIds: ['a-pg'] }], info).planen).toEqual([]);
+    expect(hostKandidaten([hp('pgsql', { linkedChangeRequestId: 'c' })], [{ id: 'c', status: 'rolled_back', affectedAssetIds: [] }], info).planen).toEqual([]);
+    expect(hostKandidaten([hp('pgsql', { linkedChangeRequestId: 'c' })], [{ id: 'c', status: 'completed', affectedAssetIds: [] }], info).planen).toHaveLength(1);
+  });
+  it('Host-Auftrag: Marke, nur Sicherheitsquellen, kein Neustart, Rückweg je nach VM', () => {
+    const h = { zugang: 'pve', problemId: 'p-pve-00000000', befund: 'pve: 57 Sicherheitsupdates offen', schluessel: 'updates:pve' };
+    expect(hostPlanungsAuftrag(h, false)).toContain('kein Snapshot möglich');
+    expect(hostPlanungsAuftrag(h, false)).toContain('KEIN Neustart');
+    expect(hostPlanungsAuftrag(h, false)).toContain('„A2 p-pve-00 – “');
+    expect(hostPlanungsAuftrag(h, true)).toContain('create_snapshot');
+  });
+  it('Lage nennt, was nicht von selbst behoben wird; leer → keine Meldung', () => {
+    expect(planungsLage({ ohneWirkung: [], ohneChange: [], nurAufAnforderung: [], tagesgrenze: [] })).toBeUndefined();
+    const t = planungsLage({ ohneWirkung: ['media/emby (emby:latest)'], ohneChange: [{ name: 'dockerhost/mongodb', grund: 'Hauptversionssprung' }, { name: 'x/y' }], nurAufAnforderung: ['pve', 'pve1'], tagesgrenze: ['h/redis'] })!;
+    expect(t).toContain('Kein Fix beim Hersteller');
+    expect(t).toContain('dockerhost/mongodb („Hauptversionssprung“)');
+    expect(t).toContain('x/y (Grund nicht gespeichert)');
+    expect(t).toContain('nur auf Anforderung: pve, pve1');
+    expect(t).toContain(`Tagesgrenze (${MAX_PLANUNGSRUNDEN_TAG} Planungen)`);
+  });
+  it('Grund = letzter Absatz der Antwort, ohne Steuerzeichen, gekürzt', () => {
+    expect(grundAusAntwort('Ich habe geprüft.\n\nKein Change: MongoDB 8 braucht eine Datenmigration.')).toBe('Kein Change: MongoDB 8 braucht eine Datenmigration.');
+    expect(grundAusAntwort('x'.repeat(500))).toHaveLength(200);
+    expect(grundAusAntwort(undefined)).toBeUndefined();
   });
 });

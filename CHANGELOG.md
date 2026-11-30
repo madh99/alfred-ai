@@ -5,6 +5,12 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — Schwachstellen: Planung entblockt, Host-Sicherheitsupdates, tägliche Lage (v1987, App 1.92.0)
+
+- **Hohe Lücken werden wieder geplant:** Die automatische Change-Planung nahm die hohen Treffer erst dran, wenn kein kritischer Kandidat mehr offen war. Alle kritischen hingen jedoch fest: Bei sechs behebt auch das neueste Image nichts, bei drei lief die Planung schon einmal ohne Ergebnis. Seit dem 27.11. entstand deshalb kein Change mehr. Jetzt folgen die hohen nach den kritischen, höchstens drei automatische Planungen je Tag.
+- **Host-Sicherheitsupdates:** Hosts mit offenen Sicherheitsupdates bekommen einen Change zur Freigabe, Proxmox-VMs mit Snapshot als Rückweg. Proxmox-Knoten und physische Server ohne Snapshot-Rückweg werden nicht automatisch geplant, sondern nur auf Anforderung. „Change vorschlagen“ gibt es dafür jetzt auch bei Hosts, in Web und App.
+- **Was nicht von selbst behoben wird:** Einmal täglich meldet Alfred ohne Modell, welche Komponenten keinen Fix beim Hersteller haben, wo eine Planung ohne Change blieb (mit Grund), welche Hosts nur auf Anforderung laufen und was die Tagesgrenze verschoben hat. Derselbe Stand steht im Detail der Komponente.
+
 ### Changed — Fortschrittsgrenze für Change-Korrekturen (v1986)
 
 - **Korrektur ohne Fortschritt wird angehalten:** Scheitert `change_aendern` am selben Change dreimal hintereinander („Änderung nicht gespeichert“), beendet Alfred die Korrektur. Er meldet dann im Faden mit einer festen Zeile, welche Prüfung zuletzt bemängelt hat und dass der Change unverändert ist. Gezählt wird je Change. Andere Werkzeuge dazwischen (etwa `change_zeigen`) setzen den Zähler nicht zurück, erst eine gespeicherte Änderung. Die Grenze gilt für jedes Modell gleich. Bisher griff nur die Erkennung identischer Fehler direkt hintereinander, und eine Korrektur mit jedes Mal anderem Suchtext lief bis zum Zeitlimit von 15 Minuten.

@@ -26,6 +26,12 @@ String zeitKurz(String? iso) {
 String prozent(num? x) => x == null ? '—' : '${(x * 100).toStringAsFixed(x < 0.1 ? 1 : 0)} %';
 
 /// EPSS mit Perzentil (Anteil aller CVEs mit niedrigerer Wahrscheinlichkeit), z. B. „EPSS 42 % · Perzentil 97“
+/// 1.92.0 — Stand der automatischen Change-Planung (A2) im Detail
+String planungText(Map<String, dynamic>? p) {
+  if (p == null) return '';
+  const art = {'geplant': 'geplant', 'ohne_wirkung': 'kein Fix beim Hersteller', 'ohne_change': 'Planung ohne Change', 'nur_auf_anforderung': 'nur auf Anforderung'};
+  return 'Automatische Planung: ${art[p['art']] ?? p['art']} — ${p['text'] ?? ''}';
+}
 String epssText(num? epss, num? perzentil) => 'EPSS ${prozent(epss)}${perzentil == null ? '' : ' · Perzentil ${(perzentil * 100).round()}'}';
 
 class SicherheitAnsicht extends StatefulWidget {
@@ -191,7 +197,7 @@ class SicherheitDetail extends StatefulWidget {
   const SicherheitDetail({super.key, required this.json, required this.id, required this.titel, this.art = 'container'});
   final JsonAbruf json;
   final String id, titel;
-  /// 1.90.0 — „Change vorschlagen“ nur für Container
+  /// 1.90.0 — Art der Komponente (container/host); seit 1.92.0 „Change vorschlagen“ für beide
   final String art;
   @override
   State<SicherheitDetail> createState() => _SicherheitDetailState();
@@ -272,8 +278,9 @@ class _SicherheitDetailState extends State<SicherheitDetail> {
           'geprüft ${zeitKurz(k?['zuletzt'] as String?)}',
         ].join(' · '), style: t.textTheme.bodySmall?.copyWith(color: dim)),
         for (final n in ng) Text('• $n', style: t.textTheme.bodySmall?.copyWith(color: Colors.orange.shade700)),
+        if (d!['planung'] is Map) Text(planungText(d!['planung'] as Map<String, dynamic>), key: const Key('sicherheit-planung'), style: t.textTheme.bodySmall),
         Wrap(spacing: 8, children: [
-          if (widget.art == 'container') TextButton.icon(key: const Key('sicherheit-vorschlagen'), onPressed: _vorschlagen, icon: const Icon(Icons.auto_fix_high, size: 18), label: const Text('Change vorschlagen')),
+          TextButton.icon(key: const Key('sicherheit-vorschlagen'), onPressed: _vorschlagen, icon: const Icon(Icons.auto_fix_high, size: 18), label: const Text('Change vorschlagen')),
           TextButton.icon(key: const Key('sicherheit-akzeptieren'), onPressed: _akzeptieren, icon: const Icon(Icons.event_available, size: 18), label: const Text('Akzeptieren bis …')),
           if (angenommen.isNotEmpty) TextButton(key: const Key('sicherheit-aufheben'), onPressed: () => _aktion({'aktion': 'aufheben'}), child: Text('Annahme aufheben (${angenommen.length} bis ${datumKurz(angenommen.first)})')),
         ]),

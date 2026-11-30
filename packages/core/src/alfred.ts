@@ -8409,7 +8409,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
           // (planung.ts), Runden nacheinander, je Komponente höchstens ein Versuch am Tag; der neue Change wird mit dem Problem verknüpft.
           let planungLaeuft = false;
           type A2Ergebnis = { kandidaten: number; geplant: string[]; ohneChange: string[]; schonVersucht: string[]; ohneWirkung: string[]; fehler: string[] };
-          const planeSchwachstellen = async (o: string, komponenten: import('./infrastruktur/schwachstellen/bewertung.js').Komponente[], opt: { erzwingen?: boolean } = {}): Promise<A2Ergebnis | undefined> => {
+          const planeSchwachstellen = async (o: string, komponenten: import('./infrastruktur/schwachstellen/bewertung.js').Komponente[], opt: { erzwingen?: boolean; nurKomponenten?: boolean; host?: string } = {}): Promise<A2Ergebnis | undefined> => {
             if (planungLaeuft) { this.logger.info('A2 Schwachstellen-Planung läuft bereits — übersprungen'); return undefined; }
             planungLaeuft = true;
             try {
@@ -8440,6 +8440,24 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               const trivyScan = (ref: string) => new Promise<string>((ok, nein) => execFile('docker', trivyArgumente(ref), { timeout: 20 * 60_000, maxBuffer: 256 * 1024 * 1024 },
                 (err, out, fehl) => (err ? nein(new Error(String(fehl || err.message).trim().split(/\r?\n/).slice(-1)[0]!.slice(0, 200))) : ok(out))));
               const geplant: string[] = []; const ohneChange: string[] = []; const schonVersucht: string[] = []; const ohneWirkung: string[] = []; const fehler: string[] = [];
+              const tagesgrenze: string[] = []; const nurAufAnforderung: string[] = []; const lageOhneChange: Array<{ name: string; grund?: string }> = []; let hostAnzahl = 0;
+              // v1987 — Stand je Komponente für Lage-Meldung und Detail (skill_state, Namensraum a2)
+              const standSetzen = (schluessel: string, s: Omit<import('./infrastruktur/schwachstellen/planung.js').PlanungsStand, 'zeit'>) =>
+                skillStateRepo.set(o, 'a2', `stand:${schluessel}`, JSON.stringify({ ...s, zeit: new Date().toISOString() })).catch(() => undefined);
+              const standLesen = async (schluessel: string): Promise<import('./infrastruktur/schwachstellen/planung.js').PlanungsStand | undefined> => {
+                try { const r = await skillStateRepo.get(o, 'a2', `stand:${schluessel}`); return r ? JSON.parse(r) : undefined; } catch { return undefined; }
+              };
+              // v1987 — Tagesgrenze der automatischen Runden (vom Owner angestoßen: ohne Grenze)
+              const { MAX_PLANUNGSRUNDEN_TAG, grundAusAntwort, hostKandidaten, hostPlanungsAuftrag, planungsLage } = await import('./infrastruktur/schwachstellen/planung.js');
+              const rundeFrei = async (): Promise<boolean> => {
+                if (opt.erzwingen) return true;
+                const tag = new Date().toISOString().slice(0, 10);
+                for (let i = 1; i <= MAX_PLANUNGSRUNDEN_TAG; i++) if (await this.claimDailySlot(`a2-runde:${tag}:${i}`)) return true;
+                return false;
+              };
+              const letzteAntwort = async (): Promise<string | undefined> => {
+                try { const m = await this.conversationRepo!.getMessages(faden!.id, 3); return [...m].reverse().find(x => x.role === 'assistant' && x.content)?.content; } catch { return undefined; }
+              };
               for (const k of kand) {
                 // v1966 — Zielprüfung ohne Modell: Ziel-Image scannen; behebt es nichts, gibt es keine Runde
                 const komp = komponenten.find(c => c.host === k.host && c.name === k.name);
@@ -8447,7 +8465,11 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 for (const ref of zielReferenzen(komp?.image, komp ? zielVersion(komp.treffer, komp.anwendung) : undefined)) {
                   try { const t = leseTrivy(await trivyScan(ref), ref); ziel = zielVergleich(komp!.treffer, t.treffer, ref, t.digest); break; } catch (err) { ziel = { ref, relevant: 0, bleiben: [], fehler: (err as Error).message }; }
                 }
-                if (komp && zielOhneWirkung(ziel, komp.treffer)) { ohneWirkung.push(`${k.host}/${k.name} (${ziel!.ref})`); continue; }
+                if (komp && zielOhneWirkung(ziel, komp.treffer)) {
+                  ohneWirkung.push(`${k.host}/${k.name} (${ziel!.ref})`);
+                  await standSetzen(k.schluessel, { art: 'ohne_wirkung', text: `Auch ${ziel!.ref} behebt keine der ${ziel!.relevant} Lücken mit Handlungsbedarf — kein Fix beim Hersteller.` });
+                  continue;
+                }
                 const zt = zielText(ziel);
                 // Sperre je Komponente, Befund und Zielprüfung (reasoning_slots sind dauerhaft je Schlüssel): neuer Versuch nur bei Änderung
                 const slot = planungsSchluessel(k, zt);
@@ -8455,6 +8477,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 if (opt.erzwingen) await this.database?.getAdapter().execute('DELETE FROM reasoning_slots WHERE slot_key = ?', [slot]).catch(() => undefined);
                 if (!(await this.claimDailySlot(slot))) { schonVersucht.push(k.schluessel); continue; }
                 const freigeben = () => this.database?.getAdapter().execute('DELETE FROM reasoning_slots WHERE slot_key = ?', [slot]).catch(() => undefined);
+                if (!(await rundeFrei())) { await freigeben(); tagesgrenze.push(`${k.host}/${k.name}`); continue; }
                 try {
                   const vorher = new Set((await itsmI3.listChangeRequests(o, { limit: 500 })).map(c => c.id));
                   const image = komponenten.find(c => c.host === k.host && c.name === k.name)?.image;
@@ -8462,11 +8485,57 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                   // ohne Antwort (Modell-/Zustellfehler) gilt der Versuch als nicht gemacht: Sperre freigeben, nächster Lauf versucht es erneut
                   if (!antwort) { await freigeben(); fehler.push(`${k.host}/${k.name}: keine Antwort der Planungsrunde`); continue; }
                   const cid = neuerChange(k, probs.find(p => p.id === k.problemId)?.affectedAssetIds ?? [], vorher, await itsmI3.listChangeRequests(o, { limit: 500 }));
-                  if (cid) { await prA2.linkChangeRequest(o, k.problemId, cid); geplant.push(`${k.host}/${k.name} → ${cid.slice(0, 8)}`); } else ohneChange.push(`${k.host}/${k.name}`);
+                  if (cid) { await prA2.linkChangeRequest(o, k.problemId, cid); geplant.push(`${k.host}/${k.name} → ${cid.slice(0, 8)}`); await standSetzen(k.schluessel, { art: 'geplant', text: `Change ${cid.slice(0, 8)} zur Freigabe` }); }
+                  else { ohneChange.push(`${k.host}/${k.name}`); const g = grundAusAntwort(await letzteAntwort()); lageOhneChange.push({ name: `${k.host}/${k.name}`, ...(g ? { grund: g } : {}) }); await standSetzen(k.schluessel, { art: 'ohne_change', text: g ?? 'Planungsrunde ohne Change' }); }
                 } catch (err) { await freigeben(); fehler.push(`${k.host}/${k.name}: ${(err as Error).message.slice(0, 160)}`); }
               }
-              this.logger.info({ kandidaten: kand.length, nachverknuepft, geplant, ohneChange, schonVersucht, ohneWirkung, fehler, ...(opt.erzwingen ? { erzwungen: true } : {}) }, 'A2 Schwachstellen-Planung');
-              return { kandidaten: kand.length, geplant, ohneChange, schonVersucht, ohneWirkung, fehler };
+              // v1987 — Hosts mit offenen Sicherheitsupdates (Owner 30.11.): Proxmox-VMs automatisch, Hosts ohne Snapshot-Rückweg nur auf
+              // Anforderung (opt.host = vom Owner angestoßener Host); Schalter „an“ läuft weiter über die Wochen-Serie S4
+              if (!opt.nurKomponenten || opt.host) {
+                const hprobs = (await prA2.listProblemsByDetection(o, `${vor}updates:`)).filter(p => p.status !== 'resolved' && p.status !== 'closed')
+                  .map(p => ({ id: p.id, schluessel: String(p.detectionMethod).slice(vor.length), text: p.title, erkannt: p.detectedAt, ...(p.linkedChangeRequestId ? { linkedChangeRequestId: p.linkedChangeRequestId } : {}), affectedAssetIds: p.affectedAssetIds }))
+                  .filter(p => !opt.host || p.schluessel === `updates:${opt.host}`);
+                const zg = await this.fernzugriffRef?.aktiveZugaenge() ?? [];
+                const schalter = await wartungRepo.updatesSchalter(o).catch(() => ({} as Record<string, string>));
+                const infos = new Map<string, import('./infrastruktur/schwachstellen/planung.js').HostInfo>();
+                for (const z of zg) {
+                  const a = z.cmdbAssetId ? await cmdbFz.getAssetById(o, z.cmdbAssetId).catch(() => null) : null;
+                  infos.set(z.name, { windows: z.system === 'windows', schalterAn: schalter[z.name] === 'an', vm: a?.assetType === 'vm' || a?.assetType === 'lxc', ...(z.cmdbAssetId ? { assetId: z.cmdbAssetId } : {}) });
+                }
+                const ha = hostKandidaten(hprobs, crsA2, z => infos.get(z));
+                const liste = opt.host ? [...ha.planen, ...ha.nurAufAnforderung] : ha.planen;
+                hostAnzahl = liste.length;
+                if (!opt.host) for (const h of ha.nurAufAnforderung) { nurAufAnforderung.push(h.zugang); await standSetzen(`host:${h.zugang}`, { art: 'nur_auf_anforderung', text: 'kein Snapshot-Rückweg (Proxmox-Knoten bzw. physischer Server) — nur auf Anforderung' }); }
+                for (const h of liste) {
+                  const slot = planungsSchluessel({ schluessel: h.schluessel, befund: h.befund });
+                  if (opt.erzwingen) await this.database?.getAdapter().execute('DELETE FROM reasoning_slots WHERE slot_key = ?', [slot]).catch(() => undefined);
+                  if (!(await this.claimDailySlot(slot))) { schonVersucht.push(h.schluessel); continue; }
+                  const freigeben = () => this.database?.getAdapter().execute('DELETE FROM reasoning_slots WHERE slot_key = ?', [slot]).catch(() => undefined);
+                  if (!(await rundeFrei())) { await freigeben(); tagesgrenze.push(h.zugang); continue; }
+                  try {
+                    const vorher = new Set((await itsmI3.listChangeRequests(o, { limit: 500 })).map(c => c.id));
+                    const vm = infos.get(h.zugang)?.vm ?? false;
+                    const antwort = await this.fortsetzungImOwnerChat(hostPlanungsAuftrag(h, vm), { id: `schwachstellen-plan-host-${h.zugang}`, platform: 'api', chatId, userId: o, unbeaufsichtigt: true, allowedSkills: ['infrastruktur', 'fernzugriff'] });
+                    if (!antwort) { await freigeben(); fehler.push(`${h.zugang}: keine Antwort der Planungsrunde`); continue; }
+                    const pk = { schluessel: h.schluessel, problemId: h.problemId, host: h.zugang, name: h.zugang, kritisch: false, kev: false, erreichbar: false, kritischeIds: 0, befund: h.befund };
+                    const assets = [...(hprobs.find(p => p.id === h.problemId)?.affectedAssetIds ?? []), ...(infos.get(h.zugang)?.assetId ? [infos.get(h.zugang)!.assetId!] : [])];
+                    const cid = neuerChange(pk, assets, vorher, await itsmI3.listChangeRequests(o, { limit: 500 }));
+                    if (cid) { await prA2.linkChangeRequest(o, h.problemId, cid); geplant.push(`${h.zugang} (Sicherheitsupdates) → ${cid.slice(0, 8)}`); await standSetzen(`host:${h.zugang}`, { art: 'geplant', text: `Change ${cid.slice(0, 8)} zur Freigabe` }); }
+                    else { ohneChange.push(`${h.zugang} (Sicherheitsupdates)`); const g = grundAusAntwort(await letzteAntwort()); lageOhneChange.push({ name: `${h.zugang} (Sicherheitsupdates)`, ...(g ? { grund: g } : {}) }); await standSetzen(`host:${h.zugang}`, { art: 'ohne_change', text: g ?? 'Planungsrunde ohne Change' }); }
+                  } catch (err) { await freigeben(); fehler.push(`${h.zugang}: ${(err as Error).message.slice(0, 160)}`); }
+                }
+              }
+              this.logger.info({ kandidaten: kand.length + hostAnzahl, nachverknuepft, geplant, ohneChange, schonVersucht, ohneWirkung, nurAufAnforderung, tagesgrenze, fehler, ...(opt.erzwingen ? { erzwungen: true } : {}) }, 'A2 Schwachstellen-Planung');
+              // v1987 — einmal täglich die Lage ohne Modell: was nicht von selbst behoben wird (Owner 30.11.: „es geschieht nichts damit“)
+              if (!opt.erzwingen) {
+                const haengend = await Promise.all(schonVersucht.map(async s => {
+                  const st = await standLesen(s.startsWith('updates:') ? `host:${s.slice('updates:'.length)}` : s);
+                  return st?.art === 'ohne_change' ? { name: s.replace(/^sicherheit:/, '').replace(/^updates:/, '').replace(':', '/'), grund: st.text } : st ? undefined : { name: s.replace(/^sicherheit:/, '').replace(/^updates:/, '').replace(':', '/') };
+                }));
+                const text = planungsLage({ ohneWirkung, ohneChange: [...lageOhneChange, ...haengend.filter((x): x is { name: string; grund?: string } => !!x)], nurAufAnforderung, tagesgrenze });
+                if (text && await this.claimDailySlot(`a2-lage:${new Date().toISOString().slice(0, 10)}`)) await this.meldeOhneModell(text).catch(() => undefined);
+              }
+              return { kandidaten: kand.length + hostAnzahl, geplant, ohneChange, schonVersucht, ohneWirkung, fehler };
             } finally { planungLaeuft = false; }
           };
           const schwachstellenLauf = async (grund: string): Promise<{ ok: boolean; zaehler: Record<string, number> }> => {
@@ -8561,10 +8630,11 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             const repo = new SchwachstellenRepository(adapter);
             const k = (await repo.komponenten(o)).find(x => x.schluessel === schluessel);
             if (!k) return { gestartet: false, text: 'Komponente nicht gefunden.' };
-            if (k.art !== 'container') return { gestartet: false, text: 'Change-Vorschläge gibt es nur für Container (Image-Update); Host-Pakete laufen über die Paket-Updates.' };
+            // v1987 — Host (Sicherheitsupdates): Planung nur für diesen Host, auch ohne Snapshot-Rückweg (Owner 30.11.: Proxmox-Knoten nur auf Anforderung)
+            const istHost = k.art !== 'container';
             const komp = alsKomponente(k, await repo.treffer(o, { komponente: schluessel }));
-            const name = `${k.host}/${k.name}`;
-            void planeSchwachstellen(o, [komp], { erzwingen: true }).then(async (e) => {
+            const name = istHost ? `${k.host} (Sicherheitsupdates)` : `${k.host}/${k.name}`;
+            void planeSchwachstellen(o, istHost ? [] : [komp], istHost ? { erzwingen: true, nurKomponenten: true, host: k.host } : { erzwingen: true, nurKomponenten: true }).then(async (e) => {
               const text = !e ? `Change-Vorschlag ${name}: Planung lief schon — nichts gestartet.`
                 : e.geplant.length ? `🛡️ Change-Vorschlag ${name}: geplant (${e.geplant.join(', ')}) — Freigabe-Frage im Infrastruktur-Faden.`
                 : e.ohneWirkung.length ? `🛡️ Change-Vorschlag ${name}: kein Change — auch das neueste Image behebt die Lücken mit Handlungsbedarf nicht (${e.ohneWirkung.join(', ')}).`
@@ -18203,7 +18273,14 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       const { detail } = await import('./infrastruktur/schwachstellen/ansicht.js');
       const k = (await sr.komponenten(owner)).find(x => x.id === id);
       if (!k) return null;
-      return detail(k, await sr.treffer(owner, { komponente: k.schluessel }));
+      // v1987 — Stand der automatischen Planung (A2): geplant, kein Fix beim Hersteller, ohne Change (Grund), nur auf Anforderung
+      let planung: unknown;
+      try {
+        const { SkillStateRepository: SkillStateSi } = await import('@alfred/storage');
+        const roh = await new SkillStateSi(db).get(owner, 'a2', `stand:${k.art === 'container' ? `sicherheit:${k.host}:${k.name}` : `host:${k.host}`}`);
+        if (roh) planung = JSON.parse(roh);
+      } catch { /* ohne Stand */ }
+      return { ...detail(k, await sr.treffer(owner, { komponente: k.schluessel })), ...(planung ? { planung } : {}) };
     };
     // v1981 — Lauf von Web/App anstoßen (gleicher Weg wie schwachstellen_pruefen im Chat; läuft schon einer, startet kein zweiter)
     const sicherheitPruefen = async () => {

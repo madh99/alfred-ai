@@ -9,6 +9,12 @@ void main() {
     expect(epssText(null, null), 'EPSS —');
   });
 
+  test('1.92.0: Stand der automatischen Planung', () {
+    expect(planungText({'art': 'ohne_wirkung', 'text': 'Auch emby:latest behebt nichts'}), 'Automatische Planung: kein Fix beim Hersteller — Auch emby:latest behebt nichts');
+    expect(planungText({'art': 'nur_auf_anforderung', 'text': 'kein Snapshot-Rückweg'}), startsWith('Automatische Planung: nur auf Anforderung'));
+    expect(planungText(null), '');
+  });
+
   testWidgets('1.89.0: Sicherheit zeigt Lage, filtert nach Handlungsbedarf, öffnet das Detail', (t) async {
     final abrufe = <String>[];
     final u = {
