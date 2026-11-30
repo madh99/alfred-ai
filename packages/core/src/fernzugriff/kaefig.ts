@@ -21,7 +21,7 @@ const GEHEIMNISSE: Array<{ muster: RegExp; grund: string }> = [
   { muster: /\/etc\/pve\/priv\b|\/etc\/pve\/.*\.(key|pem)\b|\/root\/\.(pgpass|my\.cnf|netrc|git-credentials|docker\/config\.json)|\/home\/[^/\s]+\/\.(pgpass|my\.cnf|netrc|git-credentials|docker\/config\.json)|\.htpasswd\b|wp-config\.php\b/, grund: 'Zugangsdaten-Dateien' },
   // I1 (Realfall 22.10.: Compose-Abfrage mit dem Containernamen „vaultwarden“ abgewiesen) — nur Pfade, nicht bloße Namen
   { muster: /\/[^\s'"]*(vaultwarden|bitwarden)|\/(secrets?|credentials?)(\/|\b)/i, grund: 'Passwort-Tresor oder Geheimnis-Ordner' },
-  { muster: /\/proc\/(\d+|self)\/environ\b|(^|[;&|]\s*)(printenv|env)\s*($|[;&|])|\bdocker\s+(inspect(?!\s+--format)|compose\s+config|exec)\b/, grund: 'Umgebungsvariablen' },
+  { muster: /\/proc\/(\d+|self)\/environ\b|(^|[;&|]\s*)(printenv|env)\s*($|[;&|])|\bdocker\s+(inspect(?!\s+--format)|exec)\b|\bdocker\s+compose\b[^;&|\n]*?\sconfig\b(?![ \t]+--help[ \t]*(;|&&|$))/, grund: 'Umgebungsvariablen' }, // v1989 — „compose config --help“ zeigt nur die Hilfe; „compose -p x config“ war vorher nicht erfasst
   { muster: /\b(mysqldump|pg_dump|pg_dumpall|mongodump)\b/, grund: 'Datenbank-Inhalt' },
 ];
 

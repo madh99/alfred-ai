@@ -51,6 +51,12 @@ export function leseComposeHilfe(t: string): Record<string, string[]> {
   return aus;
 }
 
+/** v1989 — Ausgabe eines fremden Hosts: nur eine vollständig passende, kurze Versionsangabe (fließt in Fehlertexte für das Modell) */
+export function leseComposeVersion(t: string): string | undefined {
+  const v = t.trim();
+  return v.length <= 48 && /^v?\d{1,3}\.\d{1,3}(\.\d{1,4})?([-+][\w.~+-]{1,40})?$/.test(v) ? v.replace(/^v/, '') : undefined;
+}
+
 /** Die festen Lesebefehle (Schlüssel → Befehl). Docker nur, wenn vorhanden; Updates je Paketverwaltung. */
 export const LINUX_BEFEHLE = {
   os: 'cat /etc/os-release',
@@ -220,7 +226,7 @@ export async function sammleLinux(zugang: string, host: string, lesen: (befehl: 
     b.compose = (await versuch('compose', LINUX_BEFEHLE.compose, leseComposeLs)) ?? [];
     // v1989 — Compose-Version und Optionen (fehlt Compose, bleibt beides leer; kein Fehler im Bestand)
     // Ausgabe eines fremden Hosts: nur eine vollständig passende, kurze Versionsangabe übernehmen (landet in Fehlertexten für das Modell)
-    try { const v = (await lesen(LINUX_BEFEHLE.composeVersion)).trim(); if (v.length <= 40 && /^v?\d{1,3}\.\d{1,3}(\.\d{1,4})?([-+][\w.~]{1,24})?$/.test(v)) b.composeVersion = v.replace(/^v/, ''); } catch { /* kein Compose */ }
+    try { const v = leseComposeVersion(await lesen(LINUX_BEFEHLE.composeVersion)); if (v) b.composeVersion = v; } catch { /* kein Compose */ }
     if (b.composeVersion) { const o = await versuch('compose-hilfe', LINUX_BEFEHLE.composeHilfe, leseComposeHilfe); if (o && Object.keys(o).length) b.composeOptionen = o; }
     b.volumes = (await versuch('volumes', LINUX_BEFEHLE.volumes, leseVolumes)) ?? [];
     if (b.container.some(c => c.zustand === 'running')) {

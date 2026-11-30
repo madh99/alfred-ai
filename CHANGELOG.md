@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Compose-Erfassung auf allen Hosts, Geheimnis-Sperre für `compose config` vollständig (v1990)
+
+- **Erfassung der Compose-Optionen:** Die erste Bestandsaufnahme mit v1989 erfasste auf keinem Host die Optionen. Die Geheimnis-Sperre hielt die Hilfe `docker compose config --help` für eine Ausgabe von Umgebungsvariablen. Außerdem fehlten die Versionen der Ubuntu-Pakete (`2.40.3+ds1-0ubuntu1~24.04.1`), weil die Prüfung keinen Bindestrich im Versionszusatz zuließ. Beides ist behoben.
+- **Geheimnis-Sperre:** `docker compose -p <projekt> config` gab Umgebungsvariablen ohne Bestätigung aus, weil die Sperre nur `compose config` direkt hintereinander erkannte. Jetzt greift sie auch mit globalen Optionen davor. Nur die reine Hilfe bleibt frei.
+
 ### Fixed — Plan-Prüfung kennt die Compose-Optionen des Zielhosts (v1989)
 
 - **Compose-Optionen je Host:** Ein Change auf dockerhost nutzte `docker compose up --pull never`. Die dort installierte Compose-Version 2.5.0 kennt diese Option nicht, deshalb scheiterten der Wechsel und der Rückweg, und MySQL blieb gestoppt, bis es von Hand wieder gestartet wurde. Die Bestandsaufnahme liest jetzt je Docker-Host die Compose-Version und die Optionen der gängigen Unterbefehle (`docker compose <befehl> --help`, nur lesend) und speichert sie zusätzlich am CMDB-Asset. Die Plan-Prüfung lehnt jeden `docker compose`-Aufruf mit einer dort unbekannten Option schon beim Planen ab, in Schritten wie im Rückweg.
