@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { MessagePipeline, leereAntwortText } from '../message-pipeline.js';
+import { MessagePipeline, leereAntwortText, ChangeKorrekturZaehler, changeKorrekturHaltText } from '../message-pipeline.js';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -252,6 +252,48 @@ describe('MessagePipeline', () => {
     expect(leereAntwortText([], false)).toBe('(no response)');
     expect(leereAntwortText([{ name: 'infrastruktur', input: { action: 'change_zeigen' } }, { name: 'infrastruktur', input: { action: 'change_zeigen' } }], false)).toContain('infrastruktur.change_zeigen ×2');
     expect(leereAntwortText([], true)).toContain('Es wurde nichts ausgeführt');
+  });
+
+  // ---- v1986: Fortschrittsgrenze für Change-Korrekturen (Realfall 28.11., Fallback-Modell, 16 min ohne Fortschritt) ----
+  it('v1986 Realfall 3fa56c38: dreimal nicht gespeichert (wechselnder Suchtext, dazwischen change_zeigen) → Halt mit fester Meldung', async () => {
+    const runde = (id: string, input: Record<string, unknown>) => ({ content: '', toolCalls: [{ id, name: 'infrastruktur', input }], usage: { inputTokens: 1, outputTokens: 1 }, stopReason: 'tool_use', model: 'mistral-large-latest' });
+    const aendern = (n: number) => runde(`a${n}`, { action: 'change_aendern', change: '3fa56c38', text_ersetzen: [{ schritte: [4], suchen: `variante ${n}`, durch: 'x' }] });
+    mockLLM.complete
+      .mockResolvedValueOnce(aendern(1)).mockResolvedValueOnce(runde('z1', { action: 'change_zeigen', change: '3fa56c38' }))
+      .mockResolvedValueOnce(aendern(2)).mockResolvedValueOnce(runde('z2', { action: 'change_zeigen', change: '3fa56c38' }))
+      .mockResolvedValueOnce(aendern(3))
+      .mockResolvedValueOnce({ content: 'Ich komme nicht weiter.', usage: { inputTokens: 1, outputTokens: 1 }, stopReason: 'end_turn' })
+      .mockResolvedValue(aendern(99)); // dürfte nie mehr kommen
+    const skill = { metadata: { name: 'infrastruktur', description: 'Infra', riskLevel: 'write' as const, version: '1.0.0', inputSchema: { type: 'object', properties: {} } }, execute: vi.fn() };
+    const sandbox = { execute: vi.fn(async (_s: unknown, input: Record<string, unknown>) => input?.action === 'change_aendern'
+      ? { success: false, error: `Änderung nicht gespeichert:\n- text_ersetzen: „${(input.text_ersetzen as Array<{ suchen: string }>)[0]!.suchen}“ kommt in Schritt 4 nicht vor` }
+      : { success: true, data: {}, display: 'Change 3fa56c38' }) };
+    const pipeline = new MessagePipeline({
+      llm: mockLLM as any, conversationManager: mockConversationManager as any, users: mockUsers as any, logger: mockLogger as any,
+      skillRegistry: { get: vi.fn(() => skill), getAll: vi.fn(() => [skill]), has: vi.fn(), toToolDefinitions: vi.fn() } as any,
+      skillSandbox: sandbox as any,
+    });
+    const result = await pipeline.process(makeMessage({ text: 'korrigiere 3fa56c38' }));
+    expect(sandbox.execute.mock.calls.filter((c: any[]) => c[1]?.action === 'change_aendern')).toHaveLength(3);
+    expect(result.text).toContain('Ich komme nicht weiter.');
+    expect(result.text).toContain('⛔ Korrektur an Change 3fa56c38 angehalten: 3 Änderungsversuche');
+    expect(result.text).toContain('„variante 3“ kommt in Schritt 4 nicht vor');
+    expect(mockLogger.warn).toHaveBeenCalledWith(expect.objectContaining({ change: '3fa56c38', versuche: 3 }), 'v1986 Change-Korrektur angehalten — kein Fortschritt');
+  });
+
+  it('v1986 ChangeKorrekturZaehler: gespeichertes change_aendern setzt zurück, je Change getrennt, andere Werkzeuge zählen nicht', () => {
+    const z = new ChangeKorrekturZaehler();
+    const a = (id: string, change: string, action = 'change_aendern') => ({ id, name: 'infrastruktur', input: { action, change } });
+    const r = (id: string, fehler: boolean) => ({ type: 'tool_result' as const, tool_use_id: id, content: fehler ? 'Error: Änderung nicht gespeichert' : 'ok', ...(fehler ? { is_error: true } : {}) });
+    expect(z.verbuche([a('1', 'c1')], [r('1', true)])).toBeUndefined();
+    expect(z.verbuche([a('2', 'c1')], [r('2', true)])).toBeUndefined();
+    expect(z.verbuche([a('3', 'c1')], [r('3', false)])).toBeUndefined(); // gespeichert → zurück auf 0
+    expect(z.verbuche([a('4', 'c1'), a('5', 'c2')], [r('4', true), r('5', true)])).toBeUndefined();
+    expect(z.verbuche([a('6', 'c1', 'freigabe_anfragen')], [r('6', true)])).toBeUndefined(); // anderes Werkzeug zählt nicht
+    expect(z.verbuche([a('7', 'c1')], [r('7', true)])).toBeUndefined();
+    const h = z.verbuche([a('8', 'c1')], [r('8', true)]);
+    expect(h).toMatchObject({ change: 'c1', versuche: 3 });
+    expect(changeKorrekturHaltText(h!)).toContain('Letzter Prüffehler: „Änderung nicht gespeichert“');
   });
 
   it('v1674 Fortsetzung liefert einen Werkzeugaufruf → wird ausgeführt', async () => {

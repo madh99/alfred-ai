@@ -138,6 +138,40 @@ export function leereAntwortText(werkzeuge: Array<{ name: string; input?: unknow
   const grund = amAusgabelimit ? 'Die Schlussantwort ist am Ausgabelimit des Modells leer geblieben (auch mit größerem Limit).' : 'Das Modell hat keine Schlussantwort geliefert.';
   return `⚠️ ${grund}${liste ? ` Bereits ausgeführt: ${liste}.` : ' Es wurde nichts ausgeführt.'} Frag nach dem Stand oder teile den Auftrag in kleinere Schritte.`;
 }
+/**
+ * v1986 — Fortschrittsgrenze für Change-Korrekturen, für jedes Modell gleich (kein Modell-Gate). Realfall 28.11. 05:00 UTC: im
+ * Fallback scheiterte change_aendern an 3fa56c38 sechsmal hintereinander („Änderung nicht gespeichert“, jedes Mal anderer
+ * Suchtext, dazwischen erfolgreiche change_zeigen) — die Gleich-Fehler-Erkennung griff nie, die Schleife lief 16 min bis zum
+ * Zeitlimit ($10). Gezählt wird je Change; nur ein gespeichertes change_aendern am selben Change setzt zurück.
+ * Legitime Läufe 27.–29.11.: höchstens 2 Fehlschläge in Folge.
+ */
+export const MAX_CHANGE_KORREKTUR_FEHLSCHLAEGE = 3;
+export interface ChangeKorrekturHalt { change: string; versuche: number; letzterFehler: string }
+export class ChangeKorrekturZaehler {
+  private readonly fehl = new Map<string, number>();
+  /** Verbucht eine Runde; liefert den Halt, sobald ein Change die Grenze erreicht. */
+  verbuche(aufrufe: Array<{ id: string; name: string; input?: unknown }>, ergebnisse: LLMContentBlock[]): ChangeKorrekturHalt | undefined {
+    const je = new Map(aufrufe.map(a => [a.id, a]));
+    let halt: ChangeKorrekturHalt | undefined;
+    for (const b of ergebnisse) {
+      if (b.type !== 'tool_result') continue;
+      const a = je.get(b.tool_use_id);
+      const inp = a?.input as { action?: unknown; change?: unknown } | undefined;
+      if (a?.name !== 'infrastruktur' || inp?.action !== 'change_aendern' || typeof inp.change !== 'string' || !inp.change) continue;
+      const change = inp.change;
+      if (!b.is_error) { this.fehl.delete(change); continue; }
+      const n = (this.fehl.get(change) ?? 0) + 1;
+      this.fehl.set(change, n);
+      if (n >= MAX_CHANGE_KORREKTUR_FEHLSCHLAEGE && !halt) halt = { change, versuche: n, letzterFehler: typeof b.content === 'string' ? b.content : JSON.stringify(b.content) };
+    }
+    return halt;
+  }
+}
+/** v1986 — feste Meldung im Faden (nicht vom Modell formuliert). */
+export function changeKorrekturHaltText(h: ChangeKorrekturHalt): string {
+  const fehler = h.letzterFehler.replace(/^Error:\s*/, '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  return `⛔ Korrektur an Change ${h.change} angehalten: ${h.versuche} Änderungsversuche hintereinander nicht gespeichert. Letzter Prüffehler: „${fehler}“. Der Change ist unverändert — bitte einen Hinweis geben oder einen neuen Auftrag.`;
+}
 const TOKEN_BUDGET_RATIO = 0.85; // Use at most 85% of input window for context
 
 /**
@@ -1698,6 +1732,8 @@ export class MessagePipeline {
       const toolLoopStart = Date.now();
       let lastErrorSignature = '';
       let consecutiveErrors = 0;
+      const changeKorrektur = new ChangeKorrekturZaehler(); // v1986
+      let changeHalt: ChangeKorrekturHalt | undefined;
       let totalInputTokens = 0;
       let totalOutputTokens = 0;
       // v1659 — echte Kosten je Aufruf (vom Router, Cache berücksichtigt); fehlt ein Wert, gilt die alte Schätzung
@@ -2013,6 +2049,18 @@ export class MessagePipeline {
           lastErrorSignature = '';
         }
 
+        // v1986 — Fortschrittsgrenze für Change-Korrekturen (modellunabhängig)
+        changeHalt = changeKorrektur.verbuche(response.toolCalls, toolResultBlocks);
+        if (changeHalt) {
+          this.logger.warn({ iteration, ...changeHalt, letzterFehler: changeHalt.letzterFehler.slice(0, 300), model: response.model }, 'v1986 Change-Korrektur angehalten — kein Fortschritt');
+          response = await this.abortToolLoop(
+            messages, response, conversation.id, system,
+            `change_aendern an Change ${changeHalt.change} ist ${changeHalt.versuche}x hintereinander nicht gespeichert worden (letzter Prüffehler: "${changeHalt.letzterFehler.slice(0, 300)}"). Korrektur angehalten — versuche es NICHT erneut. Sage dem User knapp, was die Prüfung bemängelt und welcher Hinweis fehlt.`,
+            true, message.metadata?.tier,
+          );
+          break;
+        }
+
         // Add tool results as user message
         messages.push({ role: 'user', content: toolResultBlocks });
         onProgress?.({ kind: 'thinking', text: 'verarbeitet Tool-Ergebnisse…' });
@@ -2043,6 +2091,7 @@ export class MessagePipeline {
         }
       }
       if (!responseText) { responseText = leereAntwortText(accumulatedToolCalls, amAusgabelimit); if (responseText !== '(no response)') this.logger.warn({ amAusgabelimit, werkzeuge: accumulatedToolCalls.length }, 'v1985 leere Schlussantwort — Ersatztext mit gelaufenen Werkzeugen'); }
+      if (changeHalt) { const z = changeKorrekturHaltText(changeHalt); responseText = responseText === '(no response)' ? z : `${responseText}\n\n${z}`; } // v1986
       // v1449 — geplante Aufgaben: längere Textblöcke früherer Runden mitliefern (Realfall 14.10. 19:30: Bericht in Runde 1 neben
       // einem Werkzeugaufruf, Schluss nur „Notiz gespeichert“ — geliefert wurde nur der Schluss)
       // v1450 — Realfall 14.10. 22:27: die Fortsetzung nach einer Freigabe ist auch „scheduled“, lädt aber den Verlauf; die Schleife über

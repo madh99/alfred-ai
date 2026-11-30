@@ -5,6 +5,10 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — Fortschrittsgrenze für Change-Korrekturen (v1986)
+
+- **Korrektur ohne Fortschritt wird angehalten:** Scheitert `change_aendern` am selben Change dreimal hintereinander („Änderung nicht gespeichert“), beendet Alfred die Korrektur. Er meldet dann im Faden mit einer festen Zeile, welche Prüfung zuletzt bemängelt hat und dass der Change unverändert ist. Gezählt wird je Change. Andere Werkzeuge dazwischen (etwa `change_zeigen`) setzen den Zähler nicht zurück, erst eine gespeicherte Änderung. Die Grenze gilt für jedes Modell gleich. Bisher griff nur die Erkennung identischer Fehler direkt hintereinander, und eine Korrektur mit jedes Mal anderem Suchtext lief bis zum Zeitlimit von 15 Minuten.
+
 ### Changed — Changes stückweise korrigieren, Haltepunkt vorab sichtbar, keine stumme Leerantwort (v1985)
 
 - **Einwände stückweise beantworten:** `change_aendern` verlangte bei jedem Aufruf eine Antwort auf alle offenen Einwände (des Owners und der Gegenprüfung). Jetzt sind Antworten auch einzeln möglich, mit oder ohne Plan-Änderung. Ohne Plan bleiben Fingerabdruck und Freigabe unverändert. Noch offene Einwände stehen im Ergebnis; `freigabe_anfragen` sperrt weiterhin, bis alle beantwortet sind. Unvollständige Antworten und Antworten auf unbekannte Einwände bleiben Fehler. Bei Architektur-Vorschlägen bleibt es bei „alle auf einmal“.
