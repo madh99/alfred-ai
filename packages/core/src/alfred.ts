@@ -7742,7 +7742,12 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             try {
               for (const r of await adapter.query(`SELECT source_id, attributes FROM cmdb_assets WHERE user_id = ? AND source_skill = 'fernzugriff' AND source_id LIKE 'host:%'`, [o]) as Array<{ source_id: string; attributes: string | null }>) {
                 const at = JSON.parse(r.attributes ?? '{}') as { compose_version?: unknown; compose_optionen?: unknown };
-                if (at.compose_optionen && typeof at.compose_optionen === 'object') ausCmdb.set(r.source_id.slice(5), { ...(typeof at.compose_version === 'string' ? { composeVersion: at.compose_version } : {}), composeOptionen: at.compose_optionen as Record<string, string[]> });
+                if (!at.compose_optionen || typeof at.compose_optionen !== 'object' || Array.isArray(at.compose_optionen)) continue;
+                // nur Unterbefehl- und Optionsnamen in fester Form (fließen in Fehlertexte für das Modell)
+                const optionen: Record<string, string[]> = {};
+                for (const [u, os] of Object.entries(at.compose_optionen as Record<string, unknown>)) if (/^[a-z]{2,12}$/.test(u) && Array.isArray(os)) optionen[u] = os.filter((x): x is string => typeof x === 'string' && /^[a-z0-9][a-z0-9-]{0,40}$/.test(x));
+                const ver = typeof at.compose_version === 'string' && /^\d{1,3}\.\d{1,3}(\.\d{1,4})?([-+][\w.~]{1,24})?$/.test(at.compose_version) ? at.compose_version : undefined;
+                ausCmdb.set(r.source_id.slice(5), { ...(ver ? { composeVersion: ver } : {}), composeOptionen: optionen });
               }
             } catch { /* ohne CMDB-Angaben keine Compose-Prüfung */ }
             return (await new FzR(adapter).liste(o)).map(z => {

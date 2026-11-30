@@ -219,7 +219,8 @@ export async function sammleLinux(zugang: string, host: string, lesen: (befehl: 
     }
     b.compose = (await versuch('compose', LINUX_BEFEHLE.compose, leseComposeLs)) ?? [];
     // v1989 — Compose-Version und Optionen (fehlt Compose, bleibt beides leer; kein Fehler im Bestand)
-    try { const v = (await lesen(LINUX_BEFEHLE.composeVersion)).trim(); if (/^v?\d+\.\d+/.test(v)) b.composeVersion = v.replace(/^v/, ''); } catch { /* kein Compose */ }
+    // Ausgabe eines fremden Hosts: nur eine vollständig passende, kurze Versionsangabe übernehmen (landet in Fehlertexten für das Modell)
+    try { const v = (await lesen(LINUX_BEFEHLE.composeVersion)).trim(); if (v.length <= 40 && /^v?\d{1,3}\.\d{1,3}(\.\d{1,4})?([-+][\w.~]{1,24})?$/.test(v)) b.composeVersion = v.replace(/^v/, ''); } catch { /* kein Compose */ }
     if (b.composeVersion) { const o = await versuch('compose-hilfe', LINUX_BEFEHLE.composeHilfe, leseComposeHilfe); if (o && Object.keys(o).length) b.composeOptionen = o; }
     b.volumes = (await versuch('volumes', LINUX_BEFEHLE.volumes, leseVolumes)) ?? [];
     if (b.container.some(c => c.zustand === 'running')) {
