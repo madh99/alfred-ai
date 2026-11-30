@@ -133,3 +133,24 @@ describe('sh-Prüfung für fernzugriff.ausfuehren', () => {
     for (const r of [r1, r2, r3]) expect(r.fehler.filter(x => x.includes('bash-Syntax'))).toEqual([]);
   });
 });
+
+// v1989 — Realfall 30.11. (95c09ad2): „docker compose up --pull never“ auf dockerhost (Compose v2.5.0) scheiterte in Wechsel UND Rückweg
+describe('v1989 Compose-Optionen je Host', () => {
+  const alt = { version: '2.5.0', optionen: { up: ['detach', 'build', 'no-build', 'force-recreate', 'no-deps', 'wait'], config: ['format', 'services', 'quiet'], pull: ['quiet', 'ignore-pull-failures'] } };
+  const mitCompose = (): PruefKontext => ({ ...ctx(), compose: new Map([['sqllnx01', alt]]) });
+  it('unbekannte Option im Schritt und im Rückweg → Fehler mit Version und Host, auch ohne root', () => {
+    const b = 'f=/srv/x.yml\ndocker compose -f "$f" -p joomla up -d --pull never db';
+    const r = pruefeChangePlan(plan([aktion('fernzugriff', 'ausfuehren', { name: 'sqllnx01', befehl: b, als_root: false }, { rueckweg: { skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'sqllnx01', befehl: b } } })]), mitCompose());
+    const c = r.fehler.filter(x => x.includes('docker compose up --pull'));
+    expect(c).toHaveLength(2);
+    expect(c[0]).toContain('in docker compose 2.5.0 auf sqllnx01');
+    expect(c.some(x => x.includes('(Rückweg)'))).toBe(true);
+  });
+  it('bekannte Optionen, unbekannte Unterbefehle, anderer Host und fehlender Bestand bleiben frei', () => {
+    const ok = 'docker compose -p j --project-directory /srv up -d --wait && docker compose -p j config --format json && docker compose -p j images';
+    expect(pruefeChangePlan(plan([aktion('fernzugriff', 'ausfuehren', { name: 'sqllnx01', befehl: ok })]), mitCompose()).fehler.filter(x => x.includes('docker compose'))).toEqual([]);
+    const pull = 'docker compose up -d --pull never';
+    expect(pruefeChangePlan(plan([aktion('fernzugriff', 'ausfuehren', { name: 'sqllnx02', befehl: pull })]), mitCompose()).fehler.filter(x => x.includes('docker compose'))).toEqual([]);
+    expect(pruefeChangePlan(plan([aktion('fernzugriff', 'ausfuehren', { name: 'sqllnx01', befehl: pull })]), ctx()).fehler.filter(x => x.includes('docker compose'))).toEqual([]);
+  });
+});

@@ -70,7 +70,7 @@ export interface ChangeDeps {
   /** I4c — Namen im Tresor (für die Prüfung der Tresor-Verweise) */
   tresorNamen?: (owner: string) => Promise<Set<string>>;
   /** v1684 — Namen der Fernzugänge (für die Prüfung von zugang/name in Plänen) */
-  zugaenge?: (owner: string) => Promise<Array<{ name: string; system: 'linux' | 'windows' }>>;
+  zugaenge?: (owner: string) => Promise<Array<{ name: string; system: 'linux' | 'windows'; composeVersion?: string; composeOptionen?: Record<string, string[]> }>>;
   /** Einwand — offene Einwände blockieren, Antworten sind Pflicht, Freigabe-Frage nennt sie */
   einwand?: import('./einwand.js').EinwandDienst;
   /** Spec Stufe ultra U2.2 — Gegenprüfung durch ultra vor der ersten Freigabe-Frage (Risiko high/critical) und Vermerk je Change */
@@ -168,6 +168,8 @@ export class ChangePlanung {
     return {
       ...(tresorNamen ? { tresorNamen } : {}),
       ...(zugaenge ? { zugaenge: new Set(zugaenge.map(z => z.name.toLowerCase())), zugangSystem: new Map(zugaenge.map(z => [z.name.toLowerCase(), z.system] as const)) } : {}),
+      // v1989 — Compose-Optionen je Zugang aus dem letzten Host-Bestand (fehlt der Bestand, wird nicht geprüft)
+      ...(zugaenge?.some(z => z.composeOptionen) ? { compose: new Map(zugaenge.filter(z => z.composeOptionen).map(z => [z.name.toLowerCase(), { ...(z.composeVersion ? { version: z.composeVersion } : {}), optionen: z.composeOptionen! }] as const)) } : {}),
       skill: this.d.skill,
       changes: changes.map(c => ({ id: c.id, abhaengigVon: c.abhaengigVon ?? [], status: c.status, ...(c.fingerabdruck ? { fingerabdruck: c.fingerabdruck } : {}), ...(c.schritte ? { schritte: c.schritte as unknown[] } : {}) })),
       // I3 (Realfall 22.10.: „test-ubuntu“ = Deploy-Anwendung und VM) — ID, ID-Anfang ab 8 Zeichen, sourceId (z. B. pve3:142), Name/Hostname;

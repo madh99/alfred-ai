@@ -59,6 +59,8 @@ const LESE_BEFEHLE: RegExp[] = [
   /^docker system df( -v)?$/,
   /^docker (version|info)$/,
   /^docker compose version( --short)?$/, // Pilot cf82f3f2: Prüfschritt nach der Docker-Installation
+  // v1989 — Hilfe der Unterbefehle (welche Optionen kennt die installierte Compose-Version; Realfall 30.11. 95c09ad2: v2.5.0 ohne up --pull)
+  /^docker compose (up|create|run|pull|config|down|rm|stop|start|restart|build|exec) --help$/,
   /^getent (hosts|ahosts|ahostsv4) [\w.-]+$/, // DNS-Auflösung über die Systemkonfiguration prüfen
   /^docker (top|port) [\w.-]+$/,
   /^docker compose ls( -a| --all)?$/,

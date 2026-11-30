@@ -3536,7 +3536,7 @@ export class Alfred {
             const hostKey = `fernzugriff:host:${z.name}`;
             assets.push({ name: z.name, assetType: 'server', sourceSkill: 'fernzugriff', sourceId: `host:${z.name}`, ipAddress: z.host, status: 'active', attributes: {
               os: b.os?.name, os_id: b.os?.id, os_version: b.os?.version, kernel: b.kernel, cpus: b.cpus, ram_total: b.ram?.gesamt, ram_used: b.ram?.belegt,
-              updates: b.updates?.anzahl, security_updates: b.updates?.sicherheit, disks: b.dateisysteme, services: b.dienste.length, ports: [...new Set(b.ports.map(p => p.port))], erfassungsfehler: b.fehler,
+              updates: b.updates?.anzahl, security_updates: b.updates?.sicherheit, ...(b.composeVersion ? { compose_version: b.composeVersion } : {}), ...(b.composeOptionen ? { compose_optionen: b.composeOptionen } : {}), disks: b.dateisysteme, services: b.dienste.length, ports: [...new Set(b.ports.map(p => p.port))], erfassungsfehler: b.fehler,
               ...(win ? { system: 'windows', domain: win.windows.domaene, roles: win.windows.rollen, hotfixes: win.windows.hotfixes.anzahl, last_hotfix: win.windows.hotfixes.letztes, pending_updates: win.windows.ausstehend,
                 ...(win.windows.lizenz ? { license_status: win.windows.lizenz.status, license_channel: win.windows.lizenz.kanal, license_product: win.windows.lizenz.produkt, license_expires: win.windows.lizenz.ablauf } : {}),
                 ...(win.windows.grundlinie ? { baseline: win.windows.grundlinie } : {}),
@@ -7735,7 +7735,22 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
           })(),
           tresorNamen: (o) => this.tresor!.namen(o),
           // v1684 — Fernzugänge für die Plan-Prüfung (Realfall 26.10.: Prüfung auf nicht vorhandenen Zugang „udm“)
-          zugaenge: async (o) => { const { FernzugaengeRepository: FzR } = await import('@alfred/storage'); return (await new FzR(adapter).liste(o)).map(z => ({ name: z.name, system: z.system === 'windows' ? 'windows' as const : 'linux' as const })); },
+          zugaenge: async (o) => {
+            const { FernzugaengeRepository: FzR } = await import('@alfred/storage');
+            // v1989 — nach einem Neustart ist der Bestand im Speicher leer (Discovery alle 24 h): Compose-Angaben aus der CMDB nachlesen
+            const ausCmdb = new Map<string, { composeVersion?: string; composeOptionen?: Record<string, string[]> }>();
+            try {
+              for (const r of await adapter.query(`SELECT source_id, attributes FROM cmdb_assets WHERE user_id = ? AND source_skill = 'fernzugriff' AND source_id LIKE 'host:%'`, [o]) as Array<{ source_id: string; attributes: string | null }>) {
+                const at = JSON.parse(r.attributes ?? '{}') as { compose_version?: unknown; compose_optionen?: unknown };
+                if (at.compose_optionen && typeof at.compose_optionen === 'object') ausCmdb.set(r.source_id.slice(5), { ...(typeof at.compose_version === 'string' ? { composeVersion: at.compose_version } : {}), composeOptionen: at.compose_optionen as Record<string, string[]> });
+              }
+            } catch { /* ohne CMDB-Angaben keine Compose-Prüfung */ }
+            return (await new FzR(adapter).liste(o)).map(z => {
+              // v1989 — Compose-Version und -Optionen aus dem letzten Host-Bestand (Plan-Prüfung: keine Optionen, die die Version nicht kennt)
+              const hb = this.hostBestaende.get(z.name)?.composeOptionen ? this.hostBestaende.get(z.name) : ausCmdb.get(z.name);
+              return { name: z.name, system: z.system === 'windows' ? 'windows' as const : 'linux' as const, ...(hb?.composeVersion ? { composeVersion: hb.composeVersion } : {}), ...(hb?.composeOptionen ? { composeOptionen: hb.composeOptionen } : {}) };
+            });
+          },
         });
         // I4b Teil 1 — Wartungsfenster, Sperrzeiten, Benachrichtigungen
         const { WartungRepository, AlfredUserRepository: AlfredUserRepoI4b } = await import('@alfred/storage');

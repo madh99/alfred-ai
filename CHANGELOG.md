@@ -5,6 +5,10 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Plan-Prüfung kennt die Compose-Optionen des Zielhosts (v1989)
+
+- **Compose-Optionen je Host:** Ein Change auf dockerhost nutzte `docker compose up --pull never`. Die dort installierte Compose-Version 2.5.0 kennt diese Option nicht, deshalb scheiterten der Wechsel und der Rückweg, und MySQL blieb gestoppt, bis es von Hand wieder gestartet wurde. Die Bestandsaufnahme liest jetzt je Docker-Host die Compose-Version und die Optionen der gängigen Unterbefehle (`docker compose <befehl> --help`, nur lesend) und speichert sie zusätzlich am CMDB-Asset. Die Plan-Prüfung lehnt jeden `docker compose`-Aufruf mit einer dort unbekannten Option schon beim Planen ab, in Schritten wie im Rückweg.
+
 ### Fixed — Schwachstellen-Planung: Teilbehebung gewollt, Proxmox-Knoten immer in der Lage (v1988)
 
 - **Teilbehebung:** Die ersten Planungsrunden nach v1987 lehnten Portainer („behebt 16 von 17 Lücken“) und Jellyseerr („4 von 21“) ab, weil das neue Image nicht alle Lücken schließt. Der Auftrag sagt jetzt ausdrücklich, dass eine Teilbehebung gewollt ist. Verbleibende Lücken bleiben als Befund stehen. Frühere Ablehnungen bekommen einen neuen Versuch.

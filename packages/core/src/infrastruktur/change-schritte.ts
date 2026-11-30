@@ -535,6 +535,8 @@ export interface PruefKontext {
   zugaenge?: Set<string>;
   /** I8e — Betriebssystem je Fernzugang (Schlüssel klein geschrieben); fehlt die Angabe, wird das Zielsystem nicht geprüft */
   zugangSystem?: Map<string, 'linux' | 'windows'>;
+  /** v1989 — Compose-Version und lange Optionen je Unterbefehl je Fernzugang (Schlüssel klein geschrieben; aus dem Host-Bestand) */
+  compose?: Map<string, { version?: string; optionen: Record<string, string[]> }>;
   /** vorhandene Changes (für Abhängigkeiten und Zyklen) */
   changes: Array<{ id: string; abhaengigVon: string[]; status: string; fingerabdruck?: string; schritte?: unknown[] }>;
   jetzt?: Date;
@@ -559,9 +561,36 @@ function zielSystemFehler(skill: unknown, parameter: unknown, wo: string, f: str
 
 /** Realfall 28.11. (811c766d) — fernzugriff.ausfuehren als root läuft auf Linux in `sudo -n sh -c` (dash): bash-Syntax außerhalb von
  *  Heredocs schon beim Planen melden (Windows-Zugänge und als_root:false ausgenommen). */
+/** v1989 — globale Compose-Optionen mit Wert (stehen vor dem Unterbefehl) */
+const COMPOSE_GLOBAL_MIT_WERT = new Set(['-f', '--file', '-p', '--project-name', '--project-directory', '--env-file', '--profile', '--ansi', '--progress', '--parallel']);
+
+/**
+ * v1989 — Realfall 30.11. (95c09ad2): „docker compose up --pull never“ auf dockerhost mit Compose v2.5.0 → „unknown flag: --pull“, im
+ * Wechsel UND im Rückweg; MySQL blieb gestoppt. Jeder „docker compose …“-Aufruf (auch in Heredoc-Skripten) wird gegen die langen
+ * Optionen des Unterbefehls geprüft, die die Hilfe der installierten Version nennt. Unbekannter Unterbefehl → keine Aussage.
+ */
+export function composeOptionFehler(befehl: string, optionen: Record<string, string[]>): string[] {
+  const aus = new Set<string>();
+  for (const m of befehl.matchAll(/\bdocker\s+compose\b([^\n;|&)]*)/g)) {
+    const tok = (m[1] ?? '').trim().split(/\s+/).filter(Boolean);
+    let i = 0;
+    while (i < tok.length && tok[i]!.startsWith('-')) { const t = tok[i]!; i += COMPOSE_GLOBAL_MIT_WERT.has(t) ? 2 : 1; }
+    const sub = tok[i];
+    const bekannt = sub ? optionen[sub] : undefined;
+    if (!sub || !bekannt) continue;
+    for (const t of tok.slice(i + 1)) {
+      const o = /^--([a-z0-9][a-z0-9-]*)(=|$)/.exec(t);
+      if (o && o[1] !== 'help' && !bekannt.includes(o[1]!)) aus.add(`„docker compose ${sub} --${o[1]}“`);
+    }
+  }
+  return [...aus];
+}
+
 function shFehler(parameter: Record<string, unknown>, wo: string, f: string[], ctx: PruefKontext): void {
-  if (parameter.als_root === false) return;
   const name = txt(parameter.name).toLowerCase();
+  const c = name ? ctx.compose?.get(name) : undefined;
+  if (c) for (const x of composeOptionFehler(String(parameter.befehl ?? ''), c.optionen)) f.push(`${wo}: ${x} in docker compose ${c.version ?? '(Version unbekannt)'} auf ${txt(parameter.name)} — diese Option kennt die installierte Version nicht; ohne sie planen (z. B. vorher „docker compose pull“ bzw. Image per Digest holen) oder Compose zuerst in einem eigenen Schritt aktualisieren`);
+  if (parameter.als_root === false) return;
   if (name && ctx.zugangSystem?.get(name) === 'windows') return;
   const e = bashEigenheit(String(parameter.befehl ?? ''));
   if (e) f.push(`${wo}: Befehl nutzt bash-Syntax (${e}), läuft als root aber in sh (dash) — POSIX schreiben oder das Skript in eine Datei legen und mit bash ausführen: f=$(mktemp); cat > "$f" <<'SKRIPT' … SKRIPT; bash "$f"; rc=$?; rm -f "$f"; exit $rc (nicht per Pipe/stdin an bash, sonst lesen docker exec -T/psql -f - das Skript)`);

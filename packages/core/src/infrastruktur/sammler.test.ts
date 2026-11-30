@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { leseOs, leseRam, leseDf, leseDienste, lesePorts, leseAptUpdates, leseDocker, leseComposeZuordnung, leseComposeLs, leseVolumes, sammleLinux, LINUX_BEFEHLE, composeBefehl } from './sammler.js';
+import { leseOs, leseRam, leseDf, leseDienste, lesePorts, leseAptUpdates, leseDocker, leseComposeZuordnung, leseComposeLs, leseVolumes, sammleLinux, LINUX_BEFEHLE, composeBefehl, leseComposeHilfe } from './sammler.js';
 import { befehlsklasse } from '../fernzugriff/regeln.js';
 
 // I1 — feste Sammler und ihre Parser (Ausgaben wie auf Debian 12 / Docker 27)
@@ -40,5 +40,24 @@ describe('I1 Sammler', () => {
     expect(b.os?.name).toBe('Ubuntu 24.04 LTS');
     expect(b.container[0]).toMatchObject({ name: 'web', composeProjekt: 'site', composeDienst: 'web' });
     expect(b.fehler.length).toBeGreaterThan(0); // z. B. ram/df/ports lieferten Fehler
+  });
+});
+
+describe('v1989 Compose-Hilfe', () => {
+  it('lange Optionen je Unterbefehl aus den hintereinander gelesenen Hilfe-Texten', () => {
+    const t = [
+      'Usage:  docker compose up [OPTIONS] [SERVICE...]', '', 'Create and start containers', '', 'Options:',
+      '      --abort-on-container-exit   Stops all containers', '  -d, --detach                    Detached mode', '      --wait                      Wait for services',
+      '', 'Usage:  docker compose config [OPTIONS] [SERVICE...]', '', 'Options:', '      --format string   Format the output', '  -q, --quiet           Only validate',
+    ].join('\n');
+    const o = leseComposeHilfe(t);
+    expect(o.up).toEqual(['abort-on-container-exit', 'detach', 'wait']);
+    expect(o.config).toEqual(['format', 'quiet']);
+    expect(o.up).not.toContain('pull');
+    expect(leseComposeHilfe('docker: unknown command')).toEqual({});
+  });
+  it('die Hilfe-Befehle stehen auf der Leseliste', () => {
+    expect(befehlsklasse(LINUX_BEFEHLE.composeHilfe)).toBe('lesen');
+    expect(befehlsklasse(LINUX_BEFEHLE.composeVersion)).toBe('lesen');
   });
 });

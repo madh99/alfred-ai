@@ -22,10 +22,33 @@ export interface HostBestand {
   updates?: { anzahl: number; sicherheit: number };
   container: ContainerBestand[];
   compose: Array<{ name: string; status: string; dateien: string }>;
+  /** v1989 — installierte Compose-Version und ihre langen Optionen je Unterbefehl (aus „docker compose <befehl> --help“) */
+  composeVersion?: string;
+  composeOptionen?: Record<string, string[]>;
   volumes: Array<{ name: string; groesse: string }>;
   fehler: string[];
   /** I2 — Zeitpunkt der Erfassung (ISO) */
   erfasst?: string;
+}
+
+/** v1989 — Unterbefehle, deren Optionen die Plan-Prüfung kennt (dieselben wie auf der Leseliste des Fernzugriffs) */
+export const COMPOSE_UNTERBEFEHLE = ['up', 'create', 'run', 'pull', 'config', 'down', 'rm', 'stop', 'start', 'restart', 'build', 'exec'] as const;
+
+/**
+ * v1989 — Hilfe-Ausgaben „docker compose <befehl> --help“ (hintereinander) → lange Optionen je Unterbefehl. Abschnitte beginnen mit
+ * „Usage:  docker compose <befehl>“; Optionen stehen als „  -d, --detach …“ bzw. „      --pull string …“. Ohne erkannten Abschnitt: leer.
+ */
+export function leseComposeHilfe(t: string): Record<string, string[]> {
+  const aus: Record<string, string[]> = {};
+  let akt: string | undefined;
+  for (const z of t.split(/\r?\n/)) {
+    const u = /^Usage:\s+docker compose (?:\[OPTIONS\]\s+)?([a-z]+)\b/.exec(z.trim());
+    if (u) { akt = u[1]!; aus[akt] ??= []; continue; }
+    const o = /^\s+(?:-[A-Za-z],\s+)?--([a-z0-9][a-z0-9-]*)\b/.exec(z);
+    if (akt && o && !aus[akt]!.includes(o[1]!)) aus[akt]!.push(o[1]!);
+  }
+  for (const k of Object.keys(aus)) if (!aus[k]!.length) delete aus[k];
+  return aus;
 }
 
 /** Die festen Lesebefehle (Schlüssel → Befehl). Docker nur, wenn vorhanden; Updates je Paketverwaltung. */
@@ -40,6 +63,9 @@ export const LINUX_BEFEHLE = {
   updatesApt: 'apt list --upgradable',
   docker: "docker ps -a --no-trunc --format '{{.Names}}\\t{{.Image}}\\t{{.State}}\\t{{.Status}}\\t{{.Ports}}\\t{{.Networks}}\\t{{.Mounts}}'",
   compose: 'docker compose ls -a',
+  // v1989 — welche Optionen die installierte Compose-Version kennt (Plan-Prüfung; Realfall 30.11.: v2.5.0 kannte up --pull nicht)
+  composeVersion: 'docker compose version --short',
+  composeHilfe: COMPOSE_UNTERBEFEHLE.map(u => `docker compose ${u} --help`).join('; '),
   volumes: 'docker system df -v',
   // I2 — Verbrauch je Container für die Größenplanung der Ziel-VMs
   stats: 'docker stats --no-stream --format "{{.Name}},{{.CPUPerc}},{{.MemUsage}}"',
@@ -192,6 +218,9 @@ export async function sammleLinux(zugang: string, host: string, lesen: (befehl: 
       for (const c of b.container) { const z = zuordnung?.get(c.name); if (z?.projekt) c.composeProjekt = z.projekt; if (z?.dienst) c.composeDienst = z.dienst; }
     }
     b.compose = (await versuch('compose', LINUX_BEFEHLE.compose, leseComposeLs)) ?? [];
+    // v1989 — Compose-Version und Optionen (fehlt Compose, bleibt beides leer; kein Fehler im Bestand)
+    try { const v = (await lesen(LINUX_BEFEHLE.composeVersion)).trim(); if (/^v?\d+\.\d+/.test(v)) b.composeVersion = v.replace(/^v/, ''); } catch { /* kein Compose */ }
+    if (b.composeVersion) { const o = await versuch('compose-hilfe', LINUX_BEFEHLE.composeHilfe, leseComposeHilfe); if (o && Object.keys(o).length) b.composeOptionen = o; }
     b.volumes = (await versuch('volumes', LINUX_BEFEHLE.volumes, leseVolumes)) ?? [];
     if (b.container.some(c => c.zustand === 'running')) {
       const stats = await versuch('stats', LINUX_BEFEHLE.stats, leseStats);
