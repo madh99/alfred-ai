@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Schwachstellen-Planung: Teilbehebung gewollt, Proxmox-Knoten immer in der Lage (v1988)
+
+- **Teilbehebung:** Die ersten Planungsrunden nach v1987 lehnten Portainer („behebt 16 von 17 Lücken“) und Jellyseerr („4 von 21“) ab, weil das neue Image nicht alle Lücken schließt. Der Auftrag sagt jetzt ausdrücklich, dass eine Teilbehebung gewollt ist. Verbleibende Lücken bleiben als Befund stehen. Frühere Ablehnungen bekommen einen neuen Versuch.
+- **Proxmox-Knoten:** pve, pve1 und pve3 fehlten in der Lage, weil ein fremder offener Entwurf auf denselben Assets lag. Hosts ohne Snapshot-Rückweg stehen jetzt immer in der Liste „nur auf Anforderung“. „Change vorschlagen“ plant auch dann, und je Host gibt es nur einen Eintrag.
+
 ### Changed — Schwachstellen: Planung entblockt, Host-Sicherheitsupdates, tägliche Lage (v1987, App 1.92.0)
 
 - **Hohe Lücken werden wieder geplant:** Die automatische Change-Planung nahm die hohen Treffer erst dran, wenn kein kritischer Kandidat mehr offen war. Alle kritischen hingen jedoch fest: Bei sechs behebt auch das neueste Image nichts, bei drei lief die Planung schon einmal ohne Ergebnis. Seit dem 27.11. entstand deshalb kein Change mehr. Jetzt folgen die hohen nach den kritischen, höchstens drei automatische Planungen je Tag.

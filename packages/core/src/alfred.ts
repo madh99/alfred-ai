@@ -8448,11 +8448,11 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 try { const r = await skillStateRepo.get(o, 'a2', `stand:${schluessel}`); return r ? JSON.parse(r) : undefined; } catch { return undefined; }
               };
               // v1987 — Tagesgrenze der automatischen Runden (vom Owner angestoßen: ohne Grenze)
-              const { MAX_PLANUNGSRUNDEN_TAG, grundAusAntwort, hostKandidaten, hostPlanungsAuftrag, planungsLage } = await import('./infrastruktur/schwachstellen/planung.js');
+              const { MAX_PLANUNGSRUNDEN_TAG, PLANUNGS_FASSUNG, grundAusAntwort, hostKandidaten, hostPlanungsAuftrag, planungsLage } = await import('./infrastruktur/schwachstellen/planung.js');
               const rundeFrei = async (): Promise<boolean> => {
                 if (opt.erzwingen) return true;
                 const tag = new Date().toISOString().slice(0, 10);
-                for (let i = 1; i <= MAX_PLANUNGSRUNDEN_TAG; i++) if (await this.claimDailySlot(`a2-runde:${tag}:${i}`)) return true;
+                for (let i = 1; i <= MAX_PLANUNGSRUNDEN_TAG; i++) if (await this.claimDailySlot(`a2-runde:${PLANUNGS_FASSUNG}:${tag}:${i}`)) return true;
                 return false;
               };
               const letzteAntwort = async (): Promise<string | undefined> => {
@@ -8502,7 +8502,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                   const a = z.cmdbAssetId ? await cmdbFz.getAssetById(o, z.cmdbAssetId).catch(() => null) : null;
                   infos.set(z.name, { windows: z.system === 'windows', schalterAn: schalter[z.name] === 'an', vm: a?.assetType === 'vm' || a?.assetType === 'lxc', ...(z.cmdbAssetId ? { assetId: z.cmdbAssetId } : {}) });
                 }
-                const ha = hostKandidaten(hprobs, crsA2, z => infos.get(z));
+                const ha = hostKandidaten(hprobs, crsA2, z => infos.get(z), { angefordert: !!opt.host });
                 const liste = opt.host ? [...ha.planen, ...ha.nurAufAnforderung] : ha.planen;
                 hostAnzahl = liste.length;
                 if (!opt.host) for (const h of ha.nurAufAnforderung) { nurAufAnforderung.push(h.zugang); await standSetzen(`host:${h.zugang}`, { art: 'nur_auf_anforderung', text: 'kein Snapshot-Rückweg (Proxmox-Knoten bzw. physischer Server) — nur auf Anforderung' }); }

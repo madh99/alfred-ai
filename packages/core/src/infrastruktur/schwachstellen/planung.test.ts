@@ -92,7 +92,7 @@ describe('Schwachstellen A2 — Planungskandidaten', () => {
 describe('Schwachstellen A2 — Sperrschlüssel', () => {
   it('gleich bei gleichem Befund, neu bei geändertem Befund oder anderer Komponente', () => {
     const a = planungsSchluessel({ schluessel: 'sicherheit:h:x', befund: 'KRITISCH — 27 kritisch' });
-    expect(a).toMatch(/^schwachstellen-plan:sicherheit:h:x:[0-9a-f]{16}$/);
+    expect(a).toMatch(/^schwachstellen-plan:f2:sicherheit:h:x:[0-9a-f]{16}$/);
     expect(planungsSchluessel({ schluessel: 'sicherheit:h:x', befund: 'KRITISCH — 27 kritisch' })).toBe(a);
     expect(planungsSchluessel({ schluessel: 'sicherheit:h:x', befund: 'KRITISCH — 28 kritisch' })).not.toBe(a);
     expect(planungsSchluessel({ schluessel: 'sicherheit:h:y', befund: 'KRITISCH — 27 kritisch' })).not.toBe(a);
@@ -160,6 +160,17 @@ describe('v1987 Schwachstellen A2 — Hosts, Lage, Grund', () => {
     expect(hostKandidaten([hp('pgsql')], [{ id: 'c', status: 'submitted', affectedAssetIds: ['a-pg'] }], info).planen).toEqual([]);
     expect(hostKandidaten([hp('pgsql', { linkedChangeRequestId: 'c' })], [{ id: 'c', status: 'rolled_back', affectedAssetIds: [] }], info).planen).toEqual([]);
     expect(hostKandidaten([hp('pgsql', { linkedChangeRequestId: 'c' })], [{ id: 'c', status: 'completed', affectedAssetIds: [] }], info).planen).toHaveLength(1);
+  });
+  it('Realfall 30.11.: fremder Ceph-Entwurf am Knoten-Asset — Knoten trotzdem „nur auf Anforderung“, je Host einmal; angefordert plant auch belegte VM', () => {
+    const ceph = [{ id: 'ceph', status: 'draft', affectedAssetIds: ['a-pve', 'a-pg'] }];
+    const a = hostKandidaten([hp('pve'), hp('pve', { id: 'p-pve-zweit' }), hp('pgsql')], ceph, info);
+    expect(a.nurAufAnforderung.map(x => x.zugang)).toEqual(['pve']);
+    expect(a.planen).toEqual([]);
+    expect(hostKandidaten([hp('pgsql')], ceph, info, { angefordert: true }).planen.map(x => x.zugang)).toEqual(['pgsql']);
+  });
+  it('Auftrag Fassung 2: Teilbehebung gewollt; Sperrschlüssel mit Fassung (neuer Versuch nach Auftragsänderung)', () => {
+    expect(planungsAuftrag({ schluessel: 's', problemId: 'p', host: 'h', name: 'n', kritisch: false, kev: false, erreichbar: false, kritischeIds: 0, befund: 'b' })).toContain('Teilbehebung ist gewollt');
+    expect(planungsSchluessel({ schluessel: 'sicherheit:h:n', befund: 'b' })).toMatch(/^schwachstellen-plan:f2:sicherheit:h:n:[0-9a-f]{16}$/);
   });
   it('Host-Auftrag: Marke, nur Sicherheitsquellen, kein Neustart, Rückweg je nach VM', () => {
     const h = { zugang: 'pve', problemId: 'p-pve-00000000', befund: 'pve: 57 Sicherheitsupdates offen', schluessel: 'updates:pve' };

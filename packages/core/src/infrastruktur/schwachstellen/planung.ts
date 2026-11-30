@@ -87,6 +87,8 @@ export function planungsKandidaten(komponenten: Komponente[], problems: PlanProb
 
 /** v1987 — höchstens so viele automatische Planungsrunden je Tag (jede Runde = Modell + Gegenprüfung + eine Freigabe-Frage an den Owner) */
 export const MAX_PLANUNGSRUNDEN_TAG = 3;
+/** v1987 — Fassung des Planungsauftrags im Sperrschlüssel: ändert sich der Auftrag grundlegend, gibt es für alle einen neuen Versuch */
+export const PLANUNGS_FASSUNG = 'f2';
 
 /** v1987 — Host mit offenen Sicherheitsupdates (Befund `updates:<zugang>` des Bestandsberichts) */
 export interface HostKandidat { zugang: string; problemId: string; befund: string; schluessel: string }
@@ -99,21 +101,29 @@ export interface HostAuswahl { planen: HostKandidat[]; nurAufAnforderung: HostKa
  * offener Change am Host bzw. verknüpfter, nicht abgeschlossener Change. Proxmox-VMs werden automatisch geplant (Snapshot als Rückweg);
  * Hosts ohne VM (Proxmox-Knoten, physische Server) nur auf Anforderung — sie erscheinen in der Lage-Meldung.
  */
-export function hostKandidaten(problems: Array<PlanProblem & { erkannt?: string }>, changes: PlanChange[], info: (zugang: string) => HostInfo | undefined): HostAuswahl {
+export function hostKandidaten(problems: Array<PlanProblem & { erkannt?: string }>, changes: PlanChange[], info: (zugang: string) => HostInfo | undefined, opt: { angefordert?: boolean } = {}): HostAuswahl {
   const offen = changes.filter(c => OFFENE_CHANGE_STATUS.has(c.status));
   const status = new Map(changes.map(c => [c.id, c.status] as const));
   const belegt = new Set(offen.flatMap(c => c.affectedAssetIds));
   const aus: HostAuswahl = { planen: [], nurAufAnforderung: [] };
+  const gesehen = new Set<string>();
   for (const p of [...problems].sort((a, b) => (a.erkannt ?? '').localeCompare(b.erkannt ?? '') || a.schluessel.localeCompare(b.schluessel))) {
     if (!p.schluessel.startsWith('updates:')) continue;
     const zugang = p.schluessel.slice('updates:'.length);
+    if (gesehen.has(zugang)) continue; // je Host ein Eintrag (mehrere Problems mit demselben Schlüssel)
     const h = info(zugang);
     if (!h || h.windows || h.schalterAn) continue;
+    // eigener verknüpfter Change bzw. eigene Titelmarke offen → dieser Host ist schon in Arbeit
     const vs = p.linkedChangeRequestId ? status.get(p.linkedChangeRequestId) : undefined;
     if (vs && vs !== 'completed') continue;
-    if ([...p.affectedAssetIds, ...(h.assetId ? [h.assetId] : [])].some(a => belegt.has(a))) continue;
     if (offen.some(c => hatMarke(c.title, p.id))) continue;
-    (h.vm ? aus.planen : aus.nurAufAnforderung).push({ zugang, problemId: p.id, befund: p.text, schluessel: p.schluessel });
+    gesehen.add(zugang);
+    const k = { zugang, problemId: p.id, befund: p.text, schluessel: p.schluessel };
+    // v1987 — Hosts ohne VM stehen immer in der Lage (Realfall 30.11.: pve/pve1/pve3 fehlten, ein fremder Ceph-Entwurf belegte ihre Assets);
+    // fremder offener Change am Asset hält nur die automatische Planung zurück, nicht die angeforderte
+    if (!h.vm) { aus.nurAufAnforderung.push(k); continue; }
+    if (!opt.angefordert && [...p.affectedAssetIds, ...(h.assetId ? [h.assetId] : [])].some(a => belegt.has(a))) continue;
+    aus.planen.push(k);
   }
   return aus;
 }
@@ -180,7 +190,9 @@ export function planungsAuftrag(k: PlanKandidat, image?: string, ziel?: string):
     `- betroffen = das CMDB-Asset des Containers bzw. seines Hosts;`,
     `- der Titel beginnt mit „${planungsMarke(k.problemId)} – “;`,
     `- danach freigabe_anfragen; schickt die Gegenprüfung den Change in den Entwurf, jeden Befund mit change_aendern (antworten) beantworten und erneut freigabe_anfragen. Nichts ausführen.`,
-    `Gibt es keinen sinnvollen Change (kein neueres Image, Hauptversionssprung mit Datenmigration, Daten gehören dem Owner), plane nichts und nenne den Grund in einem Satz.`,
+    // v1987 — Realfall 30.11. 10:01: Portainer („behebt 16 von 17“) und Jellyseerr („4 von 21“) wurden abgelehnt, weil das Ziel nicht ALLE behebt
+    `Eine Teilbehebung ist gewollt: behebt das geprüfte Ziel mindestens eine der relevanten Lücken, plane den Change — die verbleibenden bleiben als Befund stehen und werden mit dem nächsten Image behoben. Unvollständigkeit allein ist KEIN Grund, nichts zu planen.`,
+    `Gibt es keinen sinnvollen Change (kein neueres Image, Ziel nicht abrufbar, Hauptversionssprung mit Datenmigration, Daten gehören dem Owner), plane nichts und nenne den Grund in einem Satz.`,
   ].join('\n');
 }
 
@@ -212,7 +224,8 @@ export function neuerChange(k: PlanKandidat, assets: string[], vorher: Set<strin
 export function planungsSchluessel(k: Pick<PlanKandidat, 'schluessel' | 'befund'>, ziel = ''): string {
   // v1966 — mit Zielprüfung: ein neues Ziel-Image (anderer Digest, andere Restlücken) erlaubt einen neuen Versuch
   const inhalt = ziel ? [k.befund, ziel].join(' | ') : k.befund;
-  return `schwachstellen-plan:${k.schluessel}:${createHash('sha256').update(inhalt).digest('hex').slice(0, 16)}`;
+  // v1987 — Fassung 2 des Auftrags (Teilbehebung gewollt): frühere Ablehnungen nach der alten Fassung bekommen einen neuen Versuch
+  return `schwachstellen-plan:${PLANUNGS_FASSUNG}:${k.schluessel}:${createHash('sha256').update(inhalt).digest('hex').slice(0, 16)}`;
 }
 
 /**
