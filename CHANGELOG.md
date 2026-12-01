@@ -5,6 +5,10 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Change-Prüfungen vergleichen JSON unabhängig von der Schlüsselreihenfolge (v1991)
+
+- **Textprüfungen mit JSON:** Erwartet eine Prüfung JSON, zählt jetzt auch ein Treffer, bei dem die Objektschlüssel anders geordnet sind. `docker inspect` liefert die Felder in eigener Reihenfolge, Pläne schreiben sie oft alphabetisch. Inhalt und Listenreihenfolge müssen weiter genau stimmen; `nichtEnthalten` greift in beiden Formen. Realfall: Ein NPM-Change hielt in einer Vorher-Prüfung an, obwohl die Mounts identisch waren.
+
 ### Fixed — Compose-Erfassung auf allen Hosts, Geheimnis-Sperre für `compose config` vollständig (v1990)
 
 - **Erfassung der Compose-Optionen:** Die erste Bestandsaufnahme mit v1989 erfasste auf keinem Host die Optionen. Die Geheimnis-Sperre hielt die Hilfe `docker compose config --help` für eine Ausgabe von Umgebungsvariablen. Außerdem fehlten die Versionen der Ubuntu-Pakete (`2.40.3+ds1-0ubuntu1~24.04.1`), weil die Prüfung keinen Bindestrich im Versionszusatz zuließ. Beides ist behoben.

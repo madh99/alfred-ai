@@ -277,11 +277,58 @@ export function datenWerte(d: unknown, aus: string[] = [], tiefe = 0): string[] 
   return aus;
 }
 
-/** Prüfungs-Text gegen erwartet/nichtEnthalten (ohne Groß/Klein). */
+const JSON_TEXT_MAX = 200_000;
+const sortiereSchluessel = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(sortiereSchluessel)
+    : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v as object).sort().map(k => [k, sortiereSchluessel((v as Record<string, unknown>)[k])]))
+      : v;
+
+/** Ende des Klammerblocks ab `start` ({…} oder […]), Zeichenketten beachtet; -1 ohne Ende */
+function klammerEnde(s: string, start: number): number {
+  let tiefe = 0; let inStr = false;
+  for (let i = start; i < s.length; i++) {
+    const c = s[i];
+    if (inStr) { if (c === '\\') i++; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === '{' || c === '[') tiefe++;
+    else if (c === '}' || c === ']') { if (--tiefe === 0) return i; }
+  }
+  return -1;
+}
+
+/**
+ * Realfall 950c8ec6 (30.11., NPM Schritt 7) — JSON-Teile eines Textes in fester Form: Objektschlüssel sortiert, ohne Leerraum.
+ * Listen behalten ihre Reihenfolge (dort trägt sie Bedeutung). Nicht lesbare Klammerblöcke bleiben wie sie sind.
+ */
+export function jsonKanonisch(s: string): string {
+  if (s.length > JSON_TEXT_MAX || !/[{[]/.test(s)) return s;
+  let aus = ''; let i = 0; let versuche = 0;
+  while (i < s.length) {
+    const c = s[i]!;
+    // Obergrenze für Fehlversuche: Text mit vielen Nicht-JSON-Klammern bleibt linear
+    if ((c === '{' || c === '[') && versuche < 200) {
+      const e = klammerEnde(s, i);
+      if (e > i) {
+        try { aus += JSON.stringify(sortiereSchluessel(JSON.parse(s.slice(i, e + 1)))); i = e + 1; continue; } catch { versuche++; }
+      } else versuche++;
+    }
+    aus += c; i++;
+  }
+  return aus;
+}
+
+/**
+ * Prüfungs-Text gegen erwartet/nichtEnthalten (ohne Groß/Klein). Enthält erwartet JSON, zählt auch der Treffer in fester Form —
+ * die Schlüsselreihenfolge eines JSON-Objekts ist bedeutungslos (docker inspect liefert sie anders als ein Planer sie schreibt).
+ * nichtEnthalten greift in beiden Formen.
+ */
 export function textErfuellt(text: string, p: Pick<Pruefung, 'erwartet' | 'nichtEnthalten'>): { ok: boolean; grund?: string } {
   const t = text.toLowerCase();
-  if (p.erwartet && !t.includes(p.erwartet.toLowerCase())) return { ok: false, grund: `„${p.erwartet}“ nicht gefunden` };
-  if (p.nichtEnthalten && t.includes(p.nichtEnthalten.toLowerCase())) return { ok: false, grund: `„${p.nichtEnthalten}“ ist enthalten` };
+  const json = !!((p.erwartet && /[{[]/.test(p.erwartet)) || (p.nichtEnthalten && /[{[]/.test(p.nichtEnthalten)));
+  const tk = json ? jsonKanonisch(text).toLowerCase() : t;
+  const enthalten = (x: string) => t.includes(x.toLowerCase()) || (json && tk.includes(jsonKanonisch(x).toLowerCase()));
+  if (p.erwartet && !enthalten(p.erwartet)) return { ok: false, grund: `„${p.erwartet}“ nicht gefunden` };
+  if (p.nichtEnthalten && enthalten(p.nichtEnthalten)) return { ok: false, grund: `„${p.nichtEnthalten}“ ist enthalten` };
   return { ok: true };
 }
 

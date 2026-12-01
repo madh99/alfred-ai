@@ -57,6 +57,23 @@ describe('I4 Lauf-Bausteine', () => {
     const rw = rueckwegSchritte(probe(), [{ nr: 2, ok: true, start: 'x' }, { nr: 3, ok: false, aktionOk: true, start: 'x' }]);
     expect(rw.map(s => s.nr)).toEqual([2]); // Schritt 3 hat „keiner“
   });
+
+  it('Realfall 950c8ec6 (30.11.): JSON-Schlüsselreihenfolge entscheidet keine Prüfung, Listenreihenfolge schon', () => {
+    // docker inspect (Ausgabe) vs. Planer (erwartet, Schlüssel alphabetisch) — Inhalt identisch
+    const docker = '[{"Type":"bind","Source":"/opt/docker/proxy/letsencrypt","Destination":"/etc/letsencrypt","Mode":"rw","RW":true,"Propagation":"rprivate"}] {"443/tcp":[{"HostIp":"","HostPort":"443"}]}\n';
+    const plan = '[{"Destination":"/etc/letsencrypt","Mode":"rw","Propagation":"rprivate","RW":true,"Source":"/opt/docker/proxy/letsencrypt","Type":"bind"}] {"443/tcp":[{"HostIp":"","HostPort":"443"}]}';
+    expect(textErfuellt(docker, { erwartet: plan }).ok).toBe(true);
+    // anderer Inhalt bleibt ein Halt
+    expect(textErfuellt(docker, { erwartet: plan.replace('/opt/docker', '/optdocker') }).ok).toBe(false);
+    // Listen: Reihenfolge trägt Bedeutung, wird nicht sortiert
+    expect(textErfuellt('["a","b"]', { erwartet: '["b","a"]' }).ok).toBe(false);
+    // Teilstücke ohne vollständiges JSON greifen weiter roh
+    expect(textErfuellt(docker, { erwartet: '"Type":"bind","Source":"/opt/docker/proxy/letsencrypt"' }).ok).toBe(true);
+    // nichtEnthalten greift auch in fester Form
+    expect(textErfuellt('{"b":1,"a":2}', { nichtEnthalten: '{"a":2,"b":1}' }).ok).toBe(false);
+    // pretty-print und kaputte Klammern
+    expect(textErfuellt('Status: {\n  "b": 1,\n  "a": [1, 2]\n} [Ende', { erwartet: '{"a":[1,2],"b":1}' }).ok).toBe(true);
+  });
 });
 
 describe('I4 Ausführungsmotor', () => {
