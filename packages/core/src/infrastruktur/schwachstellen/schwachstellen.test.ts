@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { betroffen, vergleiche, leseBereich } from './versionen.js';
 import { githubAdvisories, nvdCpe, osv, zusammenfuehren, epss, kev, type Abruf } from './quellen.js';
 import { leseTrivy, trivyArgumente, TRIVY_IMAGE } from './trivy.js';
-import { imageRepo, laufendeVersion, veroeffentlichtePorts, vonAussenErreichbar } from './zuordnung.js';
+import { imageRepo, laufendeVersion, pruefReferenz, veroeffentlichtePorts, vonAussenErreichbar } from './zuordnung.js';
+import { zielReferenzen } from './planung.js';
 import { stufe, befunde, lageText, zaehle, handlungsbedarf, type Komponente } from './bewertung.js';
 import { schwachstellenLauf, type LaufDeps } from './lauf.js';
 
@@ -107,6 +108,20 @@ describe('Trivy und Zuordnung', () => {
     expect(laufendeVersion('vaultwarden/server:latest', '1.30.5')).toBe('1.30.5');
     expect(laufendeVersion('postgres:16')).toBe('16');
     expect(laufendeVersion('ghcr.io/open-webui/open-webui:main', 'main')).toBeUndefined();
+  });
+  it('Realfall 01.12. coturn: Anzeige „repo@…xxx (= tag)“ wird zur echten Prüf-Referenz', () => {
+    const d = `coturn/coturn@sha256:${'a'.repeat(52)}f719a6bc78e3`;
+    const c = { image: 'coturn/coturn@…f719a6bc78e3 (= 4.18.0)', tag: '4.18.0', digest: d };
+    const ref = pruefReferenz(c);
+    expect(ref).toBe(`coturn/coturn:4.18.0@sha256:${'a'.repeat(52)}f719a6bc78e3`);
+    expect(imageRepo(ref)).toBe('coturn/coturn');
+    expect(laufendeVersion(ref)).toBe('4.18.0');
+    expect(zielReferenzen(ref)).toEqual(['coturn/coturn:4.18.0']);
+    // ohne Tag: nur der RepoDigest; ohne gültigen Digest bleibt die Anzeige (keine geratene Referenz)
+    expect(pruefReferenz({ image: c.image, digest: d })).toBe(d);
+    expect(pruefReferenz({ image: c.image, tag: '4.18.0', digest: 'kaputt' })).toBe(c.image);
+    // normale Referenzen unverändert
+    expect(pruefReferenz({ image: 'jc21/nginx-proxy-manager:2.17.1', tag: 'x', digest: d })).toBe('jc21/nginx-proxy-manager:2.17.1');
   });
   it('von außen erreichbar über NPM auf veröffentlichtem Port', () => {
     const p = veroeffentlichtePorts('0.0.0.0:181->80/tcp, :::181->80/tcp, 127.0.0.1:3012->3012/tcp');

@@ -5,6 +5,10 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Schwachstellen-Prüfung per Digest festgelegter Images (v1992)
+
+- **Echte Image-Referenz statt Anzeige:** Bei Containern, die nur per Digest festgelegt sind, übernahm die Schwachstellen-Prüfung die Anzeigeform `repo@…<kurz> (= tag)` der Anwendungs-Erhebung. Daraus entstand eine ungültige Ziel-Referenz („nicht abrufbar“), und die laufende Version fehlte. Jetzt wird die Referenz `repo:tag@sha256:…` aus dem RepoDigest gebildet; ohne gültigen Digest bleibt es bei der bisherigen Angabe. Realfall: coturn (4.18.0) bekam am 01.12. keinen Change.
+
 ### Fixed — Change-Prüfungen vergleichen JSON unabhängig von der Schlüsselreihenfolge (v1991)
 
 - **Textprüfungen mit JSON:** Erwartet eine Prüfung JSON, zählt jetzt auch ein Treffer, bei dem die Objektschlüssel anders geordnet sind. `docker inspect` liefert die Felder in eigener Reihenfolge, Pläne schreiben sie oft alphabetisch. Inhalt und Listenreihenfolge müssen weiter genau stimmen; `nichtEnthalten` greift in beiden Formen. Realfall: Ein NPM-Change hielt in einer Vorher-Prüfung an, obwohl die Mounts identisch waren.

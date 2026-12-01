@@ -47,6 +47,19 @@ export function imageRepo(image: string): string {
   return teile.join('/').toLowerCase();
 }
 
+/**
+ * Realfall 01.12. (coturn d5843af5) — die Anwendungs-Erhebung zeigt per Digest festgelegte Images als „repo@…<12 Zeichen> (= tag)“.
+ * Das ist eine Anzeige, keine Referenz: die Zielprüfung baute daraus „…(= 4.18.0):latest“ (nicht abrufbar), die Version fehlte.
+ * Für die Prüfung die echte Referenz bilden: repo:tag@sha256:… aus dem RepoDigest, ohne Tag nur der RepoDigest.
+ */
+export function pruefReferenz(c: { image: string; tag?: string; digest?: string }): string {
+  if (!c.image.includes('@…')) return c.image;
+  const d = c.digest && /^[^@\s]+@sha256:[0-9a-f]{64}$/.test(c.digest) ? c.digest : undefined;
+  if (!d) return c.image;
+  const at = d.indexOf('@');
+  return c.tag && /^[\w][\w.-]{0,127}$/.test(c.tag) ? `${d.slice(0, at)}:${c.tag}${d.slice(at)}` : d;
+}
+
 /** Laufende Version: OCI-Label, sonst ein Versions-Tag (1.30.5, v1.9.8, 16, 8.0); „latest“, „main“, „master“ sind keine */
 export function laufendeVersion(image: string, label?: string): string | undefined {
   if (label && /^v?\d+(\.\d+)*([-+.][\w.]+)?$/.test(label)) return label;

@@ -8567,7 +8567,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               const { schwachstellenLauf: lauf } = await import('./infrastruktur/schwachstellen/lauf.js');
               const { befunde, lageText, zaehle, zaehleKomponenten, handlungsbedarf } = await import('./infrastruktur/schwachstellen/bewertung.js');
               const { trivyArgumente } = await import('./infrastruktur/schwachstellen/trivy.js');
-              const { veroeffentlichtePorts, vonAussenErreichbar } = await import('./infrastruktur/schwachstellen/zuordnung.js');
+              const { veroeffentlichtePorts, vonAussenErreichbar, pruefReferenz } = await import('./infrastruktur/schwachstellen/zuordnung.js');
               const { istSicherheitsSchluessel } = await import('./infrastruktur/befund-problems.js');
               const { SchwachstellenRepository } = await import('@alfred/storage');
               const repo = new SchwachstellenRepository(adapter);
@@ -8587,7 +8587,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               const erfasst = new Set(e.r.hosts.filter(h => !h.fehler || h.fehler === 'kein apt-System').map(h => h.host));
               const letzteZeile = (t: string) => t.trim().split(/\r?\n/).slice(-1)[0]!.slice(0, 200);
               const r = await lauf({
-                container: e.r.container.map(c => ({ host: c.host, name: c.name, image: c.image, ...(c.version ? { label: c.version } : {}), ...(c.digest ? { digest: c.digest } : {}),
+                container: e.r.container.map(c => ({ host: c.host, name: c.name, image: pruefReferenz(c), ...(c.version ? { label: c.version } : {}), ...(c.digest ? { digest: c.digest } : {}),
                   ...(c.herkunft ? { lokal: `lokal gebaut, über die eigene Registry übertragen — von hier nicht abrufbar (${c.herkunft.slice(0, 120)})` } : {}) })),
                 hosts: e.r.hosts.filter(h => !h.fehler).map(h => ({ host: h.host, ...(h.os ? { os: h.os } : {}), sicherheit: h.apt.filter(a => a.sicherheit).map(a => ({ paket: a.paket, alt: a.alt, neu: a.neu })) })),
                 abruf: async (url, init) => { const x = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(60_000) }); return { ok: x.ok, status: x.status, json: () => x.json() }; },
