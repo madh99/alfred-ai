@@ -152,11 +152,13 @@ export function hostPlanungsAuftrag(h: HostKandidat, vm: boolean): string {
 }
 
 /** v1987 — Stand der letzten automatischen Planung je Komponente (für Lage-Meldung und Detail) */
-export interface PlanungsStand { art: 'geplant' | 'ohne_wirkung' | 'ohne_change' | 'nur_auf_anforderung'; text: string; zeit: string }
+export interface PlanungsStand { art: 'geplant' | 'ohne_wirkung' | 'ohne_change' | 'nur_auf_anforderung' | 'nur_hauptversion'; text: string; zeit: string }
 
 /** v1987 — tägliche Lage ohne Modell: was A2 nicht von selbst behebt, und warum */
-export function planungsLage(e: { ohneWirkung: string[]; ohneChange: Array<{ name: string; grund?: string }>; nurAufAnforderung: string[]; tagesgrenze: string[] }): string | undefined {
+export function planungsLage(e: { ohneWirkung: string[]; ohneChange: Array<{ name: string; grund?: string }>; nurAufAnforderung: string[]; tagesgrenze: string[]; nurHauptversion?: string[] }): string | undefined {
   const z: string[] = [];
+  // v1993 — Owner 01.12.: neue Hauptversion nie automatisch, aber sichtbar
+  if (e.nurHauptversion?.length) z.push(`• Fix nur mit neuer Hauptversion (nie automatisch — mögliche Daten-/Konfigurationsmigration): ${e.nurHauptversion.join('; ')} — Entscheidung bei dir: „Change vorschlagen“ bei der Komponente.`);
   if (e.ohneWirkung.length) z.push(`• Kein Fix beim Hersteller (auch das neueste Image behebt nichts): ${e.ohneWirkung.join(', ')} — akzeptieren oder anderes Image (Sicherheit → Komponente).`);
   if (e.ohneChange.length) z.push(`• Planung ohne Change: ${e.ohneChange.map(x => `${x.name}${x.grund ? ` („${x.grund}“)` : ' (Grund nicht gespeichert)'}`).join('; ')} — neuer Versuch erst bei geändertem Befund oder mit „Change vorschlagen“.`);
   if (e.nurAufAnforderung.length) z.push(`• Sicherheitsupdates auf Hosts ohne Snapshot-Rückweg, nur auf Anforderung: ${e.nurAufAnforderung.join(', ')} — „Change vorschlagen“ bei der Komponente bzw. im Chat.`);
@@ -234,7 +236,12 @@ export function planungsSchluessel(k: Pick<PlanKandidat, 'schluessel' | 'befund'
  * in den Auftrag. Ziel: derselbe Tag in seinem aktuellen Stand (latest/main/7-alpine …); nur per Digest festgelegt und mit
  * behobener Anwendungsversion: der Tag dieser Version (X bzw. vX). Lokal gebaute Images werden nie gescannt (stehen nicht hier).
  */
-export function zielReferenzen(image: string | undefined, anwendungsZiel?: string): string[] {
+/** v1993 — neuere Tags derselben Reihe aus der Registry (anwendungs-updates neuereTags), neueste zuerst */
+export interface NeuereTags { gleicheHauptversion: string[]; neueHauptversion: string[] }
+
+const TAG_FORM = /^[\w][\w.-]{0,127}$/;
+
+export function zielReferenzen(image: string | undefined, anwendungsZiel?: string, neuere?: NeuereTags): string[] {
   if (!image) return [];
   const ohneDigest = image.replace(/@sha256:[0-9a-f]{64}$/, '');
   const letzter = ohneDigest.split('/').pop() ?? '';
@@ -243,11 +250,17 @@ export function zielReferenzen(image: string | undefined, anwendungsZiel?: strin
     // derselbe Tag. Realfall 26.11. EMHASS v0.18.0: nur derselbe Tag geprüft, der Fix v0.19.0 nie
     const tag = letzter.slice(letzter.indexOf(':') + 1);
     const repo = ohneDigest.slice(0, ohneDigest.length - tag.length - 1);
+    const aus: string[] = [];
     if (anwendungsZiel && /^v?\d/.test(tag)) {
       const ziel = `${tag.startsWith('v') ? 'v' : ''}${anwendungsZiel.replace(/^v/, '')}`;
-      if (ziel !== tag) return [`${repo}:${ziel}`, ohneDigest];
+      if (ziel !== tag) aus.push(`${repo}:${ziel}`);
     }
-    return [ohneDigest];
+    // v1993 — Realfall 01.12. coturn 4.18.0: Lücken im Basis-Image behebt derselbe Tag nie; die neueste Version derselben
+    // Hauptversion (4.19.2) wurde nie geprüft
+    const neu = neuere?.gleicheHauptversion[0];
+    if (neu && /^v?\d/.test(tag) && TAG_FORM.test(neu) && neu !== tag) aus.push(`${repo}:${neu}`);
+    aus.push(ohneDigest);
+    return [...new Set(aus)];
   }
   if (image.includes('@sha256:')) return anwendungsZiel ? [`${ohneDigest}:${anwendungsZiel}`, `${ohneDigest}:v${anwendungsZiel.replace(/^v/, '')}`] : [];
   return [`${ohneDigest}:latest`];
@@ -266,6 +279,27 @@ export function zielVergleich(aktuell: Treffer[], ziel: Array<{ id: string }>, r
 export function zielOhneWirkung(z: Zielpruefung | undefined, aktuell: Treffer[]): boolean {
   if (!z || z.fehler || z.relevant === 0) return false;
   return z.bleiben.length === z.relevant && !aktuell.some(t => !t.basis && handlungsbedarf(t));
+}
+
+/**
+ * v1993 — unter mehreren geprüften Zielen das mit den wenigsten verbleibenden Lücken (bei Gleichstand das frühere: behobene
+ * Anwendungsversion vor neuester Version vor gleichem Tag). Ohne erfolgreiche Prüfung die erste (mit ihrem Fehler).
+ */
+export function besteZiel(zs: Zielpruefung[]): Zielpruefung | undefined {
+  const ok = zs.filter(z => !z.fehler);
+  if (!ok.length) return zs[0];
+  return ok.reduce((b, z) => (z.bleiben.length < b.bleiben.length ? z : b));
+}
+
+/** v1993 — neueste neue Hauptversion als Ziel (nur Images mit festem Versions-Tag); nie automatisch geplant */
+export function hauptversionsReferenz(image: string | undefined, neuere?: NeuereTags): string | undefined {
+  const neu = neuere?.neueHauptversion[0];
+  if (!image || !neu || !TAG_FORM.test(neu)) return undefined;
+  const ohneDigest = image.replace(/@sha256:[0-9a-f]{64}$/, '');
+  const letzter = ohneDigest.split('/').pop() ?? '';
+  if (!letzter.includes(':')) return undefined;
+  const tag = letzter.slice(letzter.indexOf(':') + 1);
+  return /^v?\d/.test(tag) ? `${ohneDigest.slice(0, ohneDigest.length - tag.length - 1)}:${neu}` : undefined;
 }
 
 export function zielText(z: Zielpruefung | undefined): string {

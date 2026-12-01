@@ -8478,19 +8478,53 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               const letzteAntwort = async (): Promise<string | undefined> => {
                 try { const m = await this.conversationRepo!.getMessages(faden!.id, 3); return [...m].reverse().find(x => x.role === 'assistant' && x.content)?.content; } catch { return undefined; }
               };
+              // v1993 — neuere Tags der Reihe (gleiche/neue Hauptversion) aus der Registry, nur bei festem Versions-Tag
+              const { leseImageRef, registryAbfrage, neuereTags } = await import('./infrastruktur/anwendungs-updates.js');
+              const { besteZiel, hauptversionsReferenz } = await import('./infrastruktur/schwachstellen/planung.js');
+              const nurHauptversion: string[] = [];
+              const neuereFuer = async (image?: string) => {
+                if (!image) return undefined;
+                const ref = leseImageRef(image);
+                if (!ref.tag || !/^v?\d/.test(ref.tag)) return undefined;
+                try {
+                  const r = await registryAbfrage({ registry: ref.registry, repo: ref.repo }, (url, init) => fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(20_000) })); // v1708 — keine Weiterleitung (SSRF)
+                  return r.tags?.length ? neuereTags(r.tags, ref.tag) : undefined;
+                } catch { return undefined; }
+              };
               for (const k of kand) {
                 // v1966 — Zielprüfung ohne Modell: Ziel-Image scannen; behebt es nichts, gibt es keine Runde
                 const komp = komponenten.find(c => c.host === k.host && c.name === k.name);
-                let ziel: import('./infrastruktur/schwachstellen/planung.js').Zielpruefung | undefined;
-                for (const ref of zielReferenzen(komp?.image, komp ? zielVersion(komp.treffer, komp.anwendung) : undefined)) {
-                  try { const t = leseTrivy(await trivyScan(ref), ref); ziel = zielVergleich(komp!.treffer, t.treffer, ref, t.digest); break; } catch (err) { ziel = { ref, relevant: 0, bleiben: [], fehler: (err as Error).message }; }
-                }
+                const scan = async (ref: string): Promise<import('./infrastruktur/schwachstellen/planung.js').Zielpruefung> => {
+                  try { const t = leseTrivy(await trivyScan(ref), ref); return zielVergleich(komp!.treffer, t.treffer, ref, t.digest); } catch (err) { return { ref, relevant: 0, bleiben: [], fehler: (err as Error).message }; }
+                };
+                // v1993 — alle Ziele derselben Hauptversion prüfen (behobene Anwendungsversion, neueste Version, gleicher Tag), das beste nehmen
+                const neuere = komp ? await neuereFuer(komp.image) : undefined;
+                const geprueft: Array<import('./infrastruktur/schwachstellen/planung.js').Zielpruefung> = [];
+                for (const ref of zielReferenzen(komp?.image, komp ? zielVersion(komp.treffer, komp.anwendung) : undefined, neuere)) geprueft.push(await scan(ref));
+                let ziel = besteZiel(geprueft);
+                let hauptsprung = false;
                 if (komp && zielOhneWirkung(ziel, komp.treffer)) {
-                  ohneWirkung.push(`${k.host}/${k.name} (${ziel!.ref})`);
-                  await standSetzen(k.schluessel, { art: 'ohne_wirkung', text: `Auch ${ziel!.ref} behebt keine der ${ziel!.relevant} Lücken mit Handlungsbedarf — kein Fix beim Hersteller.` });
-                  continue;
+                  // v1993 — Owner 01.12.: hilft nur eine neue Hauptversion, nie automatisch planen, aber in Lage und Detail nennen;
+                  // vom Owner angestoßen („Change vorschlagen“) wird sie das Ziel
+                  const href = hauptversionsReferenz(komp.image, neuere);
+                  const hz = href ? await scan(href) : undefined;
+                  if (hz && !hz.fehler && hz.relevant > 0 && hz.bleiben.length < hz.relevant) {
+                    const behebt = `behebt ${hz.relevant - hz.bleiben.length} von ${hz.relevant}`;
+                    if (!opt.erzwingen) {
+                      nurHauptversion.push(`${k.host}/${k.name} → ${hz.ref} (${behebt})`);
+                      await standSetzen(k.schluessel, { art: 'nur_hauptversion', text: `Fix nur mit neuer Hauptversion ${hz.ref} (${behebt} Lücken) — nie automatisch; „Change vorschlagen“, wenn gewollt.` });
+                      continue;
+                    }
+                    ziel = hz; hauptsprung = true;
+                  } else {
+                    ohneWirkung.push(`${k.host}/${k.name} (${ziel!.ref})`);
+                    await standSetzen(k.schluessel, { art: 'ohne_wirkung', text: `Auch ${ziel!.ref} behebt keine der ${ziel!.relevant} Lücken mit Handlungsbedarf${hz && !hz.fehler ? `, ebenso die neue Hauptversion ${hz.ref}` : ''} — kein Fix beim Hersteller.` });
+                    continue;
+                  }
                 }
-                const zt = zielText(ziel);
+                const zt = hauptsprung
+                  ? `Neue Hauptversion, vom Owner ausdrücklich angefordert — Release Notes auf Daten- und Konfigurationsmigration prüfen, Sicherung vorher. ${zielText(ziel)}`
+                  : zielText(ziel);
                 // Sperre je Komponente, Befund und Zielprüfung (reasoning_slots sind dauerhaft je Schlüssel): neuer Versuch nur bei Änderung
                 const slot = planungsSchluessel(k, zt);
                 // v1982 — vom Owner angestoßen: Sperre des heutigen Versuchs aufheben
@@ -8545,14 +8579,14 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                   } catch (err) { await freigeben(); fehler.push(`${h.zugang}: ${(err as Error).message.slice(0, 160)}`); }
                 }
               }
-              this.logger.info({ kandidaten: kand.length + hostAnzahl, nachverknuepft, geplant, ohneChange, schonVersucht, ohneWirkung, nurAufAnforderung, tagesgrenze, fehler, ...(opt.erzwingen ? { erzwungen: true } : {}) }, 'A2 Schwachstellen-Planung');
+              this.logger.info({ kandidaten: kand.length + hostAnzahl, nachverknuepft, geplant, ohneChange, schonVersucht, ohneWirkung, nurHauptversion, nurAufAnforderung, tagesgrenze, fehler, ...(opt.erzwingen ? { erzwungen: true } : {}) }, 'A2 Schwachstellen-Planung');
               // v1987 — einmal täglich die Lage ohne Modell: was nicht von selbst behoben wird (Owner 30.11.: „es geschieht nichts damit“)
               if (!opt.erzwingen) {
                 const haengend = await Promise.all(schonVersucht.map(async s => {
                   const st = await standLesen(s.startsWith('updates:') ? `host:${s.slice('updates:'.length)}` : s);
                   return st?.art === 'ohne_change' ? { name: s.replace(/^sicherheit:/, '').replace(/^updates:/, '').replace(':', '/'), grund: st.text } : st ? undefined : { name: s.replace(/^sicherheit:/, '').replace(/^updates:/, '').replace(':', '/') };
                 }));
-                const text = planungsLage({ ohneWirkung, ohneChange: [...lageOhneChange, ...haengend.filter((x): x is { name: string; grund?: string } => !!x)], nurAufAnforderung, tagesgrenze });
+                const text = planungsLage({ ohneWirkung, ohneChange: [...lageOhneChange, ...haengend.filter((x): x is { name: string; grund?: string } => !!x)], nurAufAnforderung, tagesgrenze, nurHauptversion });
                 if (text && await this.claimDailySlot(`a2-lage:${new Date().toISOString().slice(0, 10)}`)) await this.meldeOhneModell(text).catch(() => undefined);
               }
               return { kandidaten: kand.length + hostAnzahl, geplant, ohneChange, schonVersucht, ohneWirkung, fehler };

@@ -3399,7 +3399,7 @@ export interface SicherheitDetail {
   komponente: { id?: string; host: string; name: string; art: string; image?: string; version?: string; anwendung?: string; erreichbar: boolean; nichtGeprueft: string[]; zuletzt: string };
   treffer: SicherheitTreffer[]; gesamt: number; gekuerzt: boolean;
   /** v1987 — Stand der automatischen Change-Planung (A2) */
-  planung?: { art: 'geplant' | 'ohne_wirkung' | 'ohne_change' | 'nur_auf_anforderung'; text: string; zeit: string };
+  planung?: { art: 'geplant' | 'ohne_wirkung' | 'ohne_change' | 'nur_auf_anforderung' | 'nur_hauptversion'; text: string; zeit: string };
 }
 export interface BefundZeile { id: string; quelle: string; regel?: string; titel: string; detail?: string; entstanden: string; zuletzt: string; erledigt?: string; anzahl: number; vorgang: boolean; vorgangId?: string; nieStumm?: boolean }
 export interface RegelZeile { id: string; text: string; wirkung: string; bis?: string; begruendung?: string; herkunft: string; status: string; abgelaufen: boolean; erstellt: string }

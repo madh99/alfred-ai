@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — Schwachstellen-Planung prüft neuere Versionen; neue Hauptversion nur auf Anforderung (v1993)
+
+- **Neueste Version derselben Hauptversion:** Bei Images mit festem Versions-Tag prüft die Zielprüfung jetzt zusätzlich die neueste Version derselben Hauptversion, zum Beispiel coturn 4.18.0 → 4.19.2. Geplant wird mit dem Ziel, das die wenigsten Lücken übrig lässt. Bisher wurde nur derselbe Tag geprüft; Lücken im Basis-Image galten dadurch als „kein Fix beim Hersteller“.
+- **Neue Hauptversion:** Hilft nur eine neue Hauptversion, plant Alfred nie von selbst. Die tägliche Lage und die Detailansicht nennen „Fix nur mit neuer Hauptversion“ mit der Zahl der behobenen Lücken. Erst „Change vorschlagen“ plant den Wechsel, mit dem Hinweis auf Release Notes und Sicherung.
+
 ### Fixed — Schwachstellen-Prüfung per Digest festgelegter Images (v1992)
 
 - **Echte Image-Referenz statt Anzeige:** Bei Containern, die nur per Digest festgelegt sind, übernahm die Schwachstellen-Prüfung die Anzeigeform `repo@…<kurz> (= tag)` der Anwendungs-Erhebung. Daraus entstand eine ungültige Ziel-Referenz („nicht abrufbar“), und die laufende Version fehlte. Jetzt wird die Referenz `repo:tag@sha256:…` aus dem RepoDigest gebildet; ohne gültigen Digest bleibt es bei der bisherigen Angabe. Realfall: coturn (4.18.0) bekam am 01.12. keinen Change.

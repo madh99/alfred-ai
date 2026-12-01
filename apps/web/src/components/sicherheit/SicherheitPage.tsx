@@ -155,7 +155,7 @@ function Detail({ id, zeile, onSchliessen, onGeaendert }: { id: string; zeile?: 
       {d?.planung && (
         <div className="text-xs text-gray-300 border border-[#2a2a2a] rounded px-2 py-1" title={`Stand ${zeit(d.planung.zeit)}`}>
           <span className="text-gray-500">Automatische Planung: </span>
-          {{ geplant: 'geplant', ohne_wirkung: 'kein Fix beim Hersteller', ohne_change: 'Planung ohne Change', nur_auf_anforderung: 'nur auf Anforderung' }[d.planung.art]} — {d.planung.text}
+          {{ geplant: 'geplant', ohne_wirkung: 'kein Fix beim Hersteller', ohne_change: 'Planung ohne Change', nur_auf_anforderung: 'nur auf Anforderung', nur_hauptversion: 'Fix nur mit neuer Hauptversion' }[d.planung.art]} — {d.planung.text}
         </div>
       )}
       {d && d.komponente.nichtGeprueft.length > 0 && (

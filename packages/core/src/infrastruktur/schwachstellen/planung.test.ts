@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { planungsKandidaten, planungsAuftrag, neuerChange, planungsMarke, hatMarke, nachVerknuepfen,planungsSchluessel, zielReferenzen, zielVergleich, zielOhneWirkung, zielText, hostKandidaten, hostPlanungsAuftrag, planungsLage, grundAusAntwort, MAX_PLANUNGSRUNDEN_TAG, type PlanProblem, type HostInfo } from './planung.js';
+import { planungsKandidaten, planungsAuftrag, neuerChange, planungsMarke, hatMarke, nachVerknuepfen,planungsSchluessel, zielReferenzen, zielVergleich, besteZiel, hauptversionsReferenz, zielOhneWirkung, zielText, hostKandidaten, hostPlanungsAuftrag, planungsLage, grundAusAntwort, MAX_PLANUNGSRUNDEN_TAG, type PlanProblem, type HostInfo } from './planung.js';
 import type { Komponente, Treffer } from './bewertung.js';
 
 const t = (id: string, stufe: Treffer['stufe'], x: Partial<Treffer> = {}): Treffer => ({ id, aliase: [id], titel: '', schwere: 'hoch', link: '', quellen: ['trivy'], paket: 'p', installiert: '1', stufe, basis: true, behoben: '2', erkannt: '2026-11-25T05:00:00Z', ...x });
@@ -141,6 +141,33 @@ describe('Schwachstellen A2 — Zielprüfung (v1966)', () => {
     expect(a.indexOf('Zielprüfung')).toBeLessThan(a.indexOf('DATEN>>>'));
     expect(planungsSchluessel(k, 'Ziel A')).not.toBe(planungsSchluessel(k, 'Ziel B'));
     expect(planungsSchluessel(k)).toBe(planungsSchluessel(k, ''));
+  });
+  it('v1993 Realfall coturn 4.18.0: neueste Version derselben Hauptversion wird geprüft, neue Hauptversion nur gesondert', () => {
+    const neuere = { gleicheHauptversion: ['4.19.2', '4.19.1', '4.19.0'], neueHauptversion: ['5.0.1'] };
+    const img = `coturn/coturn:4.18.0@${D}`;
+    expect(zielReferenzen(img, undefined, neuere)).toEqual(['coturn/coturn:4.19.2', 'coturn/coturn:4.18.0']);
+    // behobene Anwendungsversion bleibt zuerst; keine Doppelten
+    expect(zielReferenzen('x/y:1.2', '1.3', { gleicheHauptversion: ['1.3'], neueHauptversion: [] })).toEqual(['x/y:1.3', 'x/y:1.2']);
+    // nie die neue Hauptversion in der automatischen Liste; ohne Versions-Tag nichts dazu
+    expect(zielReferenzen(img, undefined, neuere)).not.toContain('coturn/coturn:5.0.1');
+    expect(zielReferenzen('x/y:latest', undefined, neuere)).toEqual(['x/y:latest']);
+    expect(hauptversionsReferenz(img, neuere)).toBe('coturn/coturn:5.0.1');
+    expect(hauptversionsReferenz('x/y:latest', neuere)).toBeUndefined();
+    expect(hauptversionsReferenz(img, { gleicheHauptversion: [], neueHauptversion: ['bad tag;rm'] })).toBeUndefined();
+    expect(hauptversionsReferenz(img)).toBeUndefined();
+  });
+  it('v1993 bestes Ziel: wenigste Restlücken, bei Gleichstand das frühere; nur Fehler → erstes', () => {
+    const a = { ref: 'a', relevant: 7, bleiben: ['1', '2'] }; const n = { ref: 'n', relevant: 7, bleiben: [] }; const g = { ref: 'g', relevant: 7, bleiben: [] };
+    expect(besteZiel([a, n, g])!.ref).toBe('n');
+    expect(besteZiel([{ ref: 'f', relevant: 0, bleiben: [], fehler: 'x' }, a])!.ref).toBe('a');
+    expect(besteZiel([{ ref: 'f', relevant: 0, bleiben: [], fehler: 'x' }])!.ref).toBe('f');
+    expect(besteZiel([])).toBeUndefined();
+  });
+  it('v1993 Lage nennt „Fix nur mit neuer Hauptversion“ als Owner-Entscheidung', () => {
+    const t = planungsLage({ ohneWirkung: [], ohneChange: [], nurAufAnforderung: [], tagesgrenze: [], nurHauptversion: ['h/mongodb → mongo:8.2 (behebt 3 von 3)'] })!;
+    expect(t).toContain('Fix nur mit neuer Hauptversion');
+    expect(t).toContain('h/mongodb → mongo:8.2 (behebt 3 von 3)');
+    expect(t).toContain('Change vorschlagen');
   });
 });
 

@@ -234,3 +234,7 @@ Die Prüfung geht nicht von einer festen Liste aus, sondern vom Bestand:
     - Hosts ohne VM (Proxmox-Knoten, physische Server) werden nur auf Anforderung geplant („Change vorschlagen“ jetzt auch für Hosts).
     - Windows und Hosts mit Schalter „an“ bleiben bei ihren Vorlagen bzw. der Wochen-Serie S4.
   - **Stand je Komponente** (`skill_state` a2): geplant, ohne Wirkung, ohne Change (Grund aus der Antwort der Runde) oder nur auf Anforderung. Sichtbar im Detail (Web, App) und in einer täglichen Lage-Meldung ohne Modell: was nicht von selbst behoben wird, und warum.
+- **Ziel-Image über die eigene Version hinaus** (v1992/v1993, 01.12.2026). Realfall coturn 4.18.0: Die Lücken liegen im Basis-Image, die Zielprüfung kannte nur denselben Tag, und 4.19.2 wurde nie geprüft.
+  - **Referenz:** Per Digest festgelegte Images werden als `repo:tag@sha256:…` geprüft, nicht in der Anzeigeform (v1992).
+  - **Gleiche Hauptversion, automatisch:** Bei festem Versions-Tag prüft Trivy zusätzlich die neueste Version derselben Hauptversion. Es zählt das Ziel mit den wenigsten verbleibenden Lücken.
+  - **Neue Hauptversion, nie automatisch** (Owner: „was ist, wenn nur eine neue Hauptversion einen Fix ermöglicht?“): Hilft keine Version der eigenen Hauptversion, wird die neueste Hauptversion geprüft. Behebt sie etwas, nennen Lage und Detail „Fix nur mit neuer Hauptversion“ (Stand `nur_hauptversion`). Erst „Change vorschlagen“ des Owners plant sie, mit dem Hinweis auf die Release Notes und eine Sicherung.
