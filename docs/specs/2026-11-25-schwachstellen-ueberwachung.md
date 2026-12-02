@@ -243,3 +243,4 @@ Die Prüfung geht nicht von einer festen Liste aus, sondern vom Bestand:
   - **Ablehnung in festen Zeilen** (GEPRÜFT / FEHLT / WEG n), vorher Pflicht zum lesenden Nachforschen. Stand je Komponente mit `geprueft` und `wege`.
   - **Owner-Aktionen** `migration_planen` und `weg_planen` (Web, App 1.93.0). Ergebnis und Lage zusätzlich im Infrastruktur-Faden mit Push.
   - **Planprüfung:** `{{(…)}}`/`{{- …}}` kein Platzhalter (Realfall A2 5ff1aef9, zweimal abgewiesen); Meldung mit Fundstelle und Zeile.
+- **Compose-Optionen auch in Listen-Form** (v1995, 02.12.2026). Portainer fc5d3a95 (dockerhost, Compose 2.5.0) zurückgerollt: `--pull never` stand in einem Python-Skript als Liste, die v1989-Prüfung kannte nur die Shell-Form. Jetzt auch Listen, `*compose`, Shell-Variablen und -Arrays.

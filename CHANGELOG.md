@@ -5,6 +5,10 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Plan-Prüfung erkennt Compose-Aufrufe auch in Skripten als Liste (v1995)
+
+- **Compose-Optionen je Host, Lücke geschlossen:** Seit v1989 lehnt die Plan-Prüfung `docker compose`-Optionen ab, die die installierte Compose-Version nicht kennt. Sie erkannte aber nur die Shell-Schreibweise. Realfall: Ein Portainer-Change auf dockerhost (Compose 2.5.0) baute den Aufruf in Python als Liste (`cmd(*compose, 'up', '-d', '--pull', 'never', …)`), die Prüfung sah ihn nicht, Schritt 4 scheiterte und der Change wurde zurückgerollt. Jetzt werden auch Listen mit dem Literal `compose`, Listen-Variablen (`*compose`) sowie Shell-Variablen und -Arrays (`$dc`, `"${dc[@]}"`) geprüft.
+
 ### Changed — Schwachstellen-Planung forscht nach, nennt Wege und plant Migrationen auf Anforderung (v1994, App 1.93.0)
 
 - **Versionen ohne Modell:** Vor jeder Planungsrunde liest Alfred die laufende und die Ziel-Version aus den Image-Metadaten (OCI-Label bzw. `*_VERSION` passend zum Repository, zum Beispiel `MONGO_VERSION`), die laufende per Digest des laufenden Images. Die Runde bekommt Versionen, Quelle und Einstufung (Patch, Nebenversion, Hauptversion) im Datenblock. Eine erkannte neue Hauptversion wird nie automatisch geplant und verbraucht keine Planungsrunde mehr.

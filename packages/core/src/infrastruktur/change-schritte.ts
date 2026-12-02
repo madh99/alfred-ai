@@ -571,6 +571,38 @@ const COMPOSE_GLOBAL_MIT_WERT = new Set(['-f', '--file', '-p', '--project-name',
  */
 export function composeOptionFehler(befehl: string, optionen: Record<string, string[]>): string[] {
   const aus = new Set<string>();
+  const pruefeTokens = (tok: string[]) => {
+    let i = 0;
+    // Listen-Form: der Wert einer globalen Option kann eine Variable sein (nicht zitiert) — dann folgt direkt der Unterbefehl
+    while (i < tok.length && tok[i]!.startsWith('-')) { const t = tok[i]!; i += COMPOSE_GLOBAL_MIT_WERT.has(t) && !optionen[tok[i + 1] ?? ''] ? 2 : 1; }
+    // Listen-Form: Werte globaler Optionen (Projekt, Datei) stehen als Variablen da — bis zum ersten bekannten Unterbefehl springen
+    while (i < tok.length && !optionen[tok[i]!] && !tok[i]!.startsWith('-')) i++;
+    const sub = tok[i];
+    const bekannt = sub ? optionen[sub] : undefined;
+    if (!sub || !bekannt) return;
+    for (const t of tok.slice(i + 1)) {
+      const o = /^--([a-z0-9][a-z0-9-]*)(=|$)/.exec(t);
+      if (o && o[1] !== 'help' && !bekannt.includes(o[1]!)) aus.add(`„docker compose ${sub} --${o[1]}“`);
+    }
+  };
+  // v1994 — Realfall 02.12. (fc5d3a95, dockerhost Compose 2.5.0): der Aufruf stand in einem Python-Skript als Liste
+  // (compose=['docker','compose','-p',p,'-f',f]; cmd(*compose,'up','-d','--pull','never',…)) — die Shell-Form oben sah ihn nicht.
+  // Listen: jede Zeile mit dem Literal 'compose' bzw. einer Liste/Shell-Variable, die es enthält; geprüft werden die Literale danach.
+  const zitiert = (z: string) => [...z.matchAll(/'([^'\n]*)'|"([^"\n]*)"/g)].map(m => ({ wert: m[1] ?? m[2] ?? '', pos: m.index! }));
+  const listenVars = [...befehl.matchAll(/\b([A-Za-z_]\w*)\s*=\s*[[(]([^\])\n]*)[\])]/g)]
+    .filter(m => /(['"]?)compose\1/.test(m[2]!) && /(['"]?)docker\1/.test(m[2]!)).map(m => m[1]!);
+  const shellVars = [...befehl.matchAll(/\b([A-Za-z_]\w*)=["']?docker\s+compose\b/g)].map(m => m[1]!);
+  for (const zeile of befehl.split('\n')) {
+    // Shell-Variable: $X / ${X} / "${X[@]}" up --pull … → wie „docker compose up --pull …“
+    for (const v of [...new Set([...listenVars, ...shellVars])]) {
+      for (const m of zeile.matchAll(new RegExp(`"?\\$\\{?${v}(?:\\[@\\])?\\}?"?([^\\n;|&)]*)`, 'g'))) pruefeTokens((m[1] ?? '').trim().split(/\s+/).filter(Boolean).map(t => t.replace(/^["']|["']$/g, '')));
+    }
+    const lit = zitiert(zeile);
+    const ab = lit.findIndex(l => l.wert === 'compose');
+    const splat = listenVars.map(v => new RegExp(`\\*${v}\\b`).exec(zeile)?.index).find(x => x !== undefined);
+    if (ab >= 0) pruefeTokens(lit.slice(ab + 1).map(l => l.wert));
+    else if (splat !== undefined) pruefeTokens(lit.filter(l => l.pos > splat).map(l => l.wert));
+  }
   for (const m of befehl.matchAll(/\bdocker\s+compose\b([^\n;|&)]*)/g)) {
     const tok = (m[1] ?? '').trim().split(/\s+/).filter(Boolean);
     let i = 0;

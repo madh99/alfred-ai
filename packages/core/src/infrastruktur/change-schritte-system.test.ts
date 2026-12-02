@@ -153,4 +153,23 @@ describe('v1989 Compose-Optionen je Host', () => {
     expect(pruefeChangePlan(plan([aktion('fernzugriff', 'ausfuehren', { name: 'sqllnx02', befehl: pull })]), mitCompose()).fehler.filter(x => x.includes('docker compose'))).toEqual([]);
     expect(pruefeChangePlan(plan([aktion('fernzugriff', 'ausfuehren', { name: 'sqllnx01', befehl: pull })]), ctx()).fehler.filter(x => x.includes('docker compose'))).toEqual([]);
   });
+  // v1994 — Realfall 02.12. (fc5d3a95): derselbe Fehler, der Aufruf stand als Python-Liste bzw. Shell-Variable — die Prüfung sah ihn nicht
+  const fehlerVon = (befehl: string) => pruefeChangePlan(plan([aktion('fernzugriff', 'ausfuehren', { name: 'sqllnx01', befehl, als_root: false })]), mitCompose()).fehler.filter(x => x.includes('docker compose'));
+  it('Python-Liste mit *compose (Realfall Portainer) → Fehler; erlaubte Optionen frei', () => {
+    const py = [
+      "python3 - <<'PY'",
+      "compose=['docker','compose','-p',project,'-f',str(f)]; assert json.loads(cmd(*compose,'config','--format','json'))",
+      "cmd(*compose,'up','-d','--pull','never','--no-deps','portainer',t=50)",
+      'PY',
+    ].join('\n');
+    expect(fehlerVon(py)).toHaveLength(1);
+    expect(fehlerVon(py)[0]).toContain('„docker compose up --pull“');
+    expect(fehlerVon(py.replace("'--pull','never',", ''))).toEqual([]);
+  });
+  it('Liste mit dem Literal direkt und Shell-Variable bzw. -Array → Fehler', () => {
+    expect(fehlerVon("subprocess.run(['docker', 'compose', '-p', p, 'up', '-d', '--pull', 'never'])")).toHaveLength(1);
+    expect(fehlerVon('dc="docker compose -p joomla"\n$dc up -d --pull never db')).toHaveLength(1);
+    expect(fehlerVon('dc=(docker compose -p joomla)\n"${dc[@]}" up -d --pull never db')).toHaveLength(1);
+    expect(fehlerVon("subprocess.run(['docker','run','--pull','never','x'])")).toEqual([]);
+  });
 });
