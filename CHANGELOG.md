@@ -5,6 +5,10 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — Schwachstellen-Planung kennt die Compose-Version des Zielhosts (v1996)
+
+- **Werkzeuge im Datenblock:** Der Planungsauftrag enthält jetzt die Compose-Version des Zielhosts und die bekannten Optionen von `up`, `pull`, `config` und `down` aus dem Host-Bestand (nach einem Neustart aus der CMDB). Fehlt `compose up --pull`, steht das ausdrücklich dabei. Bisher erfuhr die Planung das erst über eine Ablehnung der Plan-Prüfung (Realfall Portainer auf dockerhost, Compose 2.5.0).
+
 ### Fixed — Plan-Prüfung erkennt Compose-Aufrufe auch in Skripten als Liste (v1995)
 
 - **Compose-Optionen je Host, Lücke geschlossen:** Seit v1989 lehnt die Plan-Prüfung `docker compose`-Optionen ab, die die installierte Compose-Version nicht kennt. Sie erkannte aber nur die Shell-Schreibweise. Realfall: Ein Portainer-Change auf dockerhost (Compose 2.5.0) baute den Aufruf in Python als Liste (`cmd(*compose, 'up', '-d', '--pull', 'never', …)`), die Prüfung sah ihn nicht, Schritt 4 scheiterte und der Change wurde zurückgerollt. Jetzt werden auch Listen mit dem Literal `compose`, Listen-Variablen (`*compose`) sowie Shell-Variablen und -Arrays (`$dc`, `"${dc[@]}"`) geprüft.

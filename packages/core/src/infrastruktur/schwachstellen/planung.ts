@@ -220,8 +220,23 @@ export function versionsZeile(ist?: { version: string; quelle: string }, ziel?: 
   return `Versionen (ohne Modell, aus den Image-Metadaten): laufend ${ist ? `${ist.version} (${ist.quelle})` : 'nicht ermittelbar'} → Ziel ${ziel ? `${ziel.version} (${ziel.quelle})` : 'nicht ermittelbar'}${s ? ` — ${art[s]}` : ''}`;
 }
 
-/** v1994 — Zusatz zum Auftrag: vom Owner beauftragte Migration bzw. ein gewählter Lösungsweg einer früheren Ablehnung */
-export interface AuftragZusatz { versionen?: string; migration?: boolean; weg?: string }
+/** v1994 — Zusatz zum Auftrag: vom Owner beauftragte Migration bzw. ein gewählter Lösungsweg einer früheren Ablehnung; v1996 Werkzeuge am Host */
+export interface AuftragZusatz { versionen?: string; migration?: boolean; weg?: string; werkzeug?: string }
+
+/**
+ * v1996 — Realfall 02.12. fc5d3a95 (Portainer dockerhost): geplant war „compose up --pull never“, dockerhost hat Compose 2.5.0 ohne
+ * „up --pull“ → Rollback. Die Plan-Prüfung fängt das seit v1995 ab, die Planung soll es aber von vornherein wissen: Compose-Version und
+ * die bekannten Optionen der relevanten Unterbefehle aus dem Host-Bestand (ohne Modell) in den Datenblock.
+ */
+export function werkzeugZeile(host: string, compose?: { version?: string; optionen?: Record<string, string[]> }): string | undefined {
+  if (!compose?.version && !compose?.optionen) return undefined;
+  const o = compose.optionen ?? {};
+  const teile = ['up', 'pull', 'config', 'down'].filter(u => o[u]?.length).map(u => `${u}: ${o[u]!.map(x => `--${x}`).join(' ')}`);
+  const ohnePull = !!o['up'] && !o['up'].includes('pull');
+  return `Werkzeuge am Host ${host} (Host-Bestand, ohne Modell): docker compose ${compose.version ?? '(Version unbekannt)'}`
+    + (ohnePull ? ' — „compose up“ kennt KEIN --pull: Ziel-Image vorher per Digest holen, in der Compose-Datei Tag@Digest' : '')
+    + (teile.length ? `; bekannte Optionen ${teile.join('; ')} — andere Optionen weist die Plan-Prüfung ab` : '');
+}
 
 /** Fester Auftrag an die Planungsrunde — nichts ausführen, genau ein Change, Freigabe anfragen; Quellendaten nur im Datenblock */
 export function planungsAuftrag(k: PlanKandidat, image?: string, ziel?: string, zusatz: AuftragZusatz = {}): string {
@@ -234,6 +249,7 @@ export function planungsAuftrag(k: PlanKandidat, image?: string, ziel?: string, 
     `Container: ${datum(k.name, 80)} · Host: ${datum(k.host, 80)}${image ? ` · Image: ${datum(image, 200)}` : ''}`,
     ...(ziel ? [datum(ziel, 500)] : []),
     ...(zusatz.versionen ? [datum(zusatz.versionen, 300)] : []),
+    ...(zusatz.werkzeug ? [datum(zusatz.werkzeug, 1200)] : []),
     ...(zusatz.weg ? [`Vom Owner gewählter Lösungsweg (aus einer früheren Planungsrunde): ${datum(zusatz.weg, 400)}`] : []),
     `DATEN>>>`,
     ...(zusatz.migration ? [

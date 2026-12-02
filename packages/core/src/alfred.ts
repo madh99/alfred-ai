@@ -8456,7 +8456,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               const { zielReferenzen, zielVergleich, zielOhneWirkung, zielText } = await import('./infrastruktur/schwachstellen/planung.js');
               const { zielVersion } = await import('./infrastruktur/schwachstellen/bewertung.js');
               const { trivyArgumente, leseTrivy, imageVersion } = await import('./infrastruktur/schwachstellen/trivy.js');
-              const { versionsSprung, versionsZeile, ablehnungAusAntwort } = await import('./infrastruktur/schwachstellen/planung.js');
+              const { versionsSprung, versionsZeile, ablehnungAusAntwort, werkzeugZeile } = await import('./infrastruktur/schwachstellen/planung.js');
               const { execFile } = await import('node:child_process');
               const trivyScan = (ref: string) => new Promise<string>((ok, nein) => execFile('docker', trivyArgumente(ref), { timeout: 20 * 60_000, maxBuffer: 256 * 1024 * 1024 },
                 (err, out, fehl) => (err ? nein(new Error(String(fehl || err.message).trim().split(/\r?\n/).slice(-1)[0]!.slice(0, 200))) : ok(out))));
@@ -8563,7 +8563,23 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 try {
                   const vorher = new Set((await itsmI3.listChangeRequests(o, { limit: 500 })).map(c => c.id));
                   const image = komponenten.find(c => c.host === k.host && c.name === k.name)?.image;
-                  const zusatz = { ...(versionen ? { versionen } : {}), ...(migration ? { migration: true } : {}), ...(wegText ? { weg: wegText } : {}) };
+                  // v1996 — Compose am Zielhost (Bestand im Speicher, nach Neustart aus der CMDB): Planung kennt die erlaubten Optionen
+                  let compose: { version?: string; optionen?: Record<string, string[]> } | undefined;
+                  const hbK = this.hostBestaende.get(k.host);
+                  if (hbK?.composeVersion || hbK?.composeOptionen) compose = { version: hbK.composeVersion, optionen: hbK.composeOptionen };
+                  else {
+                    try {
+                      const r = (await this.database!.getAdapter().query(`SELECT attributes FROM cmdb_assets WHERE user_id = ? AND source_skill = 'fernzugriff' AND source_id = ?`, [o, `host:${k.host}`]) as Array<{ attributes: string | null }>)[0];
+                      const at = JSON.parse(r?.attributes ?? '{}') as { compose_version?: unknown; compose_optionen?: unknown };
+                      const optionen: Record<string, string[]> = {};
+                      if (at.compose_optionen && typeof at.compose_optionen === 'object' && !Array.isArray(at.compose_optionen))
+                        for (const [u, os] of Object.entries(at.compose_optionen as Record<string, unknown>)) if (/^[a-z]{2,12}$/.test(u) && Array.isArray(os)) optionen[u] = os.filter((x): x is string => typeof x === 'string' && /^[a-z0-9][a-z0-9-]{0,40}$/.test(x));
+                      const ver = typeof at.compose_version === 'string' && /^\d{1,3}\.\d{1,3}(\.\d{1,4})?([-+][\w.~+-]{1,40})?$/.test(at.compose_version) ? at.compose_version : undefined;
+                      if (ver || Object.keys(optionen).length) compose = { ...(ver ? { version: ver } : {}), ...(Object.keys(optionen).length ? { optionen } : {}) };
+                    } catch { /* ohne CMDB-Angaben keine Werkzeugzeile */ }
+                  }
+                  const werkzeug = werkzeugZeile(k.host, compose);
+                  const zusatz = { ...(versionen ? { versionen } : {}), ...(migration ? { migration: true } : {}), ...(wegText ? { weg: wegText } : {}), ...(werkzeug ? { werkzeug } : {}) };
                   const antwort = await this.fortsetzungImOwnerChat(planungsAuftrag(k, image, zt, zusatz), { id: `schwachstellen-plan-${k.name}`, platform: 'api', chatId, userId: o, unbeaufsichtigt: true, allowedSkills: ['infrastruktur', 'fernzugriff'] });
                   // ohne Antwort (Modell-/Zustellfehler) gilt der Versuch als nicht gemacht: Sperre freigeben, nächster Lauf versucht es erneut
                   if (!antwort) { await freigeben(); fehler.push(`${k.host}/${k.name}: keine Antwort der Planungsrunde`); continue; }

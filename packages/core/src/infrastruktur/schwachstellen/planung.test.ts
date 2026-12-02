@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { planungsKandidaten, planungsAuftrag, neuerChange, planungsMarke, hatMarke, nachVerknuepfen,planungsSchluessel, zielReferenzen, zielVergleich, besteZiel, hauptversionsReferenz, zielOhneWirkung, zielText, hostKandidaten, hostPlanungsAuftrag, planungsLage, grundAusAntwort, ablehnungAusAntwort, versionsSprung, versionsZeile, MAX_PLANUNGSRUNDEN_TAG, type PlanProblem, type HostInfo } from './planung.js';
+import { planungsKandidaten, planungsAuftrag, neuerChange, planungsMarke, hatMarke, nachVerknuepfen,planungsSchluessel, zielReferenzen, zielVergleich, besteZiel, hauptversionsReferenz, zielOhneWirkung, zielText, hostKandidaten, hostPlanungsAuftrag, planungsLage, grundAusAntwort, ablehnungAusAntwort, versionsSprung, versionsZeile, werkzeugZeile, MAX_PLANUNGSRUNDEN_TAG, type PlanProblem, type HostInfo } from './planung.js';
 import type { Komponente, Treffer } from './bewertung.js';
 
 const t = (id: string, stufe: Treffer['stufe'], x: Partial<Treffer> = {}): Treffer => ({ id, aliase: [id], titel: '', schwere: 'hoch', link: '', quellen: ['trivy'], paket: 'p', installiert: '1', stufe, basis: true, behoben: '2', erkannt: '2026-11-25T05:00:00Z', ...x });
@@ -277,5 +277,25 @@ describe('v1994 Owner 02.12.: Versionen ohne Modell, nachforschen statt aufgeben
     expect(t).toContain('◦ dockerhost/mongodb: Hauptversion');
     expect(t).toContain('→ (empfohlen) Migration mit Dump');
     expect(t).toContain('Migration planen');
+  });
+});
+
+describe('v1996 Realfall fc5d3a95: Compose-Werkzeuge des Zielhosts im Datenblock', () => {
+  const k = { schluessel: 'sicherheit:dockerhost:portainer', problemId: '5072c6dd-x', host: 'dockerhost', name: 'portainer', kritisch: false, kev: false, erreichbar: true, kritischeIds: 0, befund: 'portainer hoch' };
+  it('Compose 2.5.0 ohne up --pull: Hinweis und bekannte Optionen', () => {
+    const z = werkzeugZeile('dockerhost', { version: '2.5.0', optionen: { up: ['detach', 'force-recreate', 'no-deps'], config: ['quiet'] } })!;
+    expect(z).toContain('docker compose 2.5.0');
+    expect(z).toContain('KEIN --pull');
+    expect(z).toContain('up: --detach --force-recreate --no-deps');
+    expect(z).toContain('config: --quiet');
+  });
+  it('neuere Compose mit up --pull: kein Warnhinweis; ohne Bestand keine Zeile', () => {
+    expect(werkzeugZeile('h', { version: '2.40.3', optionen: { up: ['pull', 'detach'] } })).not.toContain('KEIN --pull');
+    expect(werkzeugZeile('h', undefined)).toBeUndefined();
+    expect(werkzeugZeile('h', {})).toBeUndefined();
+  });
+  it('Werkzeugzeile steht im Datenblock', () => {
+    const a = planungsAuftrag(k, 'portainer/portainer-ce:latest', 'Zielprüfung', { werkzeug: werkzeugZeile('dockerhost', { version: '2.5.0', optionen: { up: ['detach'] } }) });
+    expect(a.split('DATEN>>>')[0]).toContain('KEIN --pull');
   });
 });
