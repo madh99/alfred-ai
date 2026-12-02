@@ -96,7 +96,7 @@ function Detail({ id, zeile, onSchliessen, onGeaendert }: { id: string; zeile?: 
   useEffect(() => { laden(); setFormular(null); setAntwort(null); }, [laden]);
   const ausfuehren = async (body: Parameters<typeof client.sicherheitAktion>[1]) => {
     setAntwort('…');
-    try { const r = await client.sicherheitAktion(id, body); setAntwort(r.text); if (r.ok) { setFormular(null); if (body.aktion !== 'change_vorschlagen') { laden(); onGeaendert(); } } }
+    try { const r = await client.sicherheitAktion(id, body); setAntwort(r.text); if (r.ok) { setFormular(null); if (body.aktion === 'akzeptieren' || body.aktion === 'aufheben') { laden(); onGeaendert(); } } }
     catch (e) { setAntwort(`Fehler: ${(e as Error).message}`); }
   };
   const angenommen = d?.treffer.filter(t => t.akzeptiertBis && Date.parse(t.akzeptiertBis) > Date.now()) ?? [];
@@ -156,6 +156,21 @@ function Detail({ id, zeile, onSchliessen, onGeaendert }: { id: string; zeile?: 
         <div className="text-xs text-gray-300 border border-[#2a2a2a] rounded px-2 py-1" title={`Stand ${zeit(d.planung.zeit)}`}>
           <span className="text-gray-500">Automatische Planung: </span>
           {{ geplant: 'geplant', ohne_wirkung: 'kein Fix beim Hersteller', ohne_change: 'Planung ohne Change', nur_auf_anforderung: 'nur auf Anforderung', nur_hauptversion: 'Fix nur mit neuer Hauptversion' }[d.planung.art]} — {d.planung.text}
+          {d.planung.geprueft && <div className="text-gray-500 mt-1">Geprüft: {d.planung.geprueft}</div>}
+          {/* v1994 — Owner 02.12.: Ablehnung mit beauftragbaren Wegen; Versions-/Migrationssprung ausdrücklich beauftragen */}
+          {d.komponente.art === 'container' && (d.planung.art === 'ohne_change' || d.planung.art === 'nur_hauptversion') && (
+            <div className="mt-2 space-y-1">
+              {(d.planung.wege ?? []).map((w, i) => (
+                <div key={i} className="flex items-start gap-2">
+                  <button onClick={() => void ausfuehren({ aktion: 'weg_planen', weg: i })} className="shrink-0 px-2 py-0.5 rounded border border-blue-500/40 text-blue-300 hover:bg-blue-500/10"
+                    title="Alfred plant genau diesen Weg als Change (Freigabe bleibt bei dir)">Weg {i + 1} planen</button>
+                  <span className="text-gray-300">{w}</span>
+                </div>
+              ))}
+              <button onClick={() => void ausfuehren({ aktion: 'migration_planen' })} className="px-2 py-0.5 rounded border border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
+                title="Alfred plant den Versions- bzw. Migrationssprung vollständig: Release Notes und Upgrade-Pfad, Dump und Snapshot, Kompatibilität, Abnahme mit Daten-Check, Rückweg — Freigabe bleibt bei dir">Migration planen</button>
+            </div>
+          )}
         </div>
       )}
       {d && d.komponente.nichtGeprueft.length > 0 && (

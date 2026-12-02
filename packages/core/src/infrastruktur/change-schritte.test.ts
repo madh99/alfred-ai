@@ -445,6 +445,17 @@ describe('I6 Planprüfung: Go-Templates und selbstprüfende Aktionen', () => {
     expect(ohne.fehler.some(x => x.includes('pruefung fehlt'))).toBe(true); // nur selbstprüfende Aktionen sind ausgenommen
     expect(pruefeChangePlan({ ...plan, schritte: [{ ...plan.schritte[0], parameter: { name: 'dockerhost', befehl: 'echo {{host_id}}' } }] }, ctx()).fehler.some(x => x.includes('Platzhalter'))).toBe(true);
   });
+  it('v1994 Realfall A2 5ff1aef9: {{(index …)}} und {{- …}} sind Go-Templates; die Meldung nennt den Platzhalter und die Zeile', () => {
+    const mitBefehl = (befehl: string) => pruefeChangePlan({
+      titel: 'JWT', begruendung: 'Probe', typ: 'normal', risiko: 'niedrig', ausfallMinuten: 0, betroffen: ['test-vm'], ohneSicherungGrund: 'nur lesen',
+      schritte: [{ titel: 'Lesen', art: 'aktion', skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'dockerhost', befehl }, pruefung: { typ: 'datei', zugang: 'dockerhost', pfad: '/root/x' }, rueckweg: { keiner: 'nur lesen' } }],
+    }, ctx()).fehler;
+    expect(mitBefehl(`set -eu\ntest "$(docker inspect --format '{{(index .NetworkSettings.Networks "rtc_default").IPAddress}}' jwt)" = 172.21.0.2\ndocker inspect --format '{{- .Name -}}' jwt`)
+      .filter(x => x.includes('Platzhalter'))).toEqual([]);
+    const f = mitBefehl('set -eu\numask 077\ndocker stop <Containername>').find(x => x.includes('Platzhalter'));
+    expect(f).toContain('„<Containername>“');
+    expect(f).toContain('Zeile 3');
+  });
 });
 
 describe('v1636 Datenbank-Inventar als Vorher/Nachher-Nachweis', () => {

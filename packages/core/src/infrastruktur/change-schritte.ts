@@ -427,7 +427,7 @@ const GEHEIM_FELDER = /^(password|secret|token|git_token|apiKey|api_key|accessTo
 /** Vergessene Platzhalter („<host-id>“, „{{host_id}}“) — nicht Verweise und nicht Go-Template-Felder von Docker („{{.Image}}“, „{{json .State}}“) */
 // v1716 — Realfall 30.10. (Paket B, Überwachungstext „frei <20GiB oder … Backupdauer>“): ein Vergleich ist kein Platzhalter; „<…>“
 // zählt nur, wenn es mit einem Buchstaben beginnt (<IP>, <host-id>, <Passwort>)
-const PLATZHALTER = /<[A-Za-zÄÖÜäöüß_][^<>\n]{1,39}>|\{\{(?!\s*(schritt\d+\.[a-zA-Z_][\w.]*\s*\}\}|geheim:[a-z0-9][\w.-]{1,60}\s*\}\}|geheimdatei:[a-z0-9][\w.-]{1,60}\s*\}\}|change:[A-Za-z0-9_-]{1,64}\.schritt\d+\.[a-zA-Z_][\w.]*\s*\}\}|\.|json \.|(range|with|if|index|println|printf|print|join|len|lower|upper|title|else|end)\b))[^}]*\}\}/; // V3 Fix 1: Verweise bis „}}“ verankert und ohne /i ({{Change:…}}, {{Schritt1.x}} sind Platzhalter); Go-Templates von docker --format (Pilot cf82f3f2: {{range .Config.Env}}…{{end}})
+const PLATZHALTER = /<[A-Za-zÄÖÜäöüß_][^<>\n]{1,39}>|\{\{(?!\s*(schritt\d+\.[a-zA-Z_][\w.]*\s*\}\}|geheim:[a-z0-9][\w.-]{1,60}\s*\}\}|geheimdatei:[a-z0-9][\w.-]{1,60}\s*\}\}|change:[A-Za-z0-9_-]{1,64}\.schritt\d+\.[a-zA-Z_][\w.]*\s*\}\}|\.|json \.|\(|-\s|(range|with|if|index|println|printf|print|join|len|lower|upper|title|else|end)\b))[^}]*\}\}/; // V3 Fix 1: Verweise bis „}}“ verankert und ohne /i ({{Change:…}}, {{Schritt1.x}} sind Platzhalter); Go-Templates von docker --format (Pilot cf82f3f2: {{range .Config.Env}}…{{end}})
 
 /** v1664 — Befehle, die einen Dienst anhalten bzw. wieder starten (für die Regel „nach dem Stopp nur mit Rückweg“) */
 export const DIENST_STOPP = /\b(docker(\s+compose)?(\s+-\S+(\s+\S+)?)*\s+(stop|kill|down|pause)|docker\s+container\s+(stop|kill)|systemctl\s+(stop|kill)|service\s+\S+\s+stop)\b/;
@@ -621,7 +621,10 @@ function verweise(parameter: Record<string, unknown>, nr: number, aktionsNummern
   const kopie: Record<string, unknown> = {};
   for (const [k, w] of Object.entries(parameter)) {
     const text = typeof w === 'string' ? w : JSON.stringify(w ?? null);
-    if (PLATZHALTER.test(text)) f.push(`${wo}: Parameter „${k}“ enthält einen Platzhalter statt eines Werts (${text.slice(0, 40)})`);
+    // v1994 — Realfall 02.12. (A2 5ff1aef9): die Meldung nannte nur den Anfang des Befehls, die Planungsrunde fand die Stelle nicht
+    // und gab nach zwei Versuchen auf — jetzt der gefundene Platzhalter selbst mit Zeile
+    const ph = PLATZHALTER.exec(text);
+    if (ph) f.push(`${wo}: Parameter „${k}“ enthält einen Platzhalter statt eines Werts: „${ph[0].slice(0, 80)}“ (Zeile ${text.slice(0, ph.index).split('\n').length})`);
     let ersetzt = false;
     for (const m of text.matchAll(VERWEIS)) {
       ersetzt = true;

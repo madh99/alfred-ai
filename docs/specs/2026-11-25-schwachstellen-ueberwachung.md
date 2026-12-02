@@ -238,3 +238,8 @@ Die Prüfung geht nicht von einer festen Liste aus, sondern vom Bestand:
   - **Referenz:** Per Digest festgelegte Images werden als `repo:tag@sha256:…` geprüft, nicht in der Anzeigeform (v1992).
   - **Gleiche Hauptversion, automatisch:** Bei festem Versions-Tag prüft Trivy zusätzlich die neueste Version derselben Hauptversion. Es zählt das Ziel mit den wenigsten verbleibenden Lücken.
   - **Neue Hauptversion, nie automatisch** (Owner: „was ist, wenn nur eine neue Hauptversion einen Fix ermöglicht?“): Hilft keine Version der eigenen Hauptversion, wird die neueste Hauptversion geprüft. Behebt sie etwas, nennen Lage und Detail „Fix nur mit neuer Hauptversion“ (Stand `nur_hauptversion`). Erst „Change vorschlagen“ des Owners plant sie, mit dem Hinweis auf die Release Notes und eine Sicherung.
+- **Nachforschen, Wege, Migration auf Anforderung** (v1994, 02.12.2026). Lauf 06:00: 3 Runden, kein Change, 11 Kandidaten an der Tagesgrenze. Owner: „wenn er etwas nicht findet, warum sucht er nicht?“ und „keine Möglichkeit zu sagen, er solle den Migrationssprung planen“.
+  - **Versionen ohne Modell:** laufende Version (Anwendungs-Erhebung, sonst Metadaten des laufenden Images per Digest) und Ziel-Version (Trivy-Metadaten) mit Einstufung im Datenblock. Neue Hauptversion: nie automatisch, keine Runde, Stand `nur_hauptversion`.
+  - **Ablehnung in festen Zeilen** (GEPRÜFT / FEHLT / WEG n), vorher Pflicht zum lesenden Nachforschen. Stand je Komponente mit `geprueft` und `wege`.
+  - **Owner-Aktionen** `migration_planen` und `weg_planen` (Web, App 1.93.0). Ergebnis und Lage zusätzlich im Infrastruktur-Faden mit Push.
+  - **Planprüfung:** `{{(…)}}`/`{{- …}}` kein Platzhalter (Realfall A2 5ff1aef9, zweimal abgewiesen); Meldung mit Fundstelle und Zeile.

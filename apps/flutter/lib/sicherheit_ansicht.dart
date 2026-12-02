@@ -29,9 +29,17 @@ String prozent(num? x) => x == null ? '—' : '${(x * 100).toStringAsFixed(x < 0
 /// 1.92.0 — Stand der automatischen Change-Planung (A2) im Detail
 String planungText(Map<String, dynamic>? p) {
   if (p == null) return '';
-  const art = {'geplant': 'geplant', 'ohne_wirkung': 'kein Fix beim Hersteller', 'ohne_change': 'Planung ohne Change', 'nur_auf_anforderung': 'nur auf Anforderung'};
-  return 'Automatische Planung: ${art[p['art']] ?? p['art']} — ${p['text'] ?? ''}';
+  const art = {'geplant': 'geplant', 'ohne_wirkung': 'kein Fix beim Hersteller', 'ohne_change': 'Planung ohne Change', 'nur_auf_anforderung': 'nur auf Anforderung', 'nur_hauptversion': 'Fix nur mit neuer Hauptversion'};
+  final geprueft = p['geprueft'] is String ? '\nGeprüft: ${p['geprueft']}' : '';
+  return 'Automatische Planung: ${art[p['art']] ?? p['art']} — ${p['text'] ?? ''}$geprueft';
 }
+
+/// 1.93.0 — v1994 Owner 02.12.: von Alfred genannte Lösungswege einer Ablehnung (höchstens 3)
+List<String> planungWege(Map<String, dynamic>? p) => ((p?['wege'] as List<dynamic>?) ?? []).whereType<String>().take(3).toList();
+
+/// 1.93.0 — „Weg planen“ / „Migration planen“ nur für Container, deren Planung ohne Change endete oder eine neue Hauptversion braucht
+bool migrationMoeglich(Map<String, dynamic>? komponente, Map<String, dynamic>? p) =>
+  komponente?['art'] == 'container' && (p?['art'] == 'ohne_change' || p?['art'] == 'nur_hauptversion');
 String epssText(num? epss, num? perzentil) => 'EPSS ${prozent(epss)}${perzentil == null ? '' : ' · Perzentil ${(perzentil * 100).round()}'}';
 
 class SicherheitAnsicht extends StatefulWidget {
@@ -220,7 +228,7 @@ class _SicherheitDetailState extends State<SicherheitDetail> {
       final r = await widget.json('/api/geraete/sicherheit/${Uri.encodeComponent(widget.id)}', methode: 'POST', koerper: koerper);
       if (!mounted) return;
       setState(() => antwort = '${r['text'] ?? 'erledigt'}');
-      if (koerper['aktion'] != 'change_vorschlagen') _laden();
+      if (koerper['aktion'] == 'akzeptieren' || koerper['aktion'] == 'aufheben') _laden();
     } catch (e) { if (mounted) setState(() => antwort = 'Nicht ausgeführt: $e'); }
   }
 
@@ -232,6 +240,16 @@ class _SicherheitDetailState extends State<SicherheitDetail> {
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Abbrechen')), FilledButton(key: const Key('vorschlagen-ja'), onPressed: () => Navigator.pop(ctx, true), child: const Text('Ja, Change planen'))],
     ));
     if (ja == true) await _aktion({'aktion': 'change_vorschlagen'});
+  }
+
+  /// 1.93.0 — v1994: einen genannten Weg bzw. die Migration beauftragen, mit Bestätigung
+  Future<void> _beauftragen(String titel, String text, Map<String, dynamic> koerper) async {
+    final ja = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: Text(titel),
+      content: Text('$text\n\nAusgeführt wird nichts — Alfred plant einen Change im Infrastruktur-Faden, die Freigabe bleibt bei dir.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Abbrechen')), FilledButton(key: const Key('beauftragen-ja'), onPressed: () => Navigator.pop(ctx, true), child: const Text('Ja, planen'))],
+    ));
+    if (ja == true) await _aktion(koerper);
   }
 
   /// 1.90.0 — Spec §3.6: „akzeptieren“ mit Ablauf und Grund, mit Bestätigung
@@ -279,6 +297,13 @@ class _SicherheitDetailState extends State<SicherheitDetail> {
         ].join(' · '), style: t.textTheme.bodySmall?.copyWith(color: dim)),
         for (final n in ng) Text('• $n', style: t.textTheme.bodySmall?.copyWith(color: Colors.orange.shade700)),
         if (d!['planung'] is Map) Text(planungText(d!['planung'] as Map<String, dynamic>), key: const Key('sicherheit-planung'), style: t.textTheme.bodySmall),
+        if (d!['planung'] is Map && migrationMoeglich(k, d!['planung'] as Map<String, dynamic>)) ...[
+          for (final (i, w) in planungWege(d!['planung'] as Map<String, dynamic>).indexed)
+            TextButton(key: Key('sicherheit-weg-$i'), style: TextButton.styleFrom(alignment: Alignment.centerLeft),
+              onPressed: () => _beauftragen('Weg ${i + 1} planen?', w, {'aktion': 'weg_planen', 'weg': i}), child: Text('Weg ${i + 1} planen: $w')),
+          TextButton.icon(key: const Key('sicherheit-migration'), icon: const Icon(Icons.upgrade, size: 18), label: const Text('Migration planen'),
+            onPressed: () => _beauftragen('Migration planen?', 'Alfred plant den Versions- bzw. Migrationssprung vollständig: Release Notes und Upgrade-Pfad, Dump und Snapshot, Kompatibilität, Abnahme mit Daten-Check, Rückweg.', {'aktion': 'migration_planen'})),
+        ],
         Wrap(spacing: 8, children: [
           TextButton.icon(key: const Key('sicherheit-vorschlagen'), onPressed: _vorschlagen, icon: const Icon(Icons.auto_fix_high, size: 18), label: const Text('Change vorschlagen')),
           TextButton.icon(key: const Key('sicherheit-akzeptieren'), onPressed: _akzeptieren, icon: const Icon(Icons.event_available, size: 18), label: const Text('Akzeptieren bis …')),

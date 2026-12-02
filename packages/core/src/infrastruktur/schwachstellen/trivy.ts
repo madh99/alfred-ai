@@ -47,6 +47,30 @@ export function leseTrivy(json: string, ref?: string): { treffer: TrivyTreffer[]
   return { treffer, ...(os ? { os } : {}), ...(digest ? { digest } : {}) };
 }
 
+/** Werkzeug-Versionen im Image, die nichts über die Anwendung sagen (Basis-Images setzen sie für Laufzeit und Hilfsprogramme) */
+const WERKZEUG_VERSION = /^(GOSU|TINI|NODE|NPM|YARN|PYTHON|PIP|PYTHON_PIP|PYTHON_SETUPTOOLS|PYTHON_GET_PIP|JAVA|JDK|JRE|GOLANG|GO|RUBY|RUBYGEMS|BUNDLER|PHP|COMPOSER|DOTNET|ASPNET|ASPNETCORE|S6_OVERLAY|S6|ALPINE|DEBIAN|UBUNTU|JSYAML|SU_EXEC|DUMB_INIT|NGINX_NJS|PKG_RELEASE|DYNPKG_RELEASE)$/;
+
+/**
+ * v1994 — Anwendungsversion eines Images aus seinen Metadaten, ohne Modell (Realfall 02.12. mongodb: „mongo:latest“, keine Compose-Datei —
+ * die Planungsrunde konnte nicht belegen, ob das Ziel ein Hauptversionssprung ist, obwohl das Image MONGO_VERSION trägt).
+ * Reihenfolge: OCI-Label org.opencontainers.image.version (nur echte Versionsnummern), dann ENV <NAME>_VERSION, deren Name zum
+ * Repository passt (mongo → MONGO_VERSION, postgres → PG_VERSION), sonst genau eine übrige *_VERSION ohne Werkzeuge. Sonst nichts.
+ */
+export function imageVersion(json: string | Record<string, unknown>, ref?: string): { version: string; quelle: string } | undefined {
+  let j: { Metadata?: { ImageConfig?: { config?: { Labels?: Record<string, string> | null; Env?: string[] | null } } } };
+  try { j = typeof json === 'string' ? JSON.parse(json) : json; } catch { return undefined; }
+  const cfg = j.Metadata?.ImageConfig?.config ?? {};
+  const istVersion = (v: unknown): v is string => typeof v === 'string' && /^v?\d+(\.\d+)+([-+.][\w.+-]*)?$/.test(v.trim()) && v.length <= 64;
+  const label = cfg.Labels?.['org.opencontainers.image.version'];
+  if (istVersion(label)) return { version: label.trim(), quelle: 'Label org.opencontainers.image.version' };
+  const env = (cfg.Env ?? []).map(e => /^([A-Z][A-Z0-9_]*)_VERSION=(.+)$/.exec(e)).filter((m): m is RegExpExecArray => !!m && istVersion(m[2]))
+    .map(m => ({ name: m[1]!, wert: m[2]!.trim() })).filter(e => !WERKZEUG_VERSION.test(e.name));
+  const repo = ref ? repoVon(ref).split('/').pop()!.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+  const passt = (n: string) => { const x = n.replace(/_/g, ''); return !!repo && x.length >= 2 && (repo.startsWith(x) || x.startsWith(repo) || (repo === 'POSTGRES' && x === 'PG')); };
+  const treffer = env.find(e => passt(e.name)) ?? (env.length === 1 ? env[0] : undefined);
+  return treffer ? { version: treffer.wert, quelle: `ENV ${treffer.name}_VERSION` } : undefined;
+}
+
 /** Repository einer Image-Referenz ohne Tag, Digest und Docker-Hub-Präfixe (docker.io/, library/) */
 export function repoVon(ref: string): string {
   const ohne = ref.replace(/@sha256:[0-9a-f]{64}$/, '');

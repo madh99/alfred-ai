@@ -1771,7 +1771,7 @@ export class AlfredClient {
   /** v1981 — Schwachstellen-Lauf sofort anstoßen (sonst täglich 06:00 und nach jeder Bestandsaufnahme) */
   sicherheitPruefen(): Promise<{ gestartet: boolean; text: string }> { return this.ownerAbruf('sicherheit/pruefen', {}); }
   /** v1982 — akzeptieren bis (YYYY-MM-DD, Grund), Annahme aufheben, Change vorschlagen */
-  sicherheitAktion(id: string, body: { aktion: 'akzeptieren'; bis: string; grund: string } | { aktion: 'aufheben' | 'change_vorschlagen' }): Promise<{ ok: boolean; text: string }> { return this.ownerAbruf(`sicherheit/${encodeURIComponent(id)}`, body); }
+  sicherheitAktion(id: string, body: { aktion: 'akzeptieren'; bis: string; grund: string } | { aktion: 'aufheben' | 'change_vorschlagen' | 'migration_planen' } | { aktion: 'weg_planen'; weg: number }): Promise<{ ok: boolean; text: string }> { return this.ownerAbruf(`sicherheit/${encodeURIComponent(id)}`, body); }
   fetchSicherheitDetail(id: string): Promise<SicherheitDetail> { return this.ownerAbruf(`sicherheit/${encodeURIComponent(id)}`); }
   fetchRegeln(): Promise<{ vorschlaege: RegelZeile[]; aktiv: RegelZeile[] }> { return this.ownerAbruf('regeln'); }
   regelAendern(id: string, aktion: 'uebernehmen' | 'ablehnen' | 'widerrufen'): Promise<{ ok: boolean; text: string }> { return this.ownerAbruf(`regeln/${encodeURIComponent(id)}`, { aktion }); }
@@ -3399,7 +3399,7 @@ export interface SicherheitDetail {
   komponente: { id?: string; host: string; name: string; art: string; image?: string; version?: string; anwendung?: string; erreichbar: boolean; nichtGeprueft: string[]; zuletzt: string };
   treffer: SicherheitTreffer[]; gesamt: number; gekuerzt: boolean;
   /** v1987 — Stand der automatischen Change-Planung (A2) */
-  planung?: { art: 'geplant' | 'ohne_wirkung' | 'ohne_change' | 'nur_auf_anforderung' | 'nur_hauptversion'; text: string; zeit: string };
+  planung?: { art: 'geplant' | 'ohne_wirkung' | 'ohne_change' | 'nur_auf_anforderung' | 'nur_hauptversion'; text: string; zeit: string; geprueft?: string; wege?: string[] };
 }
 export interface BefundZeile { id: string; quelle: string; regel?: string; titel: string; detail?: string; entstanden: string; zuletzt: string; erledigt?: string; anzahl: number; vorgang: boolean; vorgangId?: string; nieStumm?: boolean }
 export interface RegelZeile { id: string; text: string; wirkung: string; bis?: string; begruendung?: string; herkunft: string; status: string; abgelaufen: boolean; erstellt: string }

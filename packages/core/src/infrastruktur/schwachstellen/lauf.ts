@@ -72,7 +72,7 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
     const repo = imageRepo(c.image); const app = ANWENDUNGEN[repo];
     const version = laufendeVersion(c.image, app?.nurTag ? undefined : c.label);
     const er = d.erreichbar(c.host, c.name);
-    const k: Komponente = { schluessel: `${c.host}/${c.name}`, host: c.host, name: c.name, art: 'container', image: c.image, ...(version ? { version } : {}), ...(app ? { anwendung: app.name } : {}), erreichbar: er !== false, treffer: [], nichtGeprueft: [], geprueft: [], quellenFehler: false };
+    const k: Komponente = { schluessel: `${c.host}/${c.name}`, host: c.host, name: c.name, art: 'container', image: c.image, ...(c.digest ? { digest: c.digest } : {}), ...(version ? { version } : {}), ...(app ? { anwendung: app.name } : {}), erreichbar: er !== false, treffer: [], nichtGeprueft: [], geprueft: [], quellenFehler: false };
     if (er === undefined) k.nichtGeprueft.push('Erreichbarkeit unbekannt (keine Port-Daten) — als von außen erreichbar gewertet');
     if (app && version) {
       const r = await anwendungsLage(repo, version);

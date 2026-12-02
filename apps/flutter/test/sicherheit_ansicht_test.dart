@@ -13,6 +13,13 @@ void main() {
     expect(planungText({'art': 'ohne_wirkung', 'text': 'Auch emby:latest behebt nichts'}), 'Automatische Planung: kein Fix beim Hersteller — Auch emby:latest behebt nichts');
     expect(planungText({'art': 'nur_auf_anforderung', 'text': 'kein Snapshot-Rückweg'}), startsWith('Automatische Planung: nur auf Anforderung'));
     expect(planungText(null), '');
+    expect(planungText({'art': 'nur_hauptversion', 'text': 'x'}), startsWith('Automatische Planung: Fix nur mit neuer Hauptversion'));
+    expect(planungText({'art': 'ohne_change', 'text': 'Hauptversion', 'geprueft': 'mongod --version'}), endsWith('\nGeprüft: mongod --version'));
+    expect(planungWege({'wege': ['a', 'b', 'c', 'd', 3]}), ['a', 'b', 'c']);
+    expect(planungWege(null), isEmpty);
+    expect(migrationMoeglich({'art': 'container'}, {'art': 'ohne_change'}), isTrue);
+    expect(migrationMoeglich({'art': 'host'}, {'art': 'ohne_change'}), isFalse);
+    expect(migrationMoeglich({'art': 'container'}, {'art': 'geplant'}), isFalse);
   });
 
   testWidgets('1.89.0: Sicherheit zeigt Lage, filtert nach Handlungsbedarf, öffnet das Detail', (t) async {

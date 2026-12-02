@@ -5,6 +5,15 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — Schwachstellen-Planung forscht nach, nennt Wege und plant Migrationen auf Anforderung (v1994, App 1.93.0)
+
+- **Versionen ohne Modell:** Vor jeder Planungsrunde liest Alfred die laufende und die Ziel-Version aus den Image-Metadaten (OCI-Label bzw. `*_VERSION` passend zum Repository, zum Beispiel `MONGO_VERSION`), die laufende per Digest des laufenden Images. Die Runde bekommt Versionen, Quelle und Einstufung (Patch, Nebenversion, Hauptversion) im Datenblock. Eine erkannte neue Hauptversion wird nie automatisch geplant und verbraucht keine Planungsrunde mehr.
+- **Nachforschen vor dem Ablehnen:** Fehlt eine Angabe, muss die Runde sie zuerst lesend ermitteln (Inspect, Programmversion im Container, Compose, CMDB, Daten-Version). Eine Ablehnung kommt in festen Zeilen: geprüft, was fehlt, bis zu drei beauftragbare Wege mit Empfehlung.
+- **Wege und Migration beauftragen:** Grund, Geprüftes und Wege stehen in der Detailansicht. „Weg n planen“ lässt genau diesen Weg planen, „Migration planen“ den Versions- bzw. Migrationssprung vollständig (Upgrade-Pfad, Dump und Snapshot, Kompatibilität, Abnahme mit Daten-Check, Rückweg). Die Freigabe bleibt beim Owner.
+- **Lage auch in der App:** Die tägliche Lage und das Ergebnis eines Owner-Auftrags erscheinen zusätzlich im Infrastruktur-Faden mit Push an die Owner-Geräte, mit vollständigem Grund und den Wegen je Komponente.
+- **App 1.93.0:** Weg- und Migrations-Knöpfe sowie das Etikett „Fix nur mit neuer Hauptversion“ auch in der App (Windows, macOS, Linux, iOS).
+- **Planprüfung:** Go-Templates mit Klammer oder Trimmzeichen (`{{(index …)}}`, `{{- …}}`) gelten nicht mehr als Platzhalter. Die Meldung nennt den gefundenen Platzhalter und seine Zeile statt nur den Anfang des Befehls.
+
 ### Changed — Schwachstellen-Planung prüft neuere Versionen; neue Hauptversion nur auf Anforderung (v1993)
 
 - **Neueste Version derselben Hauptversion:** Bei Images mit festem Versions-Tag prüft die Zielprüfung jetzt zusätzlich die neueste Version derselben Hauptversion, zum Beispiel coturn 4.18.0 → 4.19.2. Geplant wird mit dem Ziel, das die wenigsten Lücken übrig lässt. Bisher wurde nur derselbe Tag geprüft; Lücken im Basis-Image galten dadurch als „kein Fix beim Hersteller“.

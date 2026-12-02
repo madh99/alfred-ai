@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { betroffen, vergleiche, leseBereich } from './versionen.js';
 import { githubAdvisories, nvdCpe, osv, zusammenfuehren, epss, kev, type Abruf } from './quellen.js';
-import { leseTrivy, trivyArgumente, TRIVY_IMAGE } from './trivy.js';
+import { leseTrivy, trivyArgumente, TRIVY_IMAGE, imageVersion } from './trivy.js';
 import { imageRepo, laufendeVersion, pruefReferenz, veroeffentlichtePorts, vonAussenErreichbar } from './zuordnung.js';
 import { zielReferenzen } from './planung.js';
 import { stufe, befunde, lageText, zaehle, handlungsbedarf, type Komponente } from './bewertung.js';
@@ -319,5 +319,23 @@ describe('Fail-closed bei Quellenausfällen', () => {
     const r = await schwachstellenLauf({ ...basis, container: [{ host: 'h', name: 'x', image: 'unbekannt/app:1' }], abruf: abrufMit({ 'cisa.gov': { vulnerabilities: [] } }).abruf, erreichbar: () => undefined });
     expect(r.komponenten[0]).toMatchObject({ erreichbar: true });
     expect(r.komponenten[0]!.nichtGeprueft[0]).toBe('Erreichbarkeit unbekannt (keine Port-Daten) — als von außen erreichbar gewertet');
+  });
+});
+
+describe('v1994 Anwendungsversion aus den Image-Metadaten (Realfall 02.12. mongodb)', () => {
+  const meta = (Labels: Record<string, string> | null, Env: string[]) => JSON.stringify({ Metadata: { ImageConfig: { config: { Labels, Env } } } });
+  it('ENV passend zum Repository, Werkzeug-Versionen zählen nicht', () => {
+    expect(imageVersion(meta(null, ['GOSU_VERSION=1.17', 'JSYAML_VERSION=3.13.1', 'MONGO_VERSION=7.0.12', 'MONGO_MAJOR=7.0']), 'mongo:latest')).toEqual({ version: '7.0.12', quelle: 'ENV MONGO_VERSION' });
+    expect(imageVersion(meta(null, ['PG_MAJOR=17', 'PG_VERSION=17.2-1.pgdg120+1']), 'postgres:17')).toEqual({ version: '17.2-1.pgdg120+1', quelle: 'ENV PG_VERSION' });
+    expect(imageVersion(meta(null, ['GOSU_VERSION=1.17', 'MYSQL_VERSION=8.0.40-1.el9']), 'docker.io/library/mysql:8.0@sha256:' + 'a'.repeat(64))).toEqual({ version: '8.0.40-1.el9', quelle: 'ENV MYSQL_VERSION' });
+  });
+  it('OCI-Label zuerst, nur echte Versionsnummern', () => {
+    expect(imageVersion(meta({ 'org.opencontainers.image.version': '2.45.4' }, ['FOO_VERSION=1.0']), 'portainer/portainer-ce:latest')).toEqual({ version: '2.45.4', quelle: 'Label org.opencontainers.image.version' });
+    expect(imageVersion(meta({ 'org.opencontainers.image.version': 'latest' }, ['NODE_VERSION=22.1.0']), 'x/app:latest')).toBeUndefined();
+  });
+  it('mehrdeutig oder kaputt → keine Version', () => {
+    expect(imageVersion(meta(null, ['A_VERSION=1.0', 'B_VERSION=2.0']), 'x/app:latest')).toBeUndefined();
+    expect(imageVersion('kein json', 'x')).toBeUndefined();
+    expect(imageVersion(meta(null, ['APP_VERSION=3.1.0']), 'x/other:1')).toEqual({ version: '3.1.0', quelle: 'ENV APP_VERSION' });
   });
 });

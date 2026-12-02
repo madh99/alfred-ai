@@ -43,6 +43,8 @@ export function stufe(t: Pick<Advisory, 'cvss' | 'schwere'> & { epss?: number; k
 export interface Komponente {
   schluessel: string; host: string; name: string; art: 'container' | 'host';
   image?: string; version?: string; anwendung?: string; erreichbar: boolean;
+  /** v1994 — RepoDigest des laufenden Images (repo@sha256:…), nur im Lauf bekannt: laufende Version ohne Modell aus seinen Metadaten */
+  digest?: string;
   treffer: Treffer[];
   /** was nicht geprüft werden konnte, mit Grund (nie still) */
   nichtGeprueft: string[];

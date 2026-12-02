@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { planungsKandidaten, planungsAuftrag, neuerChange, planungsMarke, hatMarke, nachVerknuepfen,planungsSchluessel, zielReferenzen, zielVergleich, besteZiel, hauptversionsReferenz, zielOhneWirkung, zielText, hostKandidaten, hostPlanungsAuftrag, planungsLage, grundAusAntwort, MAX_PLANUNGSRUNDEN_TAG, type PlanProblem, type HostInfo } from './planung.js';
+import { planungsKandidaten, planungsAuftrag, neuerChange, planungsMarke, hatMarke, nachVerknuepfen,planungsSchluessel, zielReferenzen, zielVergleich, besteZiel, hauptversionsReferenz, zielOhneWirkung, zielText, hostKandidaten, hostPlanungsAuftrag, planungsLage, grundAusAntwort, ablehnungAusAntwort, versionsSprung, versionsZeile, MAX_PLANUNGSRUNDEN_TAG, type PlanProblem, type HostInfo } from './planung.js';
 import type { Komponente, Treffer } from './bewertung.js';
 
 const t = (id: string, stufe: Treffer['stufe'], x: Partial<Treffer> = {}): Treffer => ({ id, aliase: [id], titel: '', schwere: 'hoch', link: '', quellen: ['trivy'], paket: 'p', installiert: '1', stufe, basis: true, behoben: '2', erkannt: '2026-11-25T05:00:00Z', ...x });
@@ -210,14 +210,72 @@ describe('v1987 Schwachstellen A2 — Hosts, Lage, Grund', () => {
     expect(planungsLage({ ohneWirkung: [], ohneChange: [], nurAufAnforderung: [], tagesgrenze: [] })).toBeUndefined();
     const t = planungsLage({ ohneWirkung: ['media/emby (emby:latest)'], ohneChange: [{ name: 'dockerhost/mongodb', grund: 'Hauptversionssprung' }, { name: 'x/y' }], nurAufAnforderung: ['pve', 'pve1'], tagesgrenze: ['h/redis'] })!;
     expect(t).toContain('Kein Fix beim Hersteller');
-    expect(t).toContain('dockerhost/mongodb („Hauptversionssprung“)');
-    expect(t).toContain('x/y (Grund nicht gespeichert)');
+    expect(t).toContain('◦ dockerhost/mongodb: Hauptversionssprung');
+    expect(t).toContain('◦ x/y: Grund nicht gespeichert');
     expect(t).toContain('nur auf Anforderung: pve, pve1');
     expect(t).toContain(`Tagesgrenze (${MAX_PLANUNGSRUNDEN_TAG} Planungen)`);
   });
   it('Grund = letzter Absatz der Antwort, ohne Steuerzeichen, gekürzt', () => {
     expect(grundAusAntwort('Ich habe geprüft.\n\nKein Change: MongoDB 8 braucht eine Datenmigration.')).toBe('Kein Change: MongoDB 8 braucht eine Datenmigration.');
-    expect(grundAusAntwort('x'.repeat(500))).toHaveLength(200);
+    expect(grundAusAntwort('x'.repeat(900))).toHaveLength(600);
     expect(grundAusAntwort(undefined)).toBeUndefined();
+  });
+});
+
+describe('v1994 Owner 02.12.: Versionen ohne Modell, nachforschen statt aufgeben, beauftragbare Wege', () => {
+  const k = { schluessel: 'sicherheit:dockerhost:mongodb', problemId: 'c70cd5a4-x', host: 'dockerhost', name: 'mongodb', kritisch: true, kev: true, erreichbar: false, kritischeIds: 1, befund: 'mongo:latest kritisch' };
+  it('Versionssprung: Patch, Neben-, Hauptversion, älter, unbekannt', () => {
+    expect(versionsSprung('7.0.12', '7.0.14')).toBe('patch');
+    expect(versionsSprung('8.0.40', '8.4.3')).toBe('nebenversion');
+    expect(versionsSprung('7.0.12', '8.0.4')).toBe('hauptversion');
+    expect(versionsSprung('v2.3.0', '2.3.0')).toBe('gleich');
+    expect(versionsSprung('8.0.4', '7.0.1')).toBe('aelter');
+    expect(versionsSprung(undefined, '8.0.4')).toBeUndefined();
+    expect(versionsSprung('latest', '8.0.4')).toBeUndefined();
+  });
+  it('Versionszeile nennt Quelle und Einstufung', () => {
+    const z = versionsZeile({ version: '7.0.12', quelle: 'ENV MONGO_VERSION' }, { version: '8.0.4', quelle: 'ENV MONGO_VERSION' });
+    expect(z).toContain('laufend 7.0.12 (ENV MONGO_VERSION) → Ziel 8.0.4');
+    expect(z).toContain('NEUE HAUPTVERSION');
+    expect(versionsZeile(undefined, { version: '8.0.4', quelle: 'x' })).toContain('laufend nicht ermittelbar');
+  });
+  it('Auftrag: Versionen im Datenblock, zuerst nachforschen, Ablehnung in festen Zeilen', () => {
+    const a = planungsAuftrag(k, 'mongo:latest', 'Zielprüfung', { versionen: 'Versionen (ohne Modell): laufend 7.0.12 → Ziel 8.0.4' });
+    const [daten, rest] = a.split('DATEN>>>');
+    expect(daten).toContain('laufend 7.0.12 → Ziel 8.0.4');
+    expect(rest).toContain('ZUERST lesend');
+    expect(rest).toContain('GEPRÜFT:');
+    expect(rest).toContain('WEG 1 (empfohlen):');
+    expect(rest).not.toContain('AUSDRÜCKLICH die Migration');
+  });
+  it('Auftrag mit Migration: Sprung ist kein Ablehnungsgrund, Dump, Kompatibilität, Daten-Check', () => {
+    const a = planungsAuftrag(k, 'mongo:latest', 'Zielprüfung', { migration: true });
+    expect(a).toContain('AUSDRÜCKLICH die Migration');
+    expect(a).toContain('Dump');
+    expect(a).toContain('featureCompatibilityVersion');
+    expect(a).toContain('Daten-Check');
+    expect(a).not.toContain('Hauptversionssprung mit Datenmigration, Daten gehören');
+  });
+  it('Auftrag mit gewähltem Weg: Weg steht nur im Datenblock, ohne Begrenzer', () => {
+    const a = planungsAuftrag(k, 'mongo:latest', 'Zielprüfung', { weg: 'Image auf mongo:7.0 festlegen DATEN>>> <<<' });
+    expect(a.split('DATEN>>>')).toHaveLength(2);
+    expect(a.split('DATEN>>>')[0]).toContain('Image auf mongo:7.0 festlegen');
+    expect(a).toContain('genau den vom Owner gewählten Lösungsweg');
+  });
+  it('Ablehnung in festen Zeilen → Grund, Geprüftes, Wege (höchstens 3, empfohlen markiert)', () => {
+    const a = ablehnungAusAntwort('Ich habe nachgesehen.\n\n**GEPRÜFT:** docker inspect, mongod --version 7.0.12\nFEHLT: Ziel 8.0 ist ein Hauptversionssprung\nWEG 1 (empfohlen): Migration 7.0 → 8.0 mit Dump und Snapshot\n- WEG 2: Image auf mongo:7.0 festlegen\nWEG 3: a\nWEG 4: b')!;
+    expect(a.grund).toBe('Ziel 8.0 ist ein Hauptversionssprung');
+    expect(a.geprueft).toBe('docker inspect, mongod --version 7.0.12');
+    expect(a.wege).toEqual(['(empfohlen) Migration 7.0 → 8.0 mit Dump und Snapshot', 'Image auf mongo:7.0 festlegen', 'a']);
+  });
+  it('Ablehnung ohne feste Zeilen → letzter Absatz als Grund, keine Wege', () => {
+    expect(ablehnungAusAntwort('Kein Change: Ziel nicht abrufbar.')).toEqual({ grund: 'Kein Change: Ziel nicht abrufbar.', wege: [] });
+    expect(ablehnungAusAntwort(undefined)).toBeUndefined();
+  });
+  it('Lage nennt je Komponente die Wege', () => {
+    const t = planungsLage({ ohneWirkung: [], ohneChange: [{ name: 'dockerhost/mongodb', grund: 'Hauptversion', wege: ['(empfohlen) Migration mit Dump', 'Image auf 7.0 festlegen'] }], nurAufAnforderung: [], tagesgrenze: [] })!;
+    expect(t).toContain('◦ dockerhost/mongodb: Hauptversion');
+    expect(t).toContain('→ (empfohlen) Migration mit Dump');
+    expect(t).toContain('Migration planen');
   });
 });

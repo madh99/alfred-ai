@@ -476,7 +476,7 @@ export class Alfred {
   /** Schwachstellen-Überwachung — Lauf anstoßen (nach der CMDB-Discovery, damit Neues nicht bis 06:00 wartet) */
   private schwachstellenAnstoss?: (grund: string) => boolean;
   /** v1982 — „Change vorschlagen“ für eine Komponente (Web/App): A2-Planung sofort, auch wenn heute schon versucht */
-  private schwachstellenVorschlag?: (schluessel: string) => Promise<{ gestartet: boolean; text: string }>;
+  private schwachstellenVorschlag?: (schluessel: string, art?: { migration?: boolean; weg?: number }) => Promise<{ gestartet: boolean; text: string }>;
   /** Dokument-Vorlagen V1 — gemeinsamer Kern für den Skill dokumentation und das Change-Ende (Task 7) */
   private dokumenteDienst?: import('./infrastruktur/dokumente/dokumente-skill.js').DokumenteDienst;
   /** PKI Etappe 3a — Codesignatur der Windows-Skripte */
@@ -8428,8 +8428,8 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
           // sichtbaren Infrastruktur-Faden und fragt die Freigabe an; nichts wird ausgeführt. Auswahl und Auftrag ohne Modell
           // (planung.ts), Runden nacheinander, je Komponente höchstens ein Versuch am Tag; der neue Change wird mit dem Problem verknüpft.
           let planungLaeuft = false;
-          type A2Ergebnis = { kandidaten: number; geplant: string[]; ohneChange: string[]; schonVersucht: string[]; ohneWirkung: string[]; fehler: string[] };
-          const planeSchwachstellen = async (o: string, komponenten: import('./infrastruktur/schwachstellen/bewertung.js').Komponente[], opt: { erzwingen?: boolean; nurKomponenten?: boolean; host?: string } = {}): Promise<A2Ergebnis | undefined> => {
+          type A2Ergebnis = { kandidaten: number; geplant: string[]; ohneChange: string[]; schonVersucht: string[]; ohneWirkung: string[]; fehler: string[]; nurHauptversion?: string[] };
+          const planeSchwachstellen = async (o: string, komponenten: import('./infrastruktur/schwachstellen/bewertung.js').Komponente[], opt: { erzwingen?: boolean; nurKomponenten?: boolean; host?: string; migration?: boolean; weg?: number } = {}): Promise<A2Ergebnis | undefined> => {
             if (planungLaeuft) { this.logger.info('A2 Schwachstellen-Planung läuft bereits — übersprungen'); return undefined; }
             planungLaeuft = true;
             try {
@@ -8455,12 +8455,13 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               const kand = planungsKandidaten(komponenten, probs, crsA2);
               const { zielReferenzen, zielVergleich, zielOhneWirkung, zielText } = await import('./infrastruktur/schwachstellen/planung.js');
               const { zielVersion } = await import('./infrastruktur/schwachstellen/bewertung.js');
-              const { trivyArgumente, leseTrivy } = await import('./infrastruktur/schwachstellen/trivy.js');
+              const { trivyArgumente, leseTrivy, imageVersion } = await import('./infrastruktur/schwachstellen/trivy.js');
+              const { versionsSprung, versionsZeile, ablehnungAusAntwort } = await import('./infrastruktur/schwachstellen/planung.js');
               const { execFile } = await import('node:child_process');
               const trivyScan = (ref: string) => new Promise<string>((ok, nein) => execFile('docker', trivyArgumente(ref), { timeout: 20 * 60_000, maxBuffer: 256 * 1024 * 1024 },
                 (err, out, fehl) => (err ? nein(new Error(String(fehl || err.message).trim().split(/\r?\n/).slice(-1)[0]!.slice(0, 200))) : ok(out))));
               const geplant: string[] = []; const ohneChange: string[] = []; const schonVersucht: string[] = []; const ohneWirkung: string[] = []; const fehler: string[] = [];
-              const tagesgrenze: string[] = []; const nurAufAnforderung: string[] = []; const lageOhneChange: Array<{ name: string; grund?: string }> = []; let hostAnzahl = 0;
+              const tagesgrenze: string[] = []; const nurAufAnforderung: string[] = []; const lageOhneChange: Array<{ name: string; grund?: string; wege?: string[] }> = []; let hostAnzahl = 0;
               // v1987 — Stand je Komponente für Lage-Meldung und Detail (skill_state, Namensraum a2)
               const standSetzen = (schluessel: string, s: Omit<import('./infrastruktur/schwachstellen/planung.js').PlanungsStand, 'zeit'>) =>
                 skillStateRepo.set(o, 'a2', `stand:${schluessel}`, JSON.stringify({ ...s, zeit: new Date().toISOString() })).catch(() => undefined);
@@ -8495,7 +8496,18 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 // v1966 — Zielprüfung ohne Modell: Ziel-Image scannen; behebt es nichts, gibt es keine Runde
                 const komp = komponenten.find(c => c.host === k.host && c.name === k.name);
                 const scan = async (ref: string): Promise<import('./infrastruktur/schwachstellen/planung.js').Zielpruefung> => {
-                  try { const t = leseTrivy(await trivyScan(ref), ref); return zielVergleich(komp!.treffer, t.treffer, ref, t.digest); } catch (err) { return { ref, relevant: 0, bleiben: [], fehler: (err as Error).message }; }
+                  try {
+                    const roh = await trivyScan(ref); const t = leseTrivy(roh, ref); const v = imageVersion(roh, ref);
+                    return { ...zielVergleich(komp!.treffer, t.treffer, ref, t.digest), ...(v ? { version: v } : {}) };
+                  } catch (err) { return { ref, relevant: 0, bleiben: [], fehler: (err as Error).message }; }
+                };
+                // v1994 — laufende Version ohne Modell (Owner 02.12., Realfall mongodb): Anwendungs-Erhebung, sonst Metadaten des laufenden Images
+                const laufendeVersion = async (): Promise<{ version: string; quelle: string } | undefined> => {
+                  if (komp?.version) return { version: komp.version, quelle: 'Anwendungs-Erhebung' };
+                  // nur das laufende Artefakt: per Digest (ein Tag wie „latest“ zeigt inzwischen auf ein anderes Image)
+                  const ref = komp?.digest ?? (komp?.image?.includes('@sha256:') ? komp.image : undefined);
+                  if (!ref) return undefined;
+                  try { return imageVersion(await trivyScan(ref), ref); } catch { return undefined; }
                 };
                 // v1993 — alle Ziele derselben Hauptversion prüfen (behobene Anwendungsversion, neueste Version, gleicher Tag), das beste nehmen
                 const neuere = komp ? await neuereFuer(komp.image) : undefined;
@@ -8522,6 +8534,22 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                     continue;
                   }
                 }
+                // v1994 — Versionssprung ohne Modell (Owner 02.12., Realfall mongodb „latest“): laufende und Ziel-Version aus den Metadaten
+                const ist = await laufendeVersion();
+                const sprung = versionsSprung(ist?.version, ziel?.version?.version);
+                const versionen = ist || ziel?.version ? versionsZeile(ist, ziel?.version) : undefined;
+                // vom Owner beauftragt: „Migration planen“, oder „Change vorschlagen“ bei einer neuen Hauptversion (seit v1993)
+                const migration = !!opt.migration || (!!opt.erzwingen && (hauptsprung || sprung === 'hauptversion'));
+                if (sprung === 'hauptversion' && !migration && komp) {
+                  // automatisch nie (wie v1993): keine Planungsrunde verbrauchen, sondern sichtbar machen und dem Owner die Entscheidung geben
+                  const behebt = ziel && !ziel.fehler ? `behebt ${ziel.relevant - ziel.bleiben.length} von ${ziel.relevant}` : 'Wirkung unbekannt';
+                  nurHauptversion.push(`${k.host}/${k.name} → ${ziel!.ref} (${ist!.version} → ${ziel!.version!.version}, ${behebt})`);
+                  await standSetzen(k.schluessel, { art: 'nur_hauptversion', text: `Ziel ${ziel!.ref} ist eine neue Hauptversion (${ist!.version} → ${ziel!.version!.version}, ${behebt} Lücken) — nie automatisch; „Migration planen“, wenn gewollt.` });
+                  continue;
+                }
+                // v1994 — vom Owner gewählter Lösungsweg einer früheren Ablehnung (Index in den gespeicherten Wegen)
+                const wegText = opt.weg !== undefined ? (await standLesen(k.schluessel))?.wege?.[opt.weg] : undefined;
+                if (opt.weg !== undefined && !wegText) { fehler.push(`${k.host}/${k.name}: gewählter Weg ${opt.weg + 1} nicht mehr gespeichert`); continue; }
                 const zt = hauptsprung
                   ? `Neue Hauptversion, vom Owner ausdrücklich angefordert — Release Notes auf Daten- und Konfigurationsmigration prüfen, Sicherung vorher. ${zielText(ziel)}`
                   : zielText(ziel);
@@ -8535,12 +8563,20 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 try {
                   const vorher = new Set((await itsmI3.listChangeRequests(o, { limit: 500 })).map(c => c.id));
                   const image = komponenten.find(c => c.host === k.host && c.name === k.name)?.image;
-                  const antwort = await this.fortsetzungImOwnerChat(planungsAuftrag(k, image, zt), { id: `schwachstellen-plan-${k.name}`, platform: 'api', chatId, userId: o, unbeaufsichtigt: true, allowedSkills: ['infrastruktur', 'fernzugriff'] });
+                  const zusatz = { ...(versionen ? { versionen } : {}), ...(migration ? { migration: true } : {}), ...(wegText ? { weg: wegText } : {}) };
+                  const antwort = await this.fortsetzungImOwnerChat(planungsAuftrag(k, image, zt, zusatz), { id: `schwachstellen-plan-${k.name}`, platform: 'api', chatId, userId: o, unbeaufsichtigt: true, allowedSkills: ['infrastruktur', 'fernzugriff'] });
                   // ohne Antwort (Modell-/Zustellfehler) gilt der Versuch als nicht gemacht: Sperre freigeben, nächster Lauf versucht es erneut
                   if (!antwort) { await freigeben(); fehler.push(`${k.host}/${k.name}: keine Antwort der Planungsrunde`); continue; }
                   const cid = neuerChange(k, probs.find(p => p.id === k.problemId)?.affectedAssetIds ?? [], vorher, await itsmI3.listChangeRequests(o, { limit: 500 }));
                   if (cid) { await prA2.linkChangeRequest(o, k.problemId, cid); geplant.push(`${k.host}/${k.name} → ${cid.slice(0, 8)}`); await standSetzen(k.schluessel, { art: 'geplant', text: `Change ${cid.slice(0, 8)} zur Freigabe` }); }
-                  else { ohneChange.push(`${k.host}/${k.name}`); const g = grundAusAntwort(await letzteAntwort()); lageOhneChange.push({ name: `${k.host}/${k.name}`, ...(g ? { grund: g } : {}) }); await standSetzen(k.schluessel, { art: 'ohne_change', text: g ?? 'Planungsrunde ohne Change' }); }
+                  else {
+                    // v1994 — Owner 02.12.: Grund, Geprüftes und beauftragbare Wege speichern (Lage, Detail, „Weg planen“)
+                    ohneChange.push(`${k.host}/${k.name}`);
+                    const a = ablehnungAusAntwort(await letzteAntwort());
+                    const grund = a?.grund ?? 'Planungsrunde ohne Change (keine Antwort gespeichert)';
+                    lageOhneChange.push({ name: `${k.host}/${k.name}`, grund, ...(a?.wege.length ? { wege: a.wege } : {}) });
+                    await standSetzen(k.schluessel, { art: 'ohne_change', text: grund, ...(a?.geprueft ? { geprueft: a.geprueft } : {}), ...(a?.wege.length ? { wege: a.wege } : {}) });
+                  }
                 } catch (err) { await freigeben(); fehler.push(`${k.host}/${k.name}: ${(err as Error).message.slice(0, 160)}`); }
               }
               // v1987 — Hosts mit offenen Sicherheitsupdates (Owner 30.11.): Proxmox-VMs automatisch, Hosts ohne Snapshot-Rückweg nur auf
@@ -8584,12 +8620,16 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               if (!opt.erzwingen) {
                 const haengend = await Promise.all(schonVersucht.map(async s => {
                   const st = await standLesen(s.startsWith('updates:') ? `host:${s.slice('updates:'.length)}` : s);
-                  return st?.art === 'ohne_change' ? { name: s.replace(/^sicherheit:/, '').replace(/^updates:/, '').replace(':', '/'), grund: st.text } : st ? undefined : { name: s.replace(/^sicherheit:/, '').replace(/^updates:/, '').replace(':', '/') };
+                  return st?.art === 'ohne_change' ? { name: s.replace(/^sicherheit:/, '').replace(/^updates:/, '').replace(':', '/'), grund: st.text, ...(st.wege?.length ? { wege: st.wege } : {}) } : st ? undefined : { name: s.replace(/^sicherheit:/, '').replace(/^updates:/, '').replace(':', '/') };
                 }));
-                const text = planungsLage({ ohneWirkung, ohneChange: [...lageOhneChange, ...haengend.filter((x): x is { name: string; grund?: string } => !!x)], nurAufAnforderung, tagesgrenze, nurHauptversion });
-                if (text && await this.claimDailySlot(`a2-lage:${new Date().toISOString().slice(0, 10)}`)) await this.meldeOhneModell(text).catch(() => undefined);
+                const text = planungsLage({ ohneWirkung, ohneChange: [...lageOhneChange, ...haengend.filter((x): x is { name: string; grund?: string; wege?: string[] } => !!x)], nurAufAnforderung, tagesgrenze, nurHauptversion });
+                if (text && await this.claimDailySlot(`a2-lage:${new Date().toISOString().slice(0, 10)}`)) {
+                  await this.meldeOhneModell(text).catch(() => undefined);
+                  // v1994 — Owner 02.12.: auch in der App (Infrastruktur-Faden, Push an die Owner-Geräte), nicht nur Telegram
+                  await this.meldeInFaden(PLANUNGS_FADEN, text).catch(() => undefined);
+                }
               }
-              return { kandidaten: kand.length + hostAnzahl, geplant, ohneChange, schonVersucht, ohneWirkung, fehler };
+              return { kandidaten: kand.length + hostAnzahl, geplant, ohneChange, schonVersucht, ohneWirkung, fehler, nurHauptversion };
             } finally { planungLaeuft = false; }
           };
           const schwachstellenLauf = async (grund: string): Promise<{ ok: boolean; zaehler: Record<string, number> }> => {
@@ -8676,7 +8716,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
           this.schwachstellenAnstoss = (grund) => { if (laeuft) return false; void schwachstellenLauf(grund).catch(err => this.logger.warn({ err, grund }, 'Schwachstellen-Lauf fehlgeschlagen')); return true; };
           // v1982 — „Change vorschlagen“: Komponente aus den gespeicherten Treffern, A2 nur für sie, Sperre des Tages aufgehoben; das Ergebnis
           // meldet Alfred ohne Modell (Planung dauert Minuten: Zielprüfung per Trivy, dann die Planungsrunde im Infrastruktur-Faden)
-          this.schwachstellenVorschlag = async (schluessel) => {
+          this.schwachstellenVorschlag = async (schluessel, art = {}) => {
             const o = ownerFz(); if (!o) return { gestartet: false, text: 'Kein Owner.' };
             if (laeuft || planungLaeuft) return { gestartet: false, text: 'Gerade läuft eine Prüfung oder Planung — bitte in ein paar Minuten noch einmal.' };
             const { SchwachstellenRepository } = await import('@alfred/storage');
@@ -8688,14 +8728,21 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             const istHost = k.art !== 'container';
             const komp = alsKomponente(k, await repo.treffer(o, { komponente: schluessel }));
             const name = istHost ? `${k.host} (Sicherheitsupdates)` : `${k.host}/${k.name}`;
-            void planeSchwachstellen(o, istHost ? [] : [komp], istHost ? { erzwingen: true, nurKomponenten: true, host: k.host } : { erzwingen: true, nurKomponenten: true }).then(async (e) => {
+            // v1994 — „Migration planen“ bzw. ein gewählter Weg einer früheren Ablehnung (nur Container)
+            if (istHost && (art.migration || art.weg !== undefined)) return { gestartet: false, text: 'Migration bzw. Weg planen gibt es nur für Container.' };
+            const was = art.migration ? 'Migration' : art.weg !== undefined ? `Weg ${art.weg + 1}` : 'Change-Vorschlag';
+            void planeSchwachstellen(o, istHost ? [] : [komp], istHost ? { erzwingen: true, nurKomponenten: true, host: k.host } : { erzwingen: true, nurKomponenten: true, ...(art.migration ? { migration: true } : {}), ...(art.weg !== undefined ? { weg: art.weg } : {}) }).then(async (e) => {
+              // v1994 — Owner 02.12.: ohne Change den gespeicherten Grund und die Wege nennen, nicht nur „Antwort im Faden“
+              const st = e?.ohneChange.length && !istHost ? await (async () => { try { const r = await skillStateRepo.get(o, 'a2', `stand:${schluessel}`); return r ? JSON.parse(r) as { text?: string; wege?: string[] } : undefined; } catch { return undefined; } })() : undefined;
               const text = !e ? `Change-Vorschlag ${name}: Planung lief schon — nichts gestartet.`
                 : e.geplant.length ? `🛡️ Change-Vorschlag ${name}: geplant (${e.geplant.join(', ')}) — Freigabe-Frage im Infrastruktur-Faden.`
                 : e.ohneWirkung.length ? `🛡️ Change-Vorschlag ${name}: kein Change — auch das neueste Image behebt die Lücken mit Handlungsbedarf nicht (${e.ohneWirkung.join(', ')}).`
                 : e.kandidaten === 0 ? `🛡️ Change-Vorschlag ${name}: kein Kandidat — kein offener Befund mit Handlungsbedarf, oder ein verknüpfter Change ist noch offen bzw. wurde abgelehnt/zurückgerollt.`
-                : e.ohneChange.length ? `🛡️ Change-Vorschlag ${name}: Planungsrunde lief, hat aber keinen Change angelegt — Antwort im Infrastruktur-Faden.`
-                : `🛡️ Change-Vorschlag ${name}: nicht geplant (${[...e.fehler, ...e.schonVersucht].join('; ').slice(0, 300) || 'ohne Grund'}).`;
+                : e.ohneChange.length ? `🛡️ ${was} ${name}: kein Change — ${st?.text ?? 'Grund siehe Infrastruktur-Faden'}${st?.wege?.length ? `\nMögliche Wege (bei der Komponente beauftragen):\n${st.wege.map((w, i) => `${i + 1}. ${w}`).join('\n')}` : ''}`
+                : e.nurHauptversion?.length ? `🛡️ ${was} ${name}: neue Hauptversion (${e.nurHauptversion.join('; ')}) — „Migration planen“ bei der Komponente, wenn gewollt.`
+                : `🛡️ ${was} ${name}: nicht geplant (${[...e.fehler, ...e.schonVersucht].join('; ').slice(0, 300) || 'ohne Grund'}).`;
               await this.meldeOhneModell(text).catch(() => undefined);
+              await this.meldeInFaden((await import('./infrastruktur/schwachstellen/planung.js')).PLANUNGS_FADEN, text).catch(() => undefined);
             }).catch(err => this.logger.warn({ err: (err as Error).message, schluessel }, 'Change-Vorschlag Schwachstellen fehlgeschlagen'));
             return { gestartet: true, text: 'Planung gestartet — dauert einige Minuten; das Ergebnis meldet Alfred im Chat, ein Change erscheint unter Changes.' };
           };
@@ -18321,7 +18368,15 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
         const r = await this.schwachstellenVorschlag(k.schluessel);
         return { ok: r.gestartet, text: r.text };
       }
-      return { ok: false, text: 'aktion: akzeptieren | aufheben | change_vorschlagen' };
+      // v1994 — Owner 02.12.: Versions-/Migrationssprung ausdrücklich beauftragen bzw. einen der von Alfred genannten Wege wählen
+      if (aktion === 'migration_planen' || aktion === 'weg_planen') {
+        if (!this.schwachstellenVorschlag) return { ok: false, text: 'Schwachstellen-Planung ist nicht eingerichtet.' };
+        const weg = aktion === 'weg_planen' ? Number(b.weg) : undefined;
+        if (weg !== undefined && !(Number.isInteger(weg) && weg >= 0 && weg < 3)) return { ok: false, text: 'weg: 0, 1 oder 2' };
+        const r = await this.schwachstellenVorschlag(k.schluessel, aktion === 'migration_planen' ? { migration: true } : { weg: weg! });
+        return { ok: r.gestartet, text: r.text };
+      }
+      return { ok: false, text: 'aktion: akzeptieren | aufheben | change_vorschlagen | migration_planen | weg_planen' };
     };
     const sicherheitDetail = async (id: string) => {
       const { detail } = await import('./infrastruktur/schwachstellen/ansicht.js');
