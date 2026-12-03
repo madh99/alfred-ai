@@ -11,6 +11,7 @@
  */
 import { createHash } from 'node:crypto';
 import { handlungsbedarf, type Komponente, type Treffer } from './bewertung.js';
+import { laufzeitAnweisung } from './laufzeit.js';
 
 /** Owner 25.10.: Aufträge an Alfred nur im sichtbaren Faden — dort laufen auch die automatischen Planungsrunden */
 export const PLANUNGS_FADEN = 'infra-cf82f3f2';
@@ -221,7 +222,11 @@ export function versionsZeile(ist?: { version: string; quelle: string }, ziel?: 
 }
 
 /** v1994 — Zusatz zum Auftrag: vom Owner beauftragte Migration bzw. ein gewählter Lösungsweg einer früheren Ablehnung; v1996 Werkzeuge am Host */
-export interface AuftragZusatz { versionen?: string; migration?: boolean; weg?: string; werkzeug?: string; releaseNotes?: string }
+export interface AuftragZusatz {
+  versionen?: string; migration?: boolean; weg?: string; werkzeug?: string; releaseNotes?: string;
+  /** v1998 — Laufzeit-Abweichungen des laufenden Containers vom Image (nur Namen, Baustein docker.laufzeit_abweichung) */
+  laufzeit?: string;
+}
 
 /**
  * v1996 — Realfall 02.12. fc5d3a95 (Portainer dockerhost): geplant war „compose up --pull never“, dockerhost hat Compose 2.5.0 ohne
@@ -251,6 +256,7 @@ export function planungsAuftrag(k: PlanKandidat, image?: string, ziel?: string, 
     ...(zusatz.versionen ? [datum(zusatz.versionen, 300)] : []),
     ...(zusatz.werkzeug ? [datum(zusatz.werkzeug, 1200)] : []),
     ...(zusatz.releaseNotes ? [datum(zusatz.releaseNotes, 7000)] : []),
+    ...(zusatz.laufzeit ? [datum(zusatz.laufzeit, 1500)] : []),
     ...(zusatz.weg ? [`Vom Owner gewählter Lösungsweg (aus einer früheren Planungsrunde): ${datum(zusatz.weg, 400)}`] : []),
     `DATEN>>>`,
     ...(zusatz.migration ? [
@@ -265,6 +271,8 @@ export function planungsAuftrag(k: PlanKandidat, image?: string, ziel?: string, 
     ...(zusatz.weg ? [`- plane genau den vom Owner gewählten Lösungsweg aus dem Datenblock;`] : []),
     `- zuerst den Ist-Stand lesen (Compose-Datei, Tag, Volumes, Healthcheck); die Zielprüfung im Datenblock belegt das Ziel-Image — im Change mit diesem Digest festlegen (pull per Digest, Compose-Image auf Tag@Digest), damit genau das geprüfte Image läuft;`,
     `- Sicherung bzw. Snapshot-Rückweg und Abnahme über das Prüfprofil (fehlt eines: pruefprofil_vorschlagen);`,
+    // v1998 — Owner 03.12. (Realfall LiveKit ff1e67b1: Abbruch LK_UNEXPECTED_RUNTIME_OVERRIDES) — Übernahme der Laufzeit ohne Werte
+    ...(zusatz.laufzeit ? laufzeitAnweisung(k.name) : []),
     // v1997 — Owner 03.12.: Release Notes holt Alfred selbst (Realfall LiveKit/Home Assistant: Owner-Schritt „Release Notes prüfen“)
     ...(zusatz.releaseNotes && !/^Release Notes \(vom Server geholt\): nicht verfügbar/.test(zusatz.releaseNotes)
       ? [`- die Release Notes stehen im Datenblock (vom Server geholt): werte sie SELBST aus und plane nötige Vorarbeit, Konfigurationsanpassungen und Prüfungen ein; KEIN Owner-Schritt „Release Notes prüfen“ — ein Owner-Schritt nur für eine konkret benannte Entscheidung, die du aus den Notes nicht treffen kannst;`]
@@ -275,7 +283,7 @@ export function planungsAuftrag(k: PlanKandidat, image?: string, ziel?: string, 
     // v1987 — Realfall 30.11. 10:01: Portainer („behebt 16 von 17“) und Jellyseerr („4 von 21“) wurden abgelehnt, weil das Ziel nicht ALLE behebt
     `Eine Teilbehebung ist gewollt: behebt das geprüfte Ziel mindestens eine der relevanten Lücken, plane den Change — die verbleibenden bleiben als Befund stehen und werden mit dem nächsten Image behoben. Unvollständigkeit allein ist KEIN Grund, nichts zu planen.`,
     // v1994 — Owner 02.12. (Realfall mongodb): nicht aufgeben, wenn etwas unbekannt ist — zuerst selbst nachsehen
-    `Fehlt dir eine Angabe (laufende Version, Datenpfade, Konfiguration, Abhängigkeiten), ermittle sie ZUERST lesend mit fernzugriff, bevor du ablehnst: docker inspect (Config.Env, Labels, Mounts, HostConfig), die Programmversion im Container (z. B. „docker exec mongodb mongod --version“, „postgres --version“, „mysqld --version“), Compose-Labels com.docker.compose.* bzw. die Compose-Datei, das CMDB-Asset; bei Datenbanken die Daten- bzw. Feature-Version. „Nicht verifizierbar“ ist erst ein Grund, wenn diese Quellen nichts liefern.`,
+    `Fehlt dir eine Angabe (laufende Version, Datenpfade, Konfiguration, Abhängigkeiten), ermittle sie ZUERST lesend mit fernzugriff, bevor du ablehnst: docker inspect --format mit den Feldern der Leseliste (Compose-Labels, Mounts, HostConfig; Umgebungsvariablen stehen nur als Namen im Datenblock, ihre Werte nie lesen), die Programmversion im Container (z. B. „docker exec mongodb mongod --version“, „postgres --version“, „mysqld --version“), Compose-Labels com.docker.compose.* bzw. die Compose-Datei, das CMDB-Asset; bei Datenbanken die Daten- bzw. Feature-Version. „Nicht verifizierbar“ ist erst ein Grund, wenn diese Quellen nichts liefern.`,
     zusatz.migration
       ? `Kannst du trotzdem keinen Change planen, plane nichts und antworte am Ende in diesen Zeilen:`
       : `Gibt es keinen sinnvollen Change (kein neueres Image, Ziel nicht abrufbar, Hauptversionssprung mit Datenmigration, Daten gehören dem Owner), plane nichts und antworte am Ende in diesen Zeilen:`,

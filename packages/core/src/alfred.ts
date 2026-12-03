@@ -7292,6 +7292,8 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
         }));
         this.logger.info('I8d SQL-Server-Skill registriert');
         // I8e — SQL Server 2025 auf Linux über registrierte Bash-Bausteine (nur in Changes außer status); Kennwörter erzeugt der Skill im Tresor
+        // v1998 — Lese-Baustein Laufzeit-Abweichung (Schwachstellen-Planung); vor der ersten Baustein-Verwendung registrieren
+        await import('./infrastruktur/schwachstellen/laufzeit-baustein.js');
         const { LinuxSqlSkill } = await import('./infrastruktur/linux-sql-skill.js');
         skillRegistry.register(new LinuxSqlSkill({
           skript: (zugang, baustein, parameter, eingabe, timeoutMs, zweck) => { if (!this.fernzugriffRef) throw new Error('Fernzugriff nicht verfügbar'); return this.fernzugriffRef.linuxSkript(zugang, baustein, parameter, eingabe, timeoutMs, zweck); },
@@ -8458,6 +8460,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               const { trivyArgumente, leseTrivy, imageVersion } = await import('./infrastruktur/schwachstellen/trivy.js');
               const { versionsSprung, versionsZeile, ablehnungAusAntwort, werkzeugZeile } = await import('./infrastruktur/schwachstellen/planung.js');
               const { imageQuelle, quellRepo, holeReleaseNotes, releaseNotesZeile } = await import('./infrastruktur/schwachstellen/release-notes.js');
+              const { LAUFZEIT_BAUSTEIN, containerGueltig, leseLaufzeit, laufzeitZeile } = await import('./infrastruktur/schwachstellen/laufzeit.js');
               const ghAbruf = async (url: string, init?: { headers?: Record<string, string> }) => { const x = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(30_000) }); return { ok: x.ok, status: x.status, json: () => x.json(), text: () => x.text() }; }; // v1708 — keine Weiterleitung (SSRF)
               const { execFile } = await import('node:child_process');
               const trivyScan = (ref: string) => new Promise<string>((ok, nein) => execFile('docker', trivyArgumente(ref), { timeout: 20 * 60_000, maxBuffer: 256 * 1024 * 1024 },
@@ -8588,7 +8591,19 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                     try { releaseNotes = releaseNotesZeile(await holeReleaseNotes(ghAbruf, rnRepo, ist?.version, ziel.version.version)); }
                     catch (err) { releaseNotes = releaseNotesZeile({ repo: rnRepo, releases: [], fehlt: `GitHub-Releases von ${rnRepo}: ${(err as Error).message.slice(0, 120)}` }); }
                   }
-                  const zusatz = { ...(versionen ? { versionen } : {}), ...(migration ? { migration: true } : {}), ...(wegText ? { weg: wegText } : {}), ...(werkzeug ? { werkzeug } : {}), ...(releaseNotes ? { releaseNotes } : {}) };
+                  // v1998 — Owner 03.12. (Realfall LiveKit ff1e67b1): Laufzeit-Abweichungen des laufenden Containers vom Image, nur Namen,
+                  // über den festen Linux-Baustein (Config.Env steht bewusst nicht auf der Leseliste); nicht lesbar → genannt, nie still
+                  let laufzeit: string | undefined;
+                  if (komp?.art === 'container' && containerGueltig(k.name)) {
+                    try {
+                      if (!this.fernzugriffRef) throw new Error('Fernzugriff nicht verfügbar');
+                      const r = await this.fernzugriffRef.linuxSkript(k.host, LAUFZEIT_BAUSTEIN, { container: k.name }, undefined, 90_000, 'A2 Laufzeit-Abweichung');
+                      const l = r.code === 0 ? leseLaufzeit(r.stdout) : undefined;
+                      const letzte = [r.stdout, r.stderr].join(' ').trim().split(/\s*[\r\n]+\s*/).pop()?.replace(/[^\w .:-]/g, '').slice(0, 60);
+                      laufzeit = laufzeitZeile(k.name, l ?? { fehlt: r.code === 0 ? 'Ausgabe nicht lesbar' : `Exit ${r.code}${letzte ? ` (${letzte})` : ''}` });
+                    } catch (err) { laufzeit = laufzeitZeile(k.name, { fehlt: (err as Error).message.replace(/[^\w .:äöüÄÖÜß-]/g, '').slice(0, 120) }); }
+                  }
+                  const zusatz = { ...(versionen ? { versionen } : {}), ...(migration ? { migration: true } : {}), ...(wegText ? { weg: wegText } : {}), ...(werkzeug ? { werkzeug } : {}), ...(releaseNotes ? { releaseNotes } : {}), ...(laufzeit ? { laufzeit } : {}) };
                   const antwort = await this.fortsetzungImOwnerChat(planungsAuftrag(k, image, zt, zusatz), { id: `schwachstellen-plan-${k.name}`, platform: 'api', chatId, userId: o, unbeaufsichtigt: true, allowedSkills: ['infrastruktur', 'fernzugriff'] });
                   // ohne Antwort (Modell-/Zustellfehler) gilt der Versuch als nicht gemacht: Sperre freigeben, nächster Lauf versucht es erneut
                   if (!antwort) { await freigeben(); fehler.push(`${k.host}/${k.name}: keine Antwort der Planungsrunde`); continue; }
