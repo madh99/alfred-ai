@@ -221,7 +221,7 @@ export function versionsZeile(ist?: { version: string; quelle: string }, ziel?: 
 }
 
 /** v1994 — Zusatz zum Auftrag: vom Owner beauftragte Migration bzw. ein gewählter Lösungsweg einer früheren Ablehnung; v1996 Werkzeuge am Host */
-export interface AuftragZusatz { versionen?: string; migration?: boolean; weg?: string; werkzeug?: string }
+export interface AuftragZusatz { versionen?: string; migration?: boolean; weg?: string; werkzeug?: string; releaseNotes?: string }
 
 /**
  * v1996 — Realfall 02.12. fc5d3a95 (Portainer dockerhost): geplant war „compose up --pull never“, dockerhost hat Compose 2.5.0 ohne
@@ -250,6 +250,7 @@ export function planungsAuftrag(k: PlanKandidat, image?: string, ziel?: string, 
     ...(ziel ? [datum(ziel, 500)] : []),
     ...(zusatz.versionen ? [datum(zusatz.versionen, 300)] : []),
     ...(zusatz.werkzeug ? [datum(zusatz.werkzeug, 1200)] : []),
+    ...(zusatz.releaseNotes ? [datum(zusatz.releaseNotes, 7000)] : []),
     ...(zusatz.weg ? [`Vom Owner gewählter Lösungsweg (aus einer früheren Planungsrunde): ${datum(zusatz.weg, 400)}`] : []),
     `DATEN>>>`,
     ...(zusatz.migration ? [
@@ -264,6 +265,10 @@ export function planungsAuftrag(k: PlanKandidat, image?: string, ziel?: string, 
     ...(zusatz.weg ? [`- plane genau den vom Owner gewählten Lösungsweg aus dem Datenblock;`] : []),
     `- zuerst den Ist-Stand lesen (Compose-Datei, Tag, Volumes, Healthcheck); die Zielprüfung im Datenblock belegt das Ziel-Image — im Change mit diesem Digest festlegen (pull per Digest, Compose-Image auf Tag@Digest), damit genau das geprüfte Image läuft;`,
     `- Sicherung bzw. Snapshot-Rückweg und Abnahme über das Prüfprofil (fehlt eines: pruefprofil_vorschlagen);`,
+    // v1997 — Owner 03.12.: Release Notes holt Alfred selbst (Realfall LiveKit/Home Assistant: Owner-Schritt „Release Notes prüfen“)
+    ...(zusatz.releaseNotes && !/^Release Notes \(vom Server geholt\): nicht verfügbar/.test(zusatz.releaseNotes)
+      ? [`- die Release Notes stehen im Datenblock (vom Server geholt): werte sie SELBST aus und plane nötige Vorarbeit, Konfigurationsanpassungen und Prüfungen ein; KEIN Owner-Schritt „Release Notes prüfen“ — ein Owner-Schritt nur für eine konkret benannte Entscheidung, die du aus den Notes nicht treffen kannst;`]
+      : [`- Release Notes: liegen nicht vor (siehe Datenblock) — ein Owner-Schritt dafür ist erlaubt, nenne dann genau die zu prüfenden Punkte und Versionen;`]),
     `- betroffen = das CMDB-Asset des Containers bzw. seines Hosts;`,
     `- der Titel beginnt mit „${planungsMarke(k.problemId)} – “;`,
     `- danach freigabe_anfragen; schickt die Gegenprüfung den Change in den Entwurf, jeden Befund mit change_aendern (antworten) beantworten und erneut freigabe_anfragen. Nichts ausführen.`,
@@ -349,7 +354,7 @@ export function zielReferenzen(image: string | undefined, anwendungsZiel?: strin
   return [`${ohneDigest}:latest`];
 }
 
-export interface Zielpruefung { ref: string; digest?: string; relevant: number; bleiben: string[]; fehler?: string; version?: { version: string; quelle: string } }
+export interface Zielpruefung { ref: string; digest?: string; relevant: number; bleiben: string[]; fehler?: string; version?: { version: string; quelle: string }; quelle?: string }
 
 /** Welche der handlungsrelevanten Basis-Lücken (CVE-IDs) im Ziel-Image noch vorkommen */
 export function zielVergleich(aktuell: Treffer[], ziel: Array<{ id: string }>, ref: string, digest?: string): Zielpruefung {

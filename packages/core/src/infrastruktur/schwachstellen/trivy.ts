@@ -48,6 +48,8 @@ export function leseTrivy(json: string, ref?: string): { treffer: TrivyTreffer[]
 }
 
 /** Werkzeug-Versionen im Image, die nichts über die Anwendung sagen (Basis-Images setzen sie für Laufzeit und Hilfsprogramme) */
+/** v1997 — Basis-Betriebssysteme, deren OCI-Labels in abgeleitete Images vererbt werden */
+const BASIS_OS = /^(ubuntu|debian|alpine|centos|rockylinux|almalinux|fedora|oraclelinux|redhat|ubi\d*|busybox|amazonlinux)$/;
 const WERKZEUG_VERSION = /^(GOSU|TINI|NODE|NPM|YARN|PYTHON|PIP|PYTHON_PIP|PYTHON_SETUPTOOLS|PYTHON_GET_PIP|JAVA|JDK|JRE|GOLANG|GO|RUBY|RUBYGEMS|BUNDLER|PHP|COMPOSER|DOTNET|ASPNET|ASPNETCORE|S6_OVERLAY|S6|ALPINE|DEBIAN|UBUNTU|JSYAML|SU_EXEC|DUMB_INIT|NGINX_NJS|PKG_RELEASE|DYNPKG_RELEASE)$/;
 
 /**
@@ -61,13 +63,19 @@ export function imageVersion(json: string | Record<string, unknown>, ref?: strin
   try { j = typeof json === 'string' ? JSON.parse(json) : json; } catch { return undefined; }
   const cfg = j.Metadata?.ImageConfig?.config ?? {};
   const istVersion = (v: unknown): v is string => typeof v === 'string' && /^v?\d+(\.\d+)+([-+.][\w.+-]*)?$/.test(v.trim()) && v.length <= 64;
-  const label = cfg.Labels?.['org.opencontainers.image.version'];
-  if (istVersion(label)) return { version: label.trim(), quelle: 'Label org.opencontainers.image.version' };
   const env = (cfg.Env ?? []).map(e => /^([A-Z][A-Z0-9_]*)_VERSION=(.+)$/.exec(e)).filter((m): m is RegExpExecArray => !!m && istVersion(m[2]))
     .map(m => ({ name: m[1]!, wert: m[2]!.trim() })).filter(e => !WERKZEUG_VERSION.test(e.name));
   const repo = ref ? repoVon(ref).split('/').pop()!.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
   const passt = (n: string) => { const x = n.replace(/_/g, ''); return !!repo && x.length >= 2 && (repo.startsWith(x) || x.startsWith(repo) || (repo === 'POSTGRES' && x === 'PG')); };
-  const treffer = env.find(e => passt(e.name)) ?? (env.length === 1 ? env[0] : undefined);
+  // v1997 — Realfall 03.12. mongo:latest: das OCI-Label stammt vom Basis-Image (ref.name ubuntu, version 22.04 → 26.04) und verdrängte
+  // MONGO_VERSION. Die zum Repository passende ENV gewinnt; ein Label des Basis-Betriebssystems zählt nicht als Anwendungsversion.
+  const eigene = env.find(e => passt(e.name));
+  if (eigene) return { version: eigene.wert, quelle: `ENV ${eigene.name}_VERSION` };
+  const label = cfg.Labels?.['org.opencontainers.image.version'];
+  const basis = (cfg.Labels?.['org.opencontainers.image.ref.name'] ?? '').toLowerCase();
+  const vomBasisOs = BASIS_OS.test(basis) && !BASIS_OS.test(repo.toLowerCase());
+  if (istVersion(label) && !vomBasisOs) return { version: label.trim(), quelle: 'Label org.opencontainers.image.version' };
+  const treffer = env.length === 1 ? env[0] : undefined;
   return treffer ? { version: treffer.wert, quelle: `ENV ${treffer.name}_VERSION` } : undefined;
 }
 

@@ -333,6 +333,13 @@ describe('v1994 Anwendungsversion aus den Image-Metadaten (Realfall 02.12. mongo
     expect(imageVersion(meta({ 'org.opencontainers.image.version': '2.45.4' }, ['FOO_VERSION=1.0']), 'portainer/portainer-ce:latest')).toEqual({ version: '2.45.4', quelle: 'Label org.opencontainers.image.version' });
     expect(imageVersion(meta({ 'org.opencontainers.image.version': 'latest' }, ['NODE_VERSION=22.1.0']), 'x/app:latest')).toBeUndefined();
   });
+  it('v1997 Realfall 03.12.: Basis-Image-Label (ubuntu 22.04) verdrängt MONGO_VERSION nicht', () => {
+    const l = { 'org.opencontainers.image.ref.name': 'ubuntu', 'org.opencontainers.image.version': '22.04' };
+    expect(imageVersion(meta(l, ['GOSU_VERSION=1.17', 'MONGO_VERSION=7.0.12']), 'mongo:latest')).toEqual({ version: '7.0.12', quelle: 'ENV MONGO_VERSION' });
+    expect(imageVersion(meta(l, ['NODE_VERSION=22.1.0']), 'x/app:latest')).toBeUndefined();
+    expect(imageVersion(meta(l, []), 'ubuntu:22.04')).toEqual({ version: '22.04', quelle: 'Label org.opencontainers.image.version' });
+    expect(imageVersion(meta({ 'org.opencontainers.image.version': '2.45.4' }, ['PORTAINER_VERSION=2.45.4']), 'portainer/portainer-ce:latest')).toEqual({ version: '2.45.4', quelle: 'ENV PORTAINER_VERSION' });
+  });
   it('mehrdeutig oder kaputt → keine Version', () => {
     expect(imageVersion(meta(null, ['A_VERSION=1.0', 'B_VERSION=2.0']), 'x/app:latest')).toBeUndefined();
     expect(imageVersion('kein json', 'x')).toBeUndefined();

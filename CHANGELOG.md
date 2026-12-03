@@ -5,6 +5,14 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — Schwachstellen-Planung holt die Release Notes selbst (v1997)
+
+- **Release Notes ohne Owner-Schritt:** Bisher konnte die Planung die Release Notes im Lese-Käfig nicht erreichen und legte deshalb einen Owner-Schritt „Release Notes prüfen“ an (Realfall LiveKit und Home Assistant). Jetzt holt Alfred vor der Planung die GitHub-Releases zwischen laufender und Ziel-Version, ohne Modell und ohne Vorabversionen. Die wichtigen Zeilen (Breaking Changes, Migration, Entferntes, Hinweise) kommen in den Datenblock. Verweist ein Release auf eine eigene Release-Seite, wird auch deren Abschnitt zu inkompatiblen Änderungen gelesen, nur von freigegebenen Hosts (derzeit home-assistant.io). Die Planung wertet die Notes selbst aus. Einen Owner-Schritt dafür gibt es nur noch, wenn die Notes nicht abrufbar sind.
+
+### Fixed — Anwendungsversion nicht mehr aus dem Basis-Image (v1997)
+
+- **Versionserkennung:** Bei `mongo:latest` meldete die Planung „22.04 → 26.04“. Das OCI-Label `org.opencontainers.image.version` stammte vom Ubuntu-Basis-Image und verdrängte `MONGO_VERSION`. Jetzt gewinnt die zum Repository passende Umgebungsvariable. Ein Versions-Label des Basis-Betriebssystems (`org.opencontainers.image.ref.name` ubuntu, debian, alpine …) gilt nicht mehr als Anwendungsversion.
+
 ### Changed — Schwachstellen-Planung kennt die Compose-Version des Zielhosts (v1996)
 
 - **Werkzeuge im Datenblock:** Der Planungsauftrag enthält jetzt die Compose-Version des Zielhosts und die bekannten Optionen von `up`, `pull`, `config` und `down` aus dem Host-Bestand (nach einem Neustart aus der CMDB). Fehlt `compose up --pull`, steht das ausdrücklich dabei. Bisher erfuhr die Planung das erst über eine Ablehnung der Plan-Prüfung (Realfall Portainer auf dockerhost, Compose 2.5.0).

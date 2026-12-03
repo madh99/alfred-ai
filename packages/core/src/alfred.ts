@@ -8457,6 +8457,8 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               const { zielVersion } = await import('./infrastruktur/schwachstellen/bewertung.js');
               const { trivyArgumente, leseTrivy, imageVersion } = await import('./infrastruktur/schwachstellen/trivy.js');
               const { versionsSprung, versionsZeile, ablehnungAusAntwort, werkzeugZeile } = await import('./infrastruktur/schwachstellen/planung.js');
+              const { imageQuelle, quellRepo, holeReleaseNotes, releaseNotesZeile } = await import('./infrastruktur/schwachstellen/release-notes.js');
+              const ghAbruf = async (url: string, init?: { headers?: Record<string, string> }) => { const x = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(30_000) }); return { ok: x.ok, status: x.status, json: () => x.json(), text: () => x.text() }; }; // v1708 — keine Weiterleitung (SSRF)
               const { execFile } = await import('node:child_process');
               const trivyScan = (ref: string) => new Promise<string>((ok, nein) => execFile('docker', trivyArgumente(ref), { timeout: 20 * 60_000, maxBuffer: 256 * 1024 * 1024 },
                 (err, out, fehl) => (err ? nein(new Error(String(fehl || err.message).trim().split(/\r?\n/).slice(-1)[0]!.slice(0, 200))) : ok(out))));
@@ -8497,8 +8499,8 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 const komp = komponenten.find(c => c.host === k.host && c.name === k.name);
                 const scan = async (ref: string): Promise<import('./infrastruktur/schwachstellen/planung.js').Zielpruefung> => {
                   try {
-                    const roh = await trivyScan(ref); const t = leseTrivy(roh, ref); const v = imageVersion(roh, ref);
-                    return { ...zielVergleich(komp!.treffer, t.treffer, ref, t.digest), ...(v ? { version: v } : {}) };
+                    const roh = await trivyScan(ref); const t = leseTrivy(roh, ref); const v = imageVersion(roh, ref); const q = imageQuelle(roh);
+                    return { ...zielVergleich(komp!.treffer, t.treffer, ref, t.digest), ...(v ? { version: v } : {}), ...(q ? { quelle: q } : {}) };
                   } catch (err) { return { ref, relevant: 0, bleiben: [], fehler: (err as Error).message }; }
                 };
                 // v1994 — laufende Version ohne Modell (Owner 02.12., Realfall mongodb): Anwendungs-Erhebung, sonst Metadaten des laufenden Images
@@ -8579,7 +8581,14 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                     } catch { /* ohne CMDB-Angaben keine Werkzeugzeile */ }
                   }
                   const werkzeug = werkzeugZeile(k.host, compose);
-                  const zusatz = { ...(versionen ? { versionen } : {}), ...(migration ? { migration: true } : {}), ...(wegText ? { weg: wegText } : {}), ...(werkzeug ? { werkzeug } : {}) };
+                  // v1997 — Release Notes ohne Modell aus den GitHub-Releases (laufend → Ziel), damit die Planung sie selbst auswertet
+                  const rnRepo = quellRepo(komp?.image, ziel?.quelle);
+                  let releaseNotes: string | undefined;
+                  if (rnRepo && ziel?.version?.version) {
+                    try { releaseNotes = releaseNotesZeile(await holeReleaseNotes(ghAbruf, rnRepo, ist?.version, ziel.version.version)); }
+                    catch (err) { releaseNotes = releaseNotesZeile({ repo: rnRepo, releases: [], fehlt: `GitHub-Releases von ${rnRepo}: ${(err as Error).message.slice(0, 120)}` }); }
+                  }
+                  const zusatz = { ...(versionen ? { versionen } : {}), ...(migration ? { migration: true } : {}), ...(wegText ? { weg: wegText } : {}), ...(werkzeug ? { werkzeug } : {}), ...(releaseNotes ? { releaseNotes } : {}) };
                   const antwort = await this.fortsetzungImOwnerChat(planungsAuftrag(k, image, zt, zusatz), { id: `schwachstellen-plan-${k.name}`, platform: 'api', chatId, userId: o, unbeaufsichtigt: true, allowedSkills: ['infrastruktur', 'fernzugriff'] });
                   // ohne Antwort (Modell-/Zustellfehler) gilt der Versuch als nicht gemacht: Sperre freigeben, nächster Lauf versucht es erneut
                   if (!antwort) { await freigeben(); fehler.push(`${k.host}/${k.name}: keine Antwort der Planungsrunde`); continue; }
