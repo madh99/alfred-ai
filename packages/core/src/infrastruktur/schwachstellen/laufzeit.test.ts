@@ -69,6 +69,10 @@ describe('v1998 Owner 03.12.: Laufzeit-Abweichungen ohne Werte (Realfall LiveKit
     expect(rest).toContain('als env_file einbinden');
     expect(rest).toContain("gleich 'matrix-element-call-livekit' 'NEUER_CONTAINER'");
     expect(rest).not.toContain('docker inspect (Config.Env');
+    // v2000 — Realfall 03.12. 22:38: „Werte NIE lesen“ widersprach dem vorgeschriebenen Skript → Ablehnung; die festen Befehle sind die Ausnahme
+    expect(rest).not.toMatch(/NIE lesen/);
+    expect(rest).toContain('vorgesehene, vom Owner freigegebene Ausnahme');
+    expect(rest).toContain('KEIN Ablehnungsgrund');
     const ohne = planungsAuftrag(k, 'livekit/livekit-server:v1.9.8', 'Ziel');
     expect(ohne).not.toContain('laufzeit.py');
   });

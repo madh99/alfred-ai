@@ -5,6 +5,10 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Widerspruch im Planungsauftrag zur Laufzeit-Übernahme (v2000)
+
+- **Klare Ausnahme für die festen Befehle:** Der Auftrag aus v1998 verlangte „Werte von Umgebungsvariablen NIE lesen“ und schrieb zugleich ein Skript vor, das sie am Host liest, um sie in die env-Datei zu übernehmen. Die Planung lehnte den LiveKit-Change deshalb ab. Jetzt heißt es: Werte gelangen nie zum Modell, in Plan, Compose-Datei, Ausgabe oder Protokoll. Die beiden festen Befehle sind die vorgesehene Ausnahme. Sie lesen nur am Host und legen die Werte root-only ab, so wie Docker sie dort ohnehin speichert. Sie gehören auch bei „keine Abweichung“ in den Plan und sind kein Ablehnungsgrund.
+
 ### Fixed — „Change vorschlagen“ nach einem zurückgerollten Change (v1999)
 
 - **Neuplanung auf Anforderung:** War der verknüpfte Change einer Komponente zurückgerollt, abgelehnt, gescheitert oder verworfen, übersprang die Schwachstellen-Planung sie, auch wenn der Owner die Planung ausdrücklich angestoßen hatte („Change vorschlagen“, „Migration planen“, „Weg planen“, Sicherheitsupdates eines Hosts). Die Meldung lautete dann „kein Kandidat“. Jetzt sperrt bei einem Anstoß durch den Owner nur noch ein offener verknüpfter Change. Die automatische Planung plant nach einem solchen Change weiterhin nicht von selbst neu. Realfall: Der LiveKit-Change war vor dem Umschalten zurückgerollt worden und ließ sich nicht neu planen.
