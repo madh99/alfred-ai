@@ -33,6 +33,13 @@ describe('Schwachstellen A2 — Planungskandidaten', () => {
       expect(planungsKandidaten(ein, [p('h', 'nur-krit', { linkedChangeRequestId: 'y', affectedAssetIds: [] })], [{ id: 'y', status, affectedAssetIds: [] }])).toEqual([]);
     }
     expect(planungsKandidaten(ein, [p('h', 'nur-krit', { linkedChangeRequestId: 'y' })], [{ id: 'y', status: 'completed', affectedAssetIds: ['a-nur-krit'] }])).toHaveLength(1);
+    // v1999 — Owner 03.12. (Realfall LiveKit ff1e67b1): vom Owner angestoßen sperrt nur ein noch offener verknüpfter Change
+    for (const status of ['cancelled', 'failed', 'rolled_back', 'rejected']) {
+      expect(planungsKandidaten(ein, [p('h', 'nur-krit', { linkedChangeRequestId: 'y', affectedAssetIds: [] })], [{ id: 'y', status, affectedAssetIds: [] }], true)).toHaveLength(1);
+    }
+    for (const status of ['draft', 'submitted', 'approved', 'in_progress']) {
+      expect(planungsKandidaten(ein, [p('h', 'nur-krit', { linkedChangeRequestId: 'y', affectedAssetIds: [] })], [{ id: 'y', status, affectedAssetIds: [] }], true)).toEqual([]);
+    }
     expect(planungsKandidaten(ein, [p('h', 'nur-krit', { linkedChangeRequestId: 'geloescht' })], [])).toHaveLength(1);
   });
   it('ohne Problem kein Kandidat', () => {
@@ -186,6 +193,8 @@ describe('v1987 Schwachstellen A2 — Hosts, Lage, Grund', () => {
   it('offener Change am Host-Asset oder verknüpfter offener Change → kein zweiter Plan', () => {
     expect(hostKandidaten([hp('pgsql')], [{ id: 'c', status: 'submitted', affectedAssetIds: ['a-pg'] }], info).planen).toEqual([]);
     expect(hostKandidaten([hp('pgsql', { linkedChangeRequestId: 'c' })], [{ id: 'c', status: 'rolled_back', affectedAssetIds: [] }], info).planen).toEqual([]);
+    expect(hostKandidaten([hp('pgsql', { linkedChangeRequestId: 'c' })], [{ id: 'c', status: 'rolled_back', affectedAssetIds: [] }], info, { angefordert: true }).planen).toHaveLength(1); // v1999
+    expect(hostKandidaten([hp('pgsql', { linkedChangeRequestId: 'c' })], [{ id: 'c', status: 'submitted', affectedAssetIds: [] }], info, { angefordert: true }).planen).toEqual([]);
     expect(hostKandidaten([hp('pgsql', { linkedChangeRequestId: 'c' })], [{ id: 'c', status: 'completed', affectedAssetIds: [] }], info).planen).toHaveLength(1);
   });
   it('Realfall 30.11.: fremder Ceph-Entwurf am Knoten-Asset — Knoten trotzdem „nur auf Anforderung“, je Host einmal; angefordert plant auch belegte VM', () => {

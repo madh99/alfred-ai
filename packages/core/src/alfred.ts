@@ -8454,7 +8454,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 const p = probs.find(x => x.id === v.problemId); if (p) p.linkedChangeRequestId = v.changeId;
                 nachverknuepft.push(`${v.problemId.slice(0, 8)} → ${v.changeId.slice(0, 8)}`);
               }
-              const kand = planungsKandidaten(komponenten, probs, crsA2);
+              const kand = planungsKandidaten(komponenten, probs, crsA2, !!opt.erzwingen);
               const { zielReferenzen, zielVergleich, zielOhneWirkung, zielText } = await import('./infrastruktur/schwachstellen/planung.js');
               const { zielVersion } = await import('./infrastruktur/schwachstellen/bewertung.js');
               const { trivyArgumente, leseTrivy, imageVersion } = await import('./infrastruktur/schwachstellen/trivy.js');
@@ -8777,7 +8777,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               const text = !e ? `Change-Vorschlag ${name}: Planung lief schon — nichts gestartet.`
                 : e.geplant.length ? `🛡️ Change-Vorschlag ${name}: geplant (${e.geplant.join(', ')}) — Freigabe-Frage im Infrastruktur-Faden.`
                 : e.ohneWirkung.length ? `🛡️ Change-Vorschlag ${name}: kein Change — auch das neueste Image behebt die Lücken mit Handlungsbedarf nicht (${e.ohneWirkung.join(', ')}).`
-                : e.kandidaten === 0 ? `🛡️ Change-Vorschlag ${name}: kein Kandidat — kein offener Befund mit Handlungsbedarf, oder ein verknüpfter Change ist noch offen bzw. wurde abgelehnt/zurückgerollt.`
+                : e.kandidaten === 0 ? `🛡️ Change-Vorschlag ${name}: kein Kandidat — kein offener Befund mit Handlungsbedarf, oder ein verknüpfter Change ist noch offen.`
                 : e.ohneChange.length ? `🛡️ ${was} ${name}: kein Change — ${st?.text ?? 'Grund siehe Infrastruktur-Faden'}${st?.wege?.length ? `\nMögliche Wege (bei der Komponente beauftragen):\n${st.wege.map((w, i) => `${i + 1}. ${w}`).join('\n')}` : ''}`
                 : e.nurHauptversion?.length ? `🛡️ ${was} ${name}: neue Hauptversion (${e.nurHauptversion.join('; ')}) — „Migration planen“ bei der Komponente, wenn gewollt.`
                 : `🛡️ ${was} ${name}: nicht geplant (${[...e.fehler, ...e.schonVersucht].join('; ').slice(0, 300) || 'ohne Grund'}).`;

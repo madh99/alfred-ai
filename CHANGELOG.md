@@ -5,6 +5,10 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — „Change vorschlagen“ nach einem zurückgerollten Change (v1999)
+
+- **Neuplanung auf Anforderung:** War der verknüpfte Change einer Komponente zurückgerollt, abgelehnt, gescheitert oder verworfen, übersprang die Schwachstellen-Planung sie, auch wenn der Owner die Planung ausdrücklich angestoßen hatte („Change vorschlagen“, „Migration planen“, „Weg planen“, Sicherheitsupdates eines Hosts). Die Meldung lautete dann „kein Kandidat“. Jetzt sperrt bei einem Anstoß durch den Owner nur noch ein offener verknüpfter Change. Die automatische Planung plant nach einem solchen Change weiterhin nicht von selbst neu. Realfall: Der LiveKit-Change war vor dem Umschalten zurückgerollt worden und ließ sich nicht neu planen.
+
 ### Changed — Schwachstellen-Planung übernimmt die Laufzeit-Einstellungen des laufenden Containers (v1998)
 
 - **Laufzeit-Abweichungen ohne Werte lesen:** Ein neuer fester Linux-Baustein (`docker.laufzeit_abweichung`, nur aus dem Kern aufrufbar) vergleicht den laufenden Container mit seinem Image. Er gibt nur Namen aus: Umgebungsvariablen, die im Container zusätzlich oder mit anderem Wert gesetzt sind, abweichende Felder (User, WorkingDir, StopSignal, StopTimeout mit harmlosem Wert; Healthcheck, Entrypoint, Cmd nur als Name) und gesetzte Host-Einstellungen. Die Werte der Umgebungsvariablen bleiben auf dem Host, denn `Config.Env` steht bewusst nicht auf der Leseliste. Das Ergebnis kommt in den Datenblock der Planung. Ist es nicht lesbar, steht das mit Grund im Datenblock. Realfall: Ein LiveKit-Change brach nach der Freigabe vor dem Umschalten mit `LK_UNEXPECTED_RUNTIME_OVERRIDES` ab, weil die Planung diese Einstellungen nicht kannte.

@@ -52,7 +52,7 @@ export interface PlanKandidat { schluessel: string; problemId: string; host: str
  * Kandidaten in Planungsreihenfolge. Übersprungen wird, was schon einen offenen Change hat (über ein gemeinsames Asset) oder einen
  * verknüpften Change, der nicht abgeschlossen ist. Ohne kritischen Kandidaten kommen die hohen nach der frühesten Erkennung (Frist) dran.
  */
-export function planungsKandidaten(komponenten: Komponente[], problems: PlanProblem[], changes: PlanChange[]): PlanKandidat[] {
+export function planungsKandidaten(komponenten: Komponente[], problems: PlanProblem[], changes: PlanChange[], vomOwner = false): PlanKandidat[] {
   const offen = changes.filter(c => OFFENE_CHANGE_STATUS.has(c.status));
   const status = new Map(changes.map(c => [c.id, c.status] as const));
   const belegt = new Set(offen.flatMap(c => c.affectedAssetIds));
@@ -65,7 +65,9 @@ export function planungsKandidaten(komponenten: Komponente[], problems: PlanProb
     // verknüpfter Change: offen → warten; abgelehnt, gescheitert, zurückgerollt → der Owner hat entschieden bzw. muss hinsehen, kein
     // neuer Plan von selbst; nur nach „completed“ mit weiter bestehendem Befund (oder gelöschtem Change) wird neu geplant
     const vs = p.linkedChangeRequestId ? status.get(p.linkedChangeRequestId) : undefined;
-    if (vs && vs !== 'completed') continue;
+    // v1999 — Owner 03.12. (Realfall LiveKit ff1e67b1, zurückgerollt): vom Owner angestoßen („Change vorschlagen“, „Migration planen“,
+    // „Weg planen“) sperrt nur ein noch OFFENER verknüpfter Change — der Owner hat hingesehen und will neu planen
+    if (vs && vs !== 'completed' && (!vomOwner || OFFENE_CHANGE_STATUS.has(vs))) continue;
     if (p.affectedAssetIds.some(a => belegt.has(a))) continue;
     // offener Change mit der Titelmarke dieses Problems (auch unverknüpft) → kein zweiter Plan
     if (offen.some(c => hatMarke(c.title, p.id))) continue;
@@ -116,7 +118,7 @@ export function hostKandidaten(problems: Array<PlanProblem & { erkannt?: string 
     if (!h || h.windows || h.schalterAn) continue;
     // eigener verknüpfter Change bzw. eigene Titelmarke offen → dieser Host ist schon in Arbeit
     const vs = p.linkedChangeRequestId ? status.get(p.linkedChangeRequestId) : undefined;
-    if (vs && vs !== 'completed') continue;
+    if (vs && vs !== 'completed' && (!opt.angefordert || OFFENE_CHANGE_STATUS.has(vs))) continue; // v1999 — wie planungsKandidaten
     if (offen.some(c => hatMarke(c.title, p.id))) continue;
     gesehen.add(zugang);
     const k = { zugang, problemId: p.id, befund: p.text, schluessel: p.schluessel };
