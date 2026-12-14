@@ -15,6 +15,8 @@ import { fensterAus, fensterStart, osUpdateSchritte } from './os-updates.js';
 import { winUpdateSchritte } from './windows-updates.js';
 import { winGrundlinieSchritte } from './windows-grundlinie.js';
 import { profilSchritte } from './pruefprofile.js';
+import { PLATZ_SCHAFFEN_BEFEHL } from './speicher.js';
+export { PLATZ_SCHAFFEN_BEFEHL };
 
 /** S1 (Spec 2026-10-27-standard-changes-eingangskontrolle §4.1) — Annahme einer Vorlage: lesende Prüfung, beim Anlegen UND als erster Schritt */
 export interface Annahme { id: string; text: string; pruefung: Pruefung }
@@ -344,6 +346,29 @@ export const VORLAGEN: Vorlage[] = [
           { titel: 'Unabhängige Kopie nach fs01', art: 'aktion', skill: 'windows_pki', aktion: 'ca_sicherung_kopieren', parameter: { ...quelle, satz: '{{schritt1.satz}}', ziel_zugang: kopie.zugang, ziel_ziel_ordner: kopie.ziel_ordner }, pruefung: status(kopie), rueckweg: { keiner: 'additive Kopie' }, zeitlimitS: 1800 },
           { titel: 'Aufbewahrung auf pkiiss01 (12 neueste + Erstsicherung)', art: 'aktion', skill: 'windows_pki', aktion: 'ca_sicherung_aufraeumen', parameter: { ...quelle, behalten: 12, schuetzen: geschuetzt }, pruefung: status(quelle), rueckweg: { keiner: 'gelöscht werden nur ältere geprüfte Sätze über der Aufbewahrung' }, zeitlimitS: 600 },
           { titel: 'Aufbewahrung auf fs01 (12 neueste + Erstsicherung)', art: 'aktion', skill: 'windows_pki', aktion: 'ca_sicherung_aufraeumen', parameter: { ...kopie, behalten: 12, schuetzen: geschuetzt }, pruefung: status(kopie), rueckweg: { keiner: 'gelöscht werden nur ältere geprüfte Sätze über der Aufbewahrung' }, zeitlimitS: 600 },
+        ] } };
+    },
+  },
+  // v2002 — Owner 14.12. (authProxy / 94 %, „warum wird keine Bereinigung vorgeschlagen?“): nur Ungenutztes und Caches
+  {
+    key: 'platz_schaffen', version: 1, titel: '(k) Platz schaffen (Linux)',
+    beschreibung: 'Bei einem Speicher-Befund (Dateisystem ab 85 %), nur Linux, höchstens 1× je Tag und Host: leert den Docker-Build-Cache (docker builder prune -f), entfernt Journal-Archive älter als 30 Tage (journalctl --vacuum-time=30d) und leert den Paket-Cache (apt-get clean). Nie: Docker-Images (auch ohne Tag — per Digest geladene können Rückweg eines Changes sein), Container, Volumes, Netze, Anwendungs-Logs, Sicherungen. Freier Platz vorher und nachher in der Ausgabe. Kein Rückweg nötig (nur Caches), kein Ausfall.',
+    parameter: { zugang: 'Fernzugang-Name' }, verfuegbar: true,
+    async erzeuge(p, k) {
+      const z = txt(p.zugang);
+      if (!NAME.test(z)) return { fehler: 'zugang fehlt' };
+      if (k.istWindows?.(z)) return { fehler: `${z} ist ein Windows-System — die Vorlage gilt nur für Linux` };
+      if ((await k.anzahl('platz_schaffen', z, k.jetzt.getTime() - 20 * 3_600_000)) > 0) return { fehler: `${z}: höchstens 1× je Tag` };
+      const za = await k.zugangAsset(z);
+      return { merkmal: z, plan: {
+        titel: `Standard: Platz schaffen auf ${z}`, begruendung: `Standard-Change (k) — Speicher-Befund auf ${z}: nur Docker-Build-Cache, Journal-Archive älter als 30 Tage und Paket-Cache; keine Images.`,
+        typ: 'normal', risiko: 'niedrig', ausfallMinuten: 0, betroffen: za ? [za] : [],
+        ohneSicherungGrund: 'entfernt nur Caches und alte Journal-Archive',
+        schritte: [
+          { titel: 'Belegung vorher', art: 'pruefung', pruefung: { typ: 'befehl', zugang: z, befehl: 'df -h /', erwartet: 'Filesystem' } },
+          { titel: 'Ungenutztes und Caches entfernen', art: 'aktion', skill: 'fernzugriff', aktion: 'ausfuehren', zeitlimitS: 900,
+            parameter: { name: z, befehl: PLATZ_SCHAFFEN_BEFEHL },
+            pruefung: { typ: 'befehl', zugang: z, befehl: 'df -h /', erwartet: 'Filesystem' }, rueckweg: { keiner: 'nur Caches und alte Journal-Archive' } },
         ] } };
     },
   },

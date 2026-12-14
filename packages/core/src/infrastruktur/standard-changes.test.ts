@@ -35,7 +35,7 @@ describe('I4b Standard-Vorlagen', () => {
     expect(hauptversionFest('nginx')).toBe(false);
   });
   it('jede erzeugte Vorlage besteht die normale Planprüfung', async () => {
-    for (const [k, p] of [['snapshot_anlegen', { vm: 'test-ubuntu', tage: 7 }], ['snapshot_aufraeumen', { vm: '142' }], ['sicherheitsupdates', { zugang: 'docker1' }], ['image_aktualisieren', { zugang: 'dockerhost', container: 'noah' }], ['neustart_unhealthy', { zugang: 'dockerhost', container: 'noah' }]] as const) {
+    for (const [k, p] of [['snapshot_anlegen', { vm: 'test-ubuntu', tage: 7 }], ['snapshot_aufraeumen', { vm: '142' }], ['sicherheitsupdates', { zugang: 'docker1' }], ['image_aktualisieren', { zugang: 'dockerhost', container: 'noah' }], ['neustart_unhealthy', { zugang: 'dockerhost', container: 'noah' }], ['platz_schaffen', { zugang: 'authProxy' }]] as const) {
       const e = await V(k).erzeuge!(p, kontext());
       expect('plan' in e, `${k}: ${'fehler' in e ? e.fehler : ''}`).toBe(true);
       if ('plan' in e) expect(pruefeChangePlan(e.plan, pctx).fehler, k).toEqual([]);

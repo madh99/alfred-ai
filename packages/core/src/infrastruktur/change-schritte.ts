@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto';
 import { befehlsklasse, normalisiereBefehl, windowsBefehlsklasse, windowsKaefigGrund, WIN_KAEFIG_CMDLETS, bashEigenheit } from '../fernzugriff/regeln.js';
 import { nurMetadaten, geheimnisGrund } from '../fernzugriff/kaefig.js';
 import { pruefePfad } from '../fernzugriff/uebertragung.js';
+import { PLATZ_SCHAFFEN_BEFEHL } from './speicher.js';
 import { eingabeFehler, type PruefbarerSkill } from '../vorgaenge/vorschlag.js';
 
 export type AktionsArt = 'lesen' | 'sicherung' | 'aendern' | 'loeschen';
@@ -1002,7 +1003,8 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
           const bef = String(schritt.parameter.befehl ?? '').trim();
           const entfernen = plan.zweck === 'stilllegung' && schritt.skill === 'fernzugriff' && schritt.aktion === 'ausfuehren' && STILLLEGUNG_ENTFERNEN.test(bef);
           if (schritt.skill === 'fernzugriff' && /--destroy-unreferenced-disks/.test(bef)) f.push(`${wo}: --destroy-unreferenced-disks löscht auch gleichnamige Disks auf geteilten Speichern (andere Hosts/Cluster) — nur die Volumes der Gast-Konfiguration löschen (qm/pct destroy <id> --purge)`);
-          const einweg = schritt.skill === 'fernzugriff' && schritt.aktion === 'ausfuehren' && einwegBefehl(bef);
+          // v2002 — Vorlage (k) „Platz schaffen“: genau der feste Befehl (nur Ungenutztes und Caches), kein Rückweg möglich
+          const einweg = schritt.skill === 'fernzugriff' && schritt.aktion === 'ausfuehren' && (einwegBefehl(bef) || bef === PLATZ_SCHAFFEN_BEFEHL);
           const pflicht = RUECKWEG_PFLICHT_JE_SKILL[schritt.skill ?? '']?.get(schritt.aktion ?? '');
           if (pflicht) {
             f.push(`${wo}: ${schritt.skill}.${schritt.aktion} braucht immer einen Rückweg — rueckweg ${pflicht.text}`);

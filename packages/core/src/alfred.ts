@@ -3961,6 +3961,53 @@ export class Alfred {
           }
         });
 
+        // v2002 — Speicher je Host+Dateisystem (siehe infrastruktur/speicher.ts); Incident-Abgleich ohne Wortvergleich
+        const speicherLetzte = new Map<string, number>();
+        const speicherPruefen = async (userId: string): Promise<Array<{ source: string; message: string }>> => {
+          const sp = await import('./infrastruktur/speicher.js');
+          const jetzt = Date.now();
+          const belegungen: import('./infrastruktur/speicher.js').Belegung[] = [];
+          const assets = await cmdbRepo.listAssets(userId, { assetType: 'server' as any, status: 'active' as any });
+          for (const a of assets) {
+            const alter = jetzt - new Date(a.updatedAt).getTime();
+            if (!(alter <= sp.SPEICHER_HOECHSTALTER_MS)) continue;
+            const disks = (a.attributes as Record<string, unknown> | undefined)?.disks;
+            if (!Array.isArray(disks)) continue;
+            for (const d of disks) { const b = sp.belegungAusBestand(a.name, d, a.id); if (b) belegungen.push(b); }
+          }
+          // eigener Host (nicht in der Bestandsaufnahme): Wurzel und Datenverzeichnis wie df (belegt / (belegt + verfügbar))
+          const eigen = os.hostname();
+          const eigenId = (await cmdbRepo.listAssets(userId, { search: eigen })).find(x => x.name === eigen)?.id;
+          const gesehenFs = new Set<string>();
+          for (const pfad of ['/', path.resolve(process.cwd(), 'data')]) {
+            try {
+              const s = fs.statfsSync(pfad);
+              const kennung = `${s.type}:${s.blocks}:${s.bfree}`;
+              if (gesehenFs.has(kennung)) continue;
+              gesehenFs.add(kennung);
+              const belegt = (s.blocks - s.bfree) * s.bsize, frei = s.bavail * s.bsize;
+              if (belegt + frei <= 0) continue;
+              const gib = (n: number) => `${(n / 1024 ** 3).toFixed(1)}G`;
+              belegungen.push({ host: eigen, mount: pfad, prozent: Math.ceil((belegt / (belegt + frei)) * 100), belegt: gib(belegt), groesse: gib(belegt + frei), ...(eigenId ? { assetId: eigenId } : {}) });
+            } catch { /* Pfad fehlt — keine Aussage */ }
+          }
+          const offen = (await itsmRepo.listIncidents(userId, { limit: 500 }))
+            .filter(i => i.title.startsWith('speicher: ') && !['resolved', 'closed', 'cancelled'].includes(i.status));
+          const ab = sp.speicherAbgleich(belegungen, offen, speicherLetzte);
+          for (const n of ab.neu) {
+            const inc = await itsmRepo.createIncident(userId, { title: n.titel, severity: n.schwere, symptoms: n.text, detectedBy: 'monitor', affectedAssetIds: n.b.assetId ? [n.b.assetId] : [] });
+            this.logger.info({ incidentId: inc.id, host: n.b.host, mount: n.b.mount, prozent: n.b.prozent }, 'v2002 Speicher-Incident angelegt');
+          }
+          for (const f of ab.fortschreiben) {
+            await itsmRepo.updateIncident(userId, f.id, { symptoms: f.text, ...(f.hochgestuft ? { severity: 'critical' as const } : {}) });
+          }
+          for (const e of ab.erledigen) {
+            await itsmRepo.updateIncident(userId, e.id, { status: 'resolved', resolution: `🔄 ${e.text}` });
+            this.logger.info({ incidentId: e.id }, 'v2002 Speicher-Incident erledigt');
+          }
+          return belegungen.filter(b => sp.zaehlt(b) && sp.stufe(b.prozent)).map(b => ({ source: 'speicher', message: sp.speicherMeldung(b) }));
+        };
+
         // Wire monitor alert → auto-incident creation with batch-aware dedup + linking
         if (this.config.cmdb?.autoIncidentFromMonitor !== false && skillRegistry.has('monitor')) {
           const origMonitor = skillRegistry.get('monitor')!;
@@ -3974,10 +4021,19 @@ export class Alfred {
                 : [];
               // v1219 — Jarvis Schicht 3: jeder Monitor-Lauf schreibt die Infra-Befunde fort (auch ein leerer
               // Lauf: dann gelten offene Infra-Befunde als erledigt). Neue Schlüssel lösen den Mini-Pass aus.
+              // v2002 — Owner 14.12. (authProxy / 94 %, nie gemeldet): Belegung der Dateisysteme aus der Bestandsaufnahme (df je Host)
+              // und des eigenen Hosts; eigener Incident je Host+Dateisystem mit festem Titelanfang (nicht über den Wortvergleich unten)
+              const speicherAlerts: Array<{ source: string; message: string }> = [];
+              try { speicherAlerts.push(...await speicherPruefen(userId)); }
+              catch (err) { this.logger.warn({ err: (err as Error).message }, 'v2002 Speicher-Prüfung fehlgeschlagen'); }
               try {
                 const { infraDeutungAus } = await import('./ereignisse/befunde.js');
-                await this.weltmodellBeobachter?.beobachte('infra', infraDeutungAus(alerts));
+                await this.weltmodellBeobachter?.beobachte('infra', infraDeutungAus([...alerts, ...speicherAlerts]));
               } catch (err) { this.logger.debug({ err: (err as Error).message }, 'v1219 Infra-Befunde nicht fortgeschrieben'); }
+              if (speicherAlerts.length) {
+                const zeilen = speicherAlerts.map(a => `- [speicher] ${a.message}`);
+                result.display = result.display ? `${result.display}\n${zeilen.join('\n')}` : ['⚠ Infrastructure Alerts:', '', ...zeilen].join('\n');
+              }
 
               // ── 1. Alert processing: create/append incidents ──
               if (alerts.length > 0) {

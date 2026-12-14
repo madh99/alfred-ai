@@ -108,6 +108,8 @@ export function infraAlertSchluessel(a: InfraAlert): string {
     if ((t = m.match(/^Device "([^"]+)" is not connected/))) return `unifi:device:${slug(t[1])}`;
     if (/open alert\(s\)/.test(m)) return 'unifi:alarms';
   }
+  // v2002 — „authProxy / 94 % belegt …“: fester Schlüssel je Host und Dateisystem (Wert und Stufe zählen nicht)
+  if (a.source === 'speicher' && (t = m.match(/^(\S+) (\/\S*) \d/))) return `speicher:${t[1].toLowerCase()}:${t[2]}`;
   if (a.source === 'homeassistant') {
     if ((t = m.match(/^Low battery: (.+?) at /))) return `homeassistant:battery:${slug(t[1])}`;
   }
