@@ -786,6 +786,44 @@ describe('v1772 — endtime aus dem Proxmox-Task-Status', () => {
   });
 });
 
+describe('v2001 grep-Suchtexte sind Daten (Realfall 03.12. 23:00 LiveKit b0e66881, Zertifikats-Hook)', () => {
+  it('ohneSuchmuster: alle Schreibweisen des Musters, Dateien und andere Segmente bleiben', async () => {
+    const { ohneSuchmuster } = await import('./change-schritte.js');
+    const H = '/etc/letsencrypt/renewal-hooks/deploy/livekit.sh';
+    for (const [ein, aus] of [
+      [`grep -c "docker restart matrix-element-call-livekit" ${H}`, `grep -c MUSTER ${H}`],
+      [`grep -c 'docker restart x' ${H}`, `grep -c MUSTER ${H}`],
+      [`grep -q docker ${H}`, `grep -q MUSTER ${H}`],
+      [`grep -F -e "docker restart a" -e 'docker restart b' ${H}`, `grep -F -e MUSTER -e MUSTER ${H}`],
+      [`grep --regexp="docker restart" ${H}`, `grep MUSTER ${H}`],
+      [`grep -qe docker ${H}`, `grep -qe MUSTER ${H}`],
+      [`sudo -n /usr/bin/grep -A 2 "docker restart" ${H}`, `sudo -n /usr/bin/grep -A 2 MUSTER ${H}`],
+      [`cat ${H} | egrep "docker (restart|start)" | wc -l`, `cat ${H} | egrep MUSTER | wc -l`],
+      [`test -f ${H} && grep -- "--docker restart" ${H}`, `test -f ${H} && grep -- MUSTER ${H}`],
+      [`grep "docker"' restart' ${H}`, `grep MUSTER ${H}`],
+      [`rg -c 'docker restart' ${H}`, `rg -c MUSTER ${H}`],
+    ]) expect(ohneSuchmuster(ein), ein).toBe(aus);
+    // bleibt stehen: Ersetzung im Muster, Code anderer Werkzeuge, docker als eigenes Segment, unausgeglichene Anführungszeichen
+    for (const gleich of [
+      `grep "$(docker restart x)" ${H}`, 'grep `docker ps` /x', 'grep $(docker ps -q) /x',
+      `python3 -c "import subprocess; subprocess.run(['grep','docker restart','${H}'])"`,
+      `sh -c "grep docker ${H}"`, `grep -l x ${H} | xargs docker restart`, `grep "docker restart ${H}`,
+    ]) expect(ohneSuchmuster(gleich).includes('docker'), gleich).toBe(true);
+  });
+
+  it('Plan-Prüfung: Hook-Prüfung mit grep geht durch, echte Docker-/Schreibbefehle weiter abgewiesen', async () => {
+    const { pruefbefehlFehler, kaefigGrenze } = await import('./change-schritte.js');
+    const H = '/etc/letsencrypt/renewal-hooks/deploy/livekit.sh';
+    for (const ja of [`grep -c "docker restart matrix-element-call-livekit" ${H}`, `grep -q 'docker restart x; rm -f /tmp/y' ${H}`, `grep -c "a > b" ${H}`, `grep -c "curl http://x" ${H}`])
+      expect(pruefbefehlFehler(ja), ja).toBeUndefined();
+    for (const nein of [`grep -l x ${H} | xargs docker restart`, `grep x ${H}; docker restart y`, `grep "$(docker restart x)" ${H}`, `grep x ${H} > /tmp/y`, `grep x>/tmp/y ${H}`, `grep -e x>/tmp/y ${H}`, `grep x ${H}>>/tmp/y`, `grep x<${H}>/tmp/y`,`sh -c "grep docker ${H}"`,
+      `python3 -c "import subprocess; subprocess.run(['grep','docker restart','${H}'])"`])
+      expect(pruefbefehlFehler(nein), nein).toBeDefined();
+    expect(kaefigGrenze(`grep -c "docker restart" ${H}`)).toBeUndefined();
+    expect(kaefigGrenze(`grep -c docker ${H} && docker ps`)).toBeTruthy(); // docker als eigenes Segment bleibt im Käfig unmöglich
+  });
+});
+
 describe('v1753 Käfig-Grenzen der Prüfbefehle', () => {
   it('weist die gescheiterten Befehle ab und lässt die Leseliste-Gegenstücke durch', async () => {
     const { kaefigGrenze } = await import('./change-schritte.js');

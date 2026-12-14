@@ -464,13 +464,69 @@ function windowsPruefbefehlFehler(befehl: string): string | undefined {
   return undefined;
 }
 
+/**
+ * v2001 — Realfall 03.12. 23:00 (LiveKit b0e66881): `grep -c "docker restart" /etc/…/hook` wurde als „Docker im Lese-Käfig“ abgewiesen —
+ * der Suchtext ist Daten, kein Befehl. Ersetzt in Segmenten der grep-Familie (grep, egrep, fgrep, zgrep, rg; auch nach sudo/Pfad, in
+ * Pipes, nach ;, &&, ||, in $(…)) das Suchmuster durch MUSTER: gequotet, ungequotet, -e/--regexp, -eMUSTER. Ein Muster mit $ oder `
+ * (Ersetzung läuft trotzdem) bleibt stehen; Code in Anführungszeichen anderer Werkzeuge (python3 -c, sh -c) bleibt geprüft.
+ * Unausgeglichene Anführungszeichen → Befehl unverändert (fail-closed).
+ */
+const GREP_FAMILIE = new Set(['grep', 'egrep', 'fgrep', 'zgrep', 'zegrep', 'zfgrep', 'rg']);
+export function ohneSuchmuster(befehl: string): string {
+  type T = { a: number; e: number; text: string; ersetzung: boolean };
+  const segmente: T[][] = [[]];
+  const n = befehl.length; let i = 0;
+  while (i < n) {
+    const c = befehl[i]!;
+    if (/\s/.test(c)) { i++; continue; }
+    if ('|;&()<>'.includes(c)) { segmente.push([]); i++; continue; }
+    const a = i; let text = ''; let ersetzung = false;
+    while (i < n && !/\s/.test(befehl[i]!) && !'|;&()<>'.includes(befehl[i]!)) {
+      const d = befehl[i]!;
+      if (d === "'") { const z = befehl.indexOf("'", i + 1); if (z < 0) return befehl; text += befehl.slice(i + 1, z); i = z + 1; continue; }
+      if (d === '"') {
+        let z = i + 1; while (z < n && befehl[z] !== '"') z += befehl[z] === '\\' ? 2 : 1;
+        if (z >= n) return befehl;
+        const inhalt = befehl.slice(i + 1, z); if (/[$`]/.test(inhalt)) ersetzung = true;
+        text += inhalt; i = z + 1; continue;
+      }
+      if (d === '\\') { text += befehl[i + 1] ?? ''; i += 2; continue; }
+      if (d === '$' || d === '`') ersetzung = true;
+      text += d; i++;
+    }
+    segmente[segmente.length - 1]!.push({ a, e: i, text, ersetzung });
+  }
+  const ersetzen: T[] = [];
+  for (const s of segmente) {
+    let k = 0;
+    while (k < s.length && (s[k]!.text === 'sudo' || (k > 0 && s[k - 1]!.text === 'sudo' && s[k]!.text.startsWith('-')))) k++;
+    if (k >= s.length || !GREP_FAMILIE.has(s[k]!.text.split('/').pop()!)) continue;
+    let mitE = false; let frei: T | undefined; let nurDateien = false;
+    for (let j = k + 1; j < s.length; j++) {
+      const t = s[j]!.text;
+      if (!nurDateien && t === '--') { nurDateien = true; continue; }
+      if (!nurDateien && /^--regexp=/.test(t)) { ersetzen.push(s[j]!); mitE = true; continue; }
+      if (!nurDateien && /^-[a-zA-Z]*e$/.test(t)) { if (s[j + 1]) ersetzen.push(s[j + 1]!); mitE = true; j++; continue; }
+      if (!nurDateien && /^-[a-zA-Z]*e./.test(t) && !t.startsWith('--')) { ersetzen.push(s[j]!); mitE = true; continue; }
+      if (!nurDateien && /^-[a-zA-Z]*[fmABCdDgtT]$/.test(t)) { j++; continue; }
+      if (!nurDateien && t.startsWith('-') && t.length > 1) continue;
+      if (!frei) frei = s[j]!; // erstes freies Argument = Muster (ohne -e/-f), danach Dateien
+      if (nurDateien && frei) break;
+    }
+    if (!mitE && frei) ersetzen.push(frei);
+  }
+  let aus = befehl;
+  for (const t of ersetzen.filter(t => !t.ersetzung).sort((x, y) => y.a - x.a)) aus = aus.slice(0, t.a) + 'MUSTER' + aus.slice(t.e);
+  return aus;
+}
+
 export function pruefbefehlFehler(befehl: string): string | undefined {
   if (istWindowsBefehl(befehl)) return windowsPruefbefehlFehler(befehl);
   const k = befehlsklasse(befehl);
   if (k === 'nie') return 'ist nie erlaubt';
   if (k === 'lesen' || nurMetadaten(befehl)) return undefined;
   if (/[\r\n]/.test(befehl.trim())) return 'ist mehrzeilig — Prüfbefehle einzeilig';
-  if (VERAENDERND.test(befehl)) return 'ist kein reiner Lesebefehl (verändert etwas)';
+  if (VERAENDERND.test(ohneSuchmuster(befehl))) return 'ist kein reiner Lesebefehl (verändert etwas)';
   const g = geheimnisGrund(befehl);
   if (g) return `berührt ${g} — als Prüfung nicht zulässig`;
   return kaefigGrenze(befehl); // läuft im Lese-Käfig
@@ -484,8 +540,9 @@ const lesebefehle = (p: Record<string, unknown> | undefined): string[] => [p?.be
  * bestehen kann — /dev/disk/by-id unsichtbar, zpool/zfs ohne /dev/zfs, proxmox-backup-manager/pvesm über den Dienst-Socket
  * („Address family not supported“). Gilt nur für Befehle, die NICHT auf der Leseliste stehen (die laufen als root).
  */
-export function kaefigGrenze(befehl: string): string | undefined {
-  if (befehlsklasse(befehl) === 'lesen' || nurMetadaten(befehl)) return undefined;
+export function kaefigGrenze(roh: string): string | undefined {
+  if (befehlsklasse(roh) === 'lesen' || nurMetadaten(roh)) return undefined;
+  const befehl = ohneSuchmuster(roh); // v2001 — grep-Suchtexte sind Daten
   // v1755 — auch für lesende Schritte (Realfall 02.11. 89f3cc36 Schritt 2: systemctl in Python im Käfig). v1678 — Review 26.10. (Matrix F3/I13/J27, J8): im Lese-Käfig gibt es kein Netz, keine Unix-Sockets und kein D-Bus — Netzproben per
   // python-socket/curl/wget und systemctl außer status/is-active/is-failed scheitern dort immer
   if (/\b(socket|urllib|requests|http\.client|ssl\.|wget|openssl\s+s_client|telnet)\b|\bcurl\b|\bnc\b|\bdocker\b|\bsystemctl\b/.test(befehl)) return 'läuft im Lese-Käfig ohne Netz, Docker-Socket und D-Bus und kann so nie bestehen — Netzprobe mit „nc -z -w 5 <host> <port>“ oder „curl … http://localhost…“ (Leseliste), Dienste mit „systemctl is-active <dienst>“, Container mit „docker ps …“/„docker inspect --format …“; alles andere als eigenen ausfuehren-Schritt mit Marker-Ausgabe';

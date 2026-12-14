@@ -5,6 +5,10 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Plan-Prüfung wertet grep-Suchtexte als Daten (v2001)
+
+- **Suchmuster sind kein Befehl:** Die Plan-Prüfung wies Prüfbefehle wie `grep -c "docker restart <container>" <hook-datei>` ab, als liefe im Lese-Käfig ein Docker-Befehl oder eine Änderung. Jetzt behandelt sie das Suchmuster von grep, egrep, fgrep, zgrep und rg als Daten. Das gilt für jede Schreibweise des Musters: gequotet, ungequotet, mit `-e`, `--regexp=` oder `-eMUSTER`, nach `sudo` oder einem vollen Pfad, in Pipes und nach `;`, `&&` oder `||`. Weiter abgewiesen werden Muster mit `$`- oder Backtick-Ersetzung, Code in `python3 -c` oder `sh -c`, Docker- oder Schreibbefehle in einem eigenen Segment (etwa `| xargs docker restart`), Umleitungen sowie Befehle mit unausgeglichenen Anführungszeichen. Realfall: Die LiveKit-Planung legte keinen Change an, weil ihre Prüfung des Zertifikats-Hooks so abgewiesen wurde.
+
 ### Fixed — Widerspruch im Planungsauftrag zur Laufzeit-Übernahme (v2000)
 
 - **Klare Ausnahme für die festen Befehle:** Der Auftrag aus v1998 verlangte „Werte von Umgebungsvariablen NIE lesen“ und schrieb zugleich ein Skript vor, das sie am Host liest, um sie in die env-Datei zu übernehmen. Die Planung lehnte den LiveKit-Change deshalb ab. Jetzt heißt es: Werte gelangen nie zum Modell, in Plan, Compose-Datei, Ausgabe oder Protokoll. Die beiden festen Befehle sind die vorgesehene Ausnahme. Sie lesen nur am Host und legen die Werte root-only ab, so wie Docker sie dort ohnehin speichert. Sie gehören auch bei „keine Abweichung“ in den Plan und sind kein Ablehnungsgrund.
