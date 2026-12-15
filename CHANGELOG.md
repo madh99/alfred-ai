@@ -5,6 +5,19 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Datei aus dem Übergabeordner hashgeprüft auf einen Host ablegen (v2003)
+
+- **Neue Fernzugriff-Aktion `datei_ablegen`:** Sie überträgt eine Datei aus dem festen Übergabeordner des Servers (`<Datenordner>/uebergabe`) auf einen Linux-Zugang. Bisher konnte `kopieren` nur von Zugang zu Zugang kopieren. Für Alfreds eigenen Server gibt es keinen Zugang, deshalb musste ein Change das Bereitstellen einer übergebenen Datei dem Owner überlassen. Realfall: die Website-ZIP im linoraOS-Change.
+- **Nur in freigegebenen Changes, fail-closed:**
+  - Angegeben wird nur der Dateiname, ohne Pfad. Übertragen werden nur reguläre Dateien direkt im Ordner, keine symbolischen Links.
+  - Das Ziel ist auf dieselben Daten-Bereiche beschränkt wie bei `kopieren` (`/srv`, `/opt`, `/data`, `/mnt`, `/home/<benutzer>`).
+  - Der erwartete SHA-256 ist Pflicht und an den freigegebenen Fingerabdruck gebunden. Weicht er ab, wird nichts übertragen.
+- **Prüfung bei jedem Schritt:**
+  - Alfred streamt die Datei zuerst in eine Teildatei und liest am Ziel Größe und SHA-256 nach. Erst dann benennt er sie um, ohne zu überschreiben, und prüft das Ergebnis.
+  - Existiert die Datei schon mit gleichem Inhalt, bleibt es bei der Abnahme. Existiert sie mit anderem Inhalt, bricht Alfred ab.
+  - Bei jedem Fehler wird die Teildatei entfernt.
+  - Das Ergebnis liefert `{{schrittN.pfad}}`. Rückweg ist das Entfernen der Datei.
+
 ### Added — Speicher-Warnung je Host und Dateisystem mit Bereinigungsvorschlag (v2002)
 
 - **Warnung aus der Bestandsaufnahme:** Die Belegung der Dateisysteme, die die tägliche Bestandsaufnahme per `df` je Host erfasst, wird jetzt bei jedem Monitor-Lauf ausgewertet. Ab 85 % entsteht ein Incident, ab 95 % ein kritischer. Alfreds eigener Host wird lokal mitgemessen. Pseudo-Dateisysteme (tmpfs, overlay, squashfs, /snap, /run) zählen nicht. Ist der Bestandswert älter als drei Tage, trifft Alfred keine Aussage. Realfall: Auf authProxy war `/` zu 94 % belegt. Der Wert stand seit Tagen in der CMDB, gemeldet wurde nichts. Die Proxmox-Prüfung des Monitors sieht die Belegung innerhalb einer VM nicht.

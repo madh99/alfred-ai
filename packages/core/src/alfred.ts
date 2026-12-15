@@ -7250,6 +7250,8 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
           return { ...(await (await import('./fernzugriff/ssh.js')).sftpHolen(ziel, entfernterPfad, lokal, datenOrdner, timeoutMs)), lokal };
         },
         dateiSenden: async (ziel, befehl, lokal, timeoutMs) => (await import('./fernzugriff/ssh.js')).sshDateiSenden(ziel, befehl, lokal, datenOrdner, timeoutMs),
+        // v2003 — datei_ablegen: fester Übergabeordner (Owner legt Dateien ab, Alfred überträgt sie nur in freigegebenen Changes)
+        uebergabeOrdner: path.join(datenOrdner, 'uebergabe'),
         // I6 — Daten von Host zu Host über den Server (nie über das Modell) und Geheimnisse direkt in den Tresor
         sshStrom: async (q, qb, qe, z, zb, o) => (await import('./fernzugriff/ssh.js')).sshStrom(q, qb, qe, z, zb, datenOrdner, o),
         tresorSetzen: async (name, wert, herkunft, zweck) => {

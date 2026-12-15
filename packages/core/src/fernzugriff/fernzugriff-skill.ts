@@ -51,6 +51,8 @@ export interface FernzugriffDeps {
   /** v1865 — große Datei vom Zugang holen (lokale Zwischendatei im Datenordner) und als Standardeingabe an einen Befehl streamen */
   sftpHolen?: (ziel: SshZiel, entfernterPfad: string, timeoutMs?: number) => Promise<SshErgebnis & { lokal: string }>;
   dateiSenden?: (ziel: SshZiel, befehl: string, lokal: string, timeoutMs?: number) => Promise<SshErgebnis>;
+  /** v2003 — fester Übergabeordner des Servers für datei_ablegen (<Datenordner>/uebergabe) */
+  uebergabeOrdner?: string;
   /** I6 — Strom Quelle → Server → Ziel (tar, pg_dump) */
   sshStrom?: (q: SshZiel, qBefehl: string, qEingabe: string, z: SshZiel, zBefehl: string, o: { timeoutMs: number; kbps?: number; fortschritt?: (bytes: number) => void }) => Promise<StromErgebnis & { hostSchluesselGeaendert: boolean }>;
   /** I6 (E4-G) — Geheimnis vom Quell-Host direkt in den Tresor (Wert erreicht nie das Modell) */
@@ -76,9 +78,9 @@ export interface FernzugriffDeps {
 export const ANZEIGE_MAX = 30_000;
 /** v1964 — Aktionen ohne Wirkung auf Hosts (unbeaufsichtigte Runde) */
 const NUR_LESEND = new Set(['liste', 'lesen', 'pruefen', 'seite', 'datenbank_inventar']); // datenbank_inventar: Version, Datenbanken, Tabellenzahlen (Realfall A2 26.11. Guacamole/PG 9.6)
-const AKTIONEN = ['liste', 'schluessel', 'anlegen', 'pruefen', 'lesen', 'ausfuehren', 'entfernen', 'seite', 'kaefig', 'zugang_bestaetigen', 'kaefig_bestaetigen', 'kopieren', 'datenbank_kopieren', 'geheim_uebernehmen', 'datenbank_inventar', 'image_hochladen', 'image_holen', 'iso_ablegen'] as const;
+const AKTIONEN = ['liste', 'schluessel', 'anlegen', 'pruefen', 'lesen', 'ausfuehren', 'entfernen', 'seite', 'kaefig', 'zugang_bestaetigen', 'kaefig_bestaetigen', 'kopieren', 'datenbank_kopieren', 'geheim_uebernehmen', 'datenbank_inventar', 'image_hochladen', 'image_holen', 'iso_ablegen', 'datei_ablegen'] as const;
 /** I6 — Datenübertragung und Geheimnis-Übernahme nur als Schritte freigegebener Changes */
-const NUR_IM_CHANGE = new Set(['kopieren', 'datenbank_kopieren', 'geheim_uebernehmen', 'image_hochladen', 'image_holen', 'iso_ablegen']); // v1658 Registry
+const NUR_IM_CHANGE = new Set(['kopieren', 'datenbank_kopieren', 'geheim_uebernehmen', 'image_hochladen', 'image_holen', 'iso_ablegen', 'datei_ablegen']); // v1658 Registry
 
 /** v1549 (S3) — vollständige lange Ausgaben bleiben 2 h abrufbar (höchstens 30, je 5 MB), seitenweise oder per Suche. */
 const SEITEN_GUELTIG_MS = 2 * 3_600_000;
@@ -108,6 +110,20 @@ export function isoAblegenFehler(input: Record<string, unknown>): string | undef
   return undefined;
 }
 
+/**
+ * v2003 — datei_ablegen (Owner 15.12., Realfall linoraOS 581e0985: die Website-ZIP lag auf alfred1, „kopieren“ kennt nur Zugang → Zugang,
+ * für alfred1 gibt es keinen — der Plan musste das Bereitstellen dem Owner übergeben): eine Datei aus dem festen Übergabeordner des
+ * Servers (<Datenordner>/uebergabe, nur der Dateiname, keine Unterordner) hashgeprüft auf einen Linux-Zugang. Ziel nur in Daten-Bereichen
+ * wie bei „kopieren“; der erwartete SHA-256 ist Pflicht (gebunden an den freigegebenen Fingerabdruck).
+ */
+export const UEBERGABE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
+export function dateiAblegenFehler(input: Record<string, unknown>): string | undefined {
+  if (!(typeof input.ziel === 'string' && input.ziel.trim())) return 'datei_ablegen braucht ziel (Linux-Zugang)';
+  if (!(typeof input.datei === 'string' && UEBERGABE_NAME.test(input.datei))) return 'datei_ablegen braucht datei = Dateiname im Übergabeordner (Buchstaben, Ziffern, . _ -; kein Pfad)';
+  if (!(typeof input.sha256 === 'string' && /^[0-9a-fA-F]{64}$/.test(input.sha256))) return 'datei_ablegen braucht sha256 (64 Hex-Zeichen) der Datei';
+  return pruefePfad(input.ziel_pfad, 'ziel');
+}
+
 export function lesebuendelFehler(befehle: unknown): string | undefined {
   if (!Array.isArray(befehle) || befehle.length === 0) return 'befehle: Liste mit mindestens einem Befehl';
   if (befehle.length > LESEBUENDEL_MAX) return `befehle: höchstens ${LESEBUENDEL_MAX} je Aufruf`;
@@ -127,6 +143,7 @@ export class FernzugriffSkill extends Skill {
       'schluessel: Alfreds öffentlichen Schlüssel und die Einrichtung auf dem Host zeigen. entfernen: Zugang löschen (mit Bestätigung). ' +
       'LESE-KÄFIG: Jeder andere Befehl mit action=lesen (cat/less von Konfigs, tail/grep von Logs unter /var/log, find, du, ls, ss, sed -n, awk …) läuft ebenfalls ohne Rückfrage — in einem Käfig auf dem Host: Dateisystem schreibgeschützt, kein Docker/D-Bus/Netz. Für ALLE Analysen action=lesen nehmen; nur echte Änderungen mit ausfuehren. Ausnahme: Geheimnisse (Schlüssel, .env, Passwort-Dateien) nur mit Bestätigung. ' +
       'iso_ablegen (NUR in Changes; quelle = Windows-Zugang, quelle_pfad = C:\\…\\x.iso, ziel = Proxmox-Knoten-Zugang, dateiname optional, sha256 optional): ISO hashgeprüft (Quelle, Server, Ziel) in den ISO-Speicher local des Knotens; Ergebnis „ISO_STORED … Volume local:iso/<name>“; Rückweg proxmox delete_iso. ' +
+      'datei_ablegen (NUR in Changes; datei = Dateiname im Übergabeordner von Alfreds Server, ziel = Linux-Zugang, ziel_pfad = Ordner wie bei kopieren, sha256 Pflicht): eine Datei, die der Owner Alfred übergeben hat (z. B. Website-ZIP), hashgeprüft auf den Host; nie überschrieben; Ergebnis „DATEI_ABGELEGT“ mit {{schrittN.pfad}}; Rückweg fernzugriff ausfuehren „rm -f <pfad>“. Statt einen Owner-Schritt „Datei kopieren“ zu planen, diese Aktion nehmen. ' +
       `${ABWAEGUNG} ` +
       'seite: lange Ausgaben sind vollständig gespeichert — weitere Seiten (id, seite) oder Suche darin (id, suche=<regex>) ohne den Befehl erneut auszuführen. kaefig: Lese-Käfig eines Zugangs an/aus (an=false sofort, an=true nur mit Bestätigung). ' +
       'datenbank_inventar (name, container — PostgreSQL nativ auf dem Host: container=host —, art=postgres|mysql|redis, optional datenbank = nur diese zählen — oder art=sqlite mit pfad = Datei auf dem Host, gezählt auf einer Kopie als root, auch bei beschädigten Seiten): festes, nur lesendes Inventar ohne Rückfrage — Version, Datenbanken mit Größe, Tabellen und Zeilenzahl, Rollennamen, Fingerabdruck; in Changes als Vorher/Nachher-Nachweis (Prüfung erwartet {{schrittN.fingerabdruck}}). ' +
@@ -154,9 +171,10 @@ export class FernzugriffSkill extends Skill {
         quelle: { type: 'string', description: 'kopieren/datenbank_kopieren/iso_ablegen: Zugang der Quelle' },
         ziel: { type: 'string', description: 'kopieren/datenbank_kopieren: Zugang des Ziels; iso_ablegen: Proxmox-Knoten (z. B. pve)' },
         dateiname: { type: 'string', description: 'iso_ablegen: Name im ISO-Speicher (Standard: Name der Quelldatei)' },
-        sha256: { type: 'string', description: 'iso_ablegen: erwarteter SHA-256 der Quelldatei (optional)' },
+        sha256: { type: 'string', description: 'iso_ablegen: erwarteter SHA-256 der Quelldatei (optional); datei_ablegen: Pflicht' },
+        datei: { type: 'string', description: 'datei_ablegen: Dateiname im Übergabeordner des Servers (kein Pfad)' },
         quelle_pfad: { type: 'string', description: 'kopieren: Ordner an der Quelle (absolut); iso_ablegen: Windows-Pfad der .iso-Datei' },
-        ziel_pfad: { type: 'string', description: 'kopieren: Ordner am Ziel (/srv/…, /opt/…, /data/…, /mnt/…, /home/<b>/…)' },
+        ziel_pfad: { type: 'string', description: 'kopieren/datei_ablegen: Ordner am Ziel (/srv/…, /opt/…, /data/…, /mnt/…, /home/<b>/…)' },
         quelle_volume: { type: 'string', description: 'kopieren: Docker-Volume an der Quelle statt quelle_pfad' },
         ziel_volume: { type: 'string', description: 'kopieren: Docker-Volume am Ziel (wird angelegt) statt ziel_pfad' },
         loeschen: { type: 'boolean', description: 'kopieren: am Ziel entfernen, was es an der Quelle nicht gibt (Abgleich nach dem Stoppen)' },
@@ -197,6 +215,7 @@ export class FernzugriffSkill extends Skill {
     if (a === 'image_holen' && !(typeof input.image === 'string' && /@(sha256:[0-9a-f]{64}|\{\{\s*schritt\d+\.digest\s*\}\})$/.test(input.image))) return 'image_holen braucht image mit @sha256-Digest oder @{{schrittN.digest}}';
     if (['lesen', 'ausfuehren', 'pruefen', 'entfernen', 'geheim_uebernehmen', 'datenbank_inventar', 'image_hochladen', 'image_holen'].includes(a) && !zugangName) return `${a} braucht name (Zugang)`;
     if (a === 'iso_ablegen') return isoAblegenFehler(input);
+    if (a === 'datei_ablegen') return dateiAblegenFehler(input);
     if (['kopieren', 'datenbank_kopieren'].includes(a) && !(typeof input.quelle === 'string' && input.quelle.trim() && typeof input.ziel === 'string' && input.ziel.trim())) return `${a} braucht quelle und ziel (Zugänge)`;
     if (a === 'datenbank_inventar' && input.art === 'sqlite' && !(typeof input.pfad === 'string' && input.pfad.startsWith('/'))) return 'datenbank_inventar mit art=sqlite braucht pfad (Datei der Datenbank)'; // v1663
     if (a === 'datenbank_inventar' && input.art !== 'sqlite' && !(typeof input.container === 'string' && input.container.trim())) return 'datenbank_inventar braucht container';
@@ -236,6 +255,7 @@ export class FernzugriffSkill extends Skill {
         case 'image_hochladen': return await this.imageHochladen(owner, input);
         case 'image_holen': return await this.imageHolen(owner, input);
         case 'iso_ablegen': return await this.isoAblegen(owner, input);
+        case 'datei_ablegen': return await this.dateiAblegen(owner, input);
         default: return { success: false, error: `Unbekannte Aktion „${action}“ (${AKTIONEN.filter(a => !a.endsWith('_bestaetigen')).join(', ')})` };
       }
     } catch (err) {
@@ -801,6 +821,57 @@ export class FernzugriffSkill extends Skill {
     const sek = Math.round((Date.now() - t0) / 1000);
     this.deps.protokoll?.('v1865 ISO abgelegt', { quelle: `${q.name}:${qPfad}`, ziel: `${z.name}:${zielPfad}`, bytes, sha256: hash, sekunden: sek });
     return { success: true, data: { zustand: 'abgelegt', ziel: zielPfad, volid: `local:iso/${name}`, bytes, sha256: hash, sekunden: sek }, display: `✅ ISO_STORED ${q.name}:${qPfad} → ${z.name}:${zielPfad} in ${sek} s (${bytes} Bytes, SHA-256 ${hash} an Quelle, Server und Ziel gleich) — Volume local:iso/${name}; Rückweg proxmox delete_iso` };
+  }
+
+  /**
+   * v2003 — Datei aus dem Übergabeordner des Servers auf einen Linux-Zugang: lokal nur eine reguläre Datei direkt im Ordner (kein Link),
+   * SHA-256 lokal = erwartet, dann in eine Teildatei im Zielordner streamen, Größe + SHA-256 am Ziel nachlesen, erst danach umbenennen
+   * (mv -n, nie überschreiben). Gibt es die Datei mit gleichem Inhalt schon, nur Abnahme; mit anderem Inhalt Abbruch.
+   * Rückweg: fernzugriff ausfuehren „rm -f <pfad>“.
+   */
+  private async dateiAblegen(owner: string, input: Record<string, unknown>): Promise<SkillResult> {
+    if (!this.deps.dateiSenden || !this.deps.uebergabeOrdner) return { success: false, error: 'Dateiübertragung (Übergabeordner) nicht verfügbar' };
+    const fehler = dateiAblegenFehler(input);
+    if (fehler) return { success: false, error: fehler };
+    const z = await this.zugang(owner, { name: input.ziel });
+    if (z.system === 'windows') return { success: false, error: `${z.name} ist kein Linux-Zugang` };
+    const name = String(input.datei), ordner = String(input.ziel_pfad), erwartet = String(input.sha256).toLowerCase();
+    const zielPfad = `${ordner}/${name}`, teil = `${ordner}/.alfred-${randomBytes(6).toString('hex')}.part`;
+    const { lstat, realpath } = await import('node:fs/promises');
+    const { createReadStream } = await import('node:fs');
+    const { createHash } = await import('node:crypto');
+    const pfad = await import('node:path');
+    const lokal = pfad.join(this.deps.uebergabeOrdner, name);
+    // 1. lokal: reguläre Datei direkt im Übergabeordner, Hash wie erwartet
+    const st = await lstat(lokal).catch(() => null);
+    if (!st || !st.isFile()) return { success: false, error: `${name} liegt nicht als reguläre Datei im Übergabeordner ${this.deps.uebergabeOrdner}` };
+    if (pfad.dirname(await realpath(lokal)) !== await realpath(this.deps.uebergabeOrdner)) return { success: false, error: `${name} liegt nicht direkt im Übergabeordner` };
+    const bytes = st.size;
+    const hash = await new Promise<string>((ok, nein) => { const x = createHash('sha256'); createReadStream(lokal).on('data', d => x.update(d)).on('end', () => ok(x.digest('hex'))).on('error', nein); });
+    if (hash !== erwartet) return { success: false, error: `SHA-256 von ${name} ist ${hash} statt erwartet ${erwartet} — nichts übertragen` };
+    const t0 = Date.now();
+    // 2. Ziel: Ordner anlegen, schon da? Platz?
+    const vor = await this.lauf(owner, z, fernBefehl(`sh -c 'umask 022; mkdir -p ${ordner} && { test -e ${zielPfad} && sha256sum ${zielPfad} | cut -c1-64; df -B1 --output=avail ${ordner} | tail -1; }'`, true), 300_000);
+    const zeilen = vor.stdout.trim().split('\n').map(x => x.trim()).filter(Boolean);
+    const frei = Number(zeilen.at(-1) ?? 0), schon = zeilen.length > 1 ? zeilen[0]!.toLowerCase() : '';
+    if (vor.code !== 0 || !Number.isFinite(frei) || frei <= 0) return { success: false, error: `Ziel ${z.name}:${ordner} nicht prüfbar (Exit ${vor.code}: ${schwaerze(vor.stderr).text.trim().slice(-200)})` };
+    if (schon && schon !== hash) return { success: false, error: `${z.name}:${zielPfad} gibt es schon mit anderem Inhalt (${schon.slice(0, 16)}…) — nicht überschrieben` };
+    if (schon === hash) return { success: true, data: { zustand: 'schon vorhanden', pfad: zielPfad, bytes, sha256: hash }, display: `✅ DATEI_ABGELEGT ${z.name}:${zielPfad} (schon vorhanden, SHA-256 ${hash}, ${bytes} Bytes)` };
+    if (frei < bytes * 1.1 + 104_857_600) return { success: false, error: `zu wenig Platz in ${z.name}:${ordner}: frei ${(frei / 1e6).toFixed(0)} MB, nötig ${(bytes / 1e6).toFixed(0)} MB + Reserve` };
+    // 3. in eine Teildatei streamen, nachlesen, erst dann umbenennen
+    const weg = () => this.lauf(owner, z, fernBefehl(`rm -f ${teil}`, true), 60_000).catch(() => undefined);
+    const s = await this.deps.dateiSenden(this.sshZiel(z), fernBefehl(`sh -c 'umask 022; cat > ${teil}'`, true), lokal, this.timeoutLang(input));
+    if (s.hostSchluesselGeaendert) { await this.deps.repo.setzeStatus(owner, z.id, 'gesperrt'); return { success: false, error: `Host-Schlüssel von ${z.name} hat sich geändert — Zugang gesperrt` }; }
+    if (s.code !== 0) { await weg(); return { success: false, error: `Übertragung zu ${z.name} gescheitert (Exit ${s.code}: ${schwaerze(s.stderr).text.trim().slice(-200)})` }; }
+    const nach = await this.lauf(owner, z, fernBefehl(`sh -c 'stat -c %s ${teil}; sha256sum ${teil} | cut -c1-64'`, true), 300_000);
+    const [zb, zh] = nach.stdout.trim().split('\n').map(x => x.trim());
+    if (nach.code !== 0 || Number(zb) !== bytes || zh?.toLowerCase() !== hash) { await weg(); return { success: false, error: `am Ziel abweichend (${zb ?? '—'} Bytes / ${(zh ?? '—').slice(0, 16)}…) — Teildatei entfernt` }; }
+    const mv = await this.lauf(owner, z, fernBefehl(`mv -n ${teil} ${zielPfad}`, true), 60_000);
+    const pr = await this.lauf(owner, z, fernBefehl(`sh -c 'test ! -e ${teil} && sha256sum ${zielPfad} | cut -c1-64'`, true), 300_000);
+    if (mv.code !== 0 || pr.code !== 0 || pr.stdout.trim().toLowerCase() !== hash) { await weg(); return { success: false, error: `Umbenennen nach ${zielPfad} nicht belegt (Exit ${mv.code}/${pr.code}) — Teildatei entfernt` }; }
+    const sek = Math.round((Date.now() - t0) / 1000);
+    this.deps.protokoll?.('v2003 Datei abgelegt', { datei: name, ziel: `${z.name}:${zielPfad}`, bytes, sha256: hash, sekunden: sek });
+    return { success: true, data: { zustand: 'abgelegt', pfad: zielPfad, bytes, sha256: hash, sekunden: sek }, display: `✅ DATEI_ABGELEGT ${name} → ${z.name}:${zielPfad} in ${sek} s (${bytes} Bytes, SHA-256 ${hash} lokal und am Ziel gleich); Rückweg fernzugriff ausfuehren „rm -f ${zielPfad}“` };
   }
 
   private async datenbankKopieren(owner: string, input: Record<string, unknown>): Promise<SkillResult> {
