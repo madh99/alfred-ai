@@ -12,7 +12,9 @@ coverage/
 .vscode/
 .DS_Store
 ssh_debug.js
-.claude/
+.claude/*
+!.claude/skills/
+.claude/skills/find-skills
 docs/superpowers/
 .next/
 out/

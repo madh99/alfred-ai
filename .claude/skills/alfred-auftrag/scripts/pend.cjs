@@ -1,0 +1,3 @@
+const fs=require('fs'),https=require('https');
+const env=Object.fromEntries(fs.readFileSync('/root/alfred/.env','utf8').split('\n').filter(l=>/^[A-Z_]+=/.test(l)).map(l=>{const i=l.indexOf('=');return[l.slice(0,i),l.slice(i+1).trim().replace(/^["']|["']$/g,'')]}));
+https.get({host:'127.0.0.1',port:3420,path:'/api/confirmations/pending',headers:{Authorization:'Bearer '+env.ALFRED_API_TOKEN},rejectUnauthorized:false},r=>{let b='';r.on('data',d=>b+=d);r.on('end',()=>{let j;try{j=JSON.parse(b)}catch{j={}};const l=Array.isArray(j)?j:(j.confirmations||j.pending||[]);console.log(r.statusCode,'offen:',l.length);for(const c of l)console.log(c.id,c.platform,c.chatId,String(c.description||'').replace(/\n/g,' ').slice(0,6000))})});

@@ -15,11 +15,11 @@
 </pre>
 
 <p align="center">
-  <strong>Self-hosted AI assistant for Telegram, Discord, WhatsApp, Matrix, Signal, Microsoft Teams & HTTP API</strong>
+  <strong>Self-hosted AI assistant and infrastructure operator — chat apps, desktop & iPhone app, HTTP API</strong>
 </p>
 
 <p align="center">
-  Alfred is a self-hosted AI assistant that connects to Telegram, Discord, WhatsApp, Matrix, Signal, and Microsoft Teams simultaneously — plus an HTTP API for CLI and web access. It remembers who you are across platforms, learns from every conversation, thinks proactively about your life, and executes real-world tasks through 90+ skills — from managing your BMW to controlling your smart home to planning your week.
+  Alfred is a self-hosted AI assistant that connects to Telegram, Discord, WhatsApp, Matrix, Signal, and Microsoft Teams simultaneously — plus native apps for Windows, macOS, Linux and iOS, a web admin UI and an HTTP API. It remembers who you are across platforms, learns from every conversation, thinks proactively about your life, and executes real-world tasks through 90+ skills — from managing your BMW to controlling your smart home to planning your week. For your infrastructure it works like a careful operator: every change is planned as explicit steps, independently reviewed, approved by you, executed deterministically and rolled back on request.
 </p>
 
 ---
@@ -33,6 +33,8 @@ I built Alfred because I wanted a single AI assistant I could reach from any mes
 - **Proactive Reasoning** — Thinks autonomously every 30 minutes. Analyzes 20+ data sources (calendar, email, BMW, smart home, weather, energy prices, CMDB). Proposes actions, creates multi-step plans, detects conflicts.
 - **Autonomous Planning** — Recognizes complex scenarios (trip + charging + weather + logistics) and creates executable multi-step plans with checkpoints for user approval. LLM re-evaluates after each step.
 - **90+ Skills** — Goes beyond chat. Manages infrastructure (Proxmox, UniFi, MikroTik, Home Assistant, Docker), vehicles (BMW CarData + MQTT), backup systems (Commvault, System Backup), CMDB/ITSM, emails, calendars, code agents, and more.
+- **Safe Infrastructure Operations** — ITSM with incidents, problems and change requests. Changes are step plans with checks and rollback paths, reviewed by a second model for high-risk work, bound to your approval by fingerprint, and executed without an LLM in the loop. Remote access, Windows/AD/SQL Server/PKI building blocks and vulnerability scanning all feed into the same change process.
+- **Apps & Devices** — Desktop app (Windows, macOS, Linux) and iPhone app with threads, voice and custom wake word. A satellite service on each PC lets Alfred see and operate the device through signed commands and run Claude Code jobs locally.
 - **Any LLM** — Works with Claude, GPT-5, Gemini, Ollama, or any OpenAI-compatible endpoint. Different models can be assigned to different task tiers. Runs fully local if needed.
 - **Self-Hosted** — All data stays on your machine. SQLite for single-instance, PostgreSQL + Redis + MinIO for HA cluster. No cloud dependency, no telemetry.
 
@@ -181,6 +183,39 @@ projectAgents:
       testCommands: ["npm test"]
 ```
 
+### Apps & Devices
+
+#### Alfred App (Flutter — Windows, macOS, Linux, iOS)
+
+Native client in `apps/flutter`, one code base for desktop and iPhone:
+
+- **Chat & threads** — one conversation across all channels plus named threads; pin, archive, group by project, export as Markdown. Replies go back to the channel the question came from.
+- **Voice** — push-to-talk and a custom on-device wake word (ONNX model).
+- **Inbox** — confirmations, tracked cases, tasks and notices in one place; live view of what Alfred is currently doing for requests from other channels.
+- **Files** — drag & drop, attachments, clipboard, file transfer between device and server.
+- **Projects** — dev / deploy / environment views for Claude Code projects (per-stage settings stored encrypted).
+- **Desktop extras** — tray, global hotkeys, quick-ask window (Ctrl+Alt+A), native notifications. Admin pages (CMDB, ITSM, changes, devices …) open the web UI instead of being duplicated.
+- **iPhone** — pairing by code or QR with key fingerprint pinning (SPKI SHA-256), credentials in the Keychain, APNs push, share extension ("Share to Alfred") and widgets.
+- **Auto-update** — checks `/api/app/update` at start and every 6 hours, verifies the checksum and installs silently (signed Inno Setup on Windows, notarized DMG on macOS, `.deb` on Linux).
+
+#### Satellite (device service)
+
+Every PC runs a windowless satellite (`alfred` CLI) that holds a single outbound WebSocket to the server — the device opens no ports. The desktop app attaches to it locally; the app itself holds no API token.
+
+```bash
+alfred pair --server https://alfred.example:3420 --code 12345678   # one-time code from the web "Devices" page
+```
+
+- **Pairing** — 8-digit code, valid 5 minutes, single use; exchanged for a revocable device token.
+- **Signed commands** — every action is signed with the server's Ed25519 key, bound to the target device, time (10 min tolerance) and command ID — no redirect, no replay.
+- **Permissions** — scopes per device; every action has an autonomy class (`auto` / `confirm` / `never`).
+- **Capabilities** — screenshot, camera, window list, start/stop programs, clipboard, notifications, keyboard & mouse control (Windows, macOS, Linux incl. Wayland via `ydotool` + `wl-copy`), browser, git, Office, watchers, self-update, system-service mode.
+- **Claude Code jobs** — Alfred can run `claude -p` jobs detached in a project directory on a device (spec as `AUFTRAG.md`, logs per job, completion reported back). The project agent plans stages, asks once for approval, runs one job per stage, verifies with check commands and deploys to `dev` / `test` / `prod` targets (pm2, systemd or docker compose) with confirmed deploy and rollback.
+
+#### Web Admin UI
+
+`apps/web` (Next.js 15 / React 19): chat, dashboard, devices, cases, findings, health signals, CMDB, ITSM, knowledge, memories, projects, sandboxes, runbooks, vault, security and maintenance pages.
+
 ### Multi-User
 
 Alfred supports multiple users with role-based access control. Each user's data (notes, todos, memories, conversations, documents) is fully isolated.
@@ -225,6 +260,64 @@ fileStore:
 - **S3/MinIO** — Shared file storage for uploads, documents, and generated files. File Skill supports `read_store`/`write_store`/`list_store` for S3 access. Code Sandbox auto-saves generated files (PDF, DOCX, Excel) to S3. Email attachments can be sent directly from S3.
 - **`alfred migrate-db`** — Migrate existing SQLite data to PostgreSQL.
 
+### Infrastructure Operations (ITSM & Change Management)
+
+Alfred does not just call infrastructure APIs — it runs them through an ITSM process with explicit approval. The guiding rule: **the LLM plans, deterministic code executes.**
+
+#### ITSM
+
+Incidents, problems (known errors, linked incidents, pattern detection), change requests (standard / normal / emergency, risk low → critical), services and components, failure modes, SLA reports, MTTR, capacity forecast, post-implementation reviews and impact analysis — backed by an auto-discovered CMDB.
+
+#### Change Engine
+
+- **Step plans** — a change is a list of typed steps: `action` (skill call with a mandatory check afterwards and a mandatory rollback path if it modifies anything), `check` (http, port, dns, ping, container health, file, command, skill), `wait` and `owner` (manual step). Plans are validated deterministically and saved all-or-nothing; later steps can reference earlier results (`{{stepN.field}}`).
+- **Independent review** — high and critical changes are read by a second, stronger model tier before you are asked. Its findings become objections the planner must answer; the answers are shown in the approval request. You can raise objections the same way.
+- **Fingerprinted approval** — your approval is bound to a fingerprint of steps, parameters, rollback paths, dependencies and affected assets. Any edit voids it.
+- **Deterministic execution** — runs step by step without an LLM, survives restarts, at most one running change per asset. On failure a step either halts, rolls back (only if pre-approved in the plan) or continues.
+- **Halt handling** — a halt opens an incident and sends a message with commands to retry, skip a read-only step, abort or run the rollback. Rollbacks never run automatically after a halt.
+- **Scheduling** — maintenance windows, blackout periods and announcement rules (e.g. 24 h / 1 h before); checked before every start.
+- **Standard changes** — reusable templates with one approval per template (bound to its fingerprint, revocable), entry checks, and series across several hosts. Blueprints bundle several changes under one approval.
+- **Vault** — secrets encrypted with AES-256-GCM, never shown to the model or written to logs, released only inside approved changes.
+- **Evidence** — before/after comparison of containers, ports and services, per-asset check profiles, and an acceptance document (PDF/DOCX) at the end of each change.
+
+```
+You: "Deploy the website from the upload folder to the web host and point example.org at it"
+Alfred: "Planned change (risk high, 13 steps, no downtime): snapshot → copy file (hash-checked)
+         → container → firewall rule → DNS → proxy host + Let's Encrypt → checks.
+         Review: no objections. Approve?"
+```
+
+#### Remote Access
+
+SSH "accesses" to Linux and Windows hosts, linked to CMDB entries. Host keys are pinned after confirmation; a changed key locks the access.
+
+- **Read** — inventory, file reads and checks need no approval. Known read-only commands run directly; unknown ones run in a sandbox (`systemd-run`, read-only, no network).
+- **Execute** — other commands need a one-time approval bound to access and command; commands touching secrets always ask; destructive commands are never allowed.
+- **Change-only actions** — copying files and databases between hosts, placing a hash-checked file from the upload folder (`datei_ablegen`), container images, ISOs and secret transfers only run inside an approved change.
+
+#### Windows, Active Directory, SQL Server & PKI
+
+Fixed, tested PowerShell/Bash building blocks over SSH (secrets via stdin only, one result line per script, code-signed):
+
+- **Active Directory** — forest setup, Kerberos SPNs, computer accounts; Linux hosts joined to AD.
+- **Failover cluster** — including gMSA and file-share witness.
+- **SQL Server** — install, availability groups with listener, planned failover (never with data loss), backups and restore tests with `DBCC CHECKDB`; SQL Server 2025 on Ubuntu with TLS, AD login and Pacemaker/SBD.
+- **PKI** — offline root + enterprise issuing CA, daily read-only check of certificate expiry (90/60/30/14 days), CRL availability and CA backup age.
+- **Standard templates** — Windows Updates and a security baseline (SMB signing, TLS 1.0/1.1 off).
+
+#### Vulnerability Management
+
+- Scans containers (GitHub advisories, NVD CPE, OSV, Trivy image scan) and Linux/Proxmox hosts (pending security updates), enriched with EPSS and the CISA KEV list. Anything that could not be checked is listed with a reason.
+- From severity *high* upward Alfred plans one change per component — critical and actively exploited first. Nothing runs without your approval.
+- Read-only update report for apt packages, major versions and container images.
+
+#### Health & Capacity
+
+- **Health signals** — job register, LLM provider pulse, synthetic probes, degradation watcher (one message per state change), red/yellow/green status.
+- **Storage warnings** — per host and file system (85 % warning, 95 % critical), opens an incident with a cleanup proposal.
+- **Self-update** — update from a checksummed tarball or npm after confirmation; start probe, waits for idle (no running change, project task or voice session), restarts, and the new version confirms itself after two minutes of healthy signals — otherwise the starter falls back to the previous version.
+- **Prometheus** — metrics at `GET /api/metrics`.
+
 ### Infrastructure Management
 
 #### Proxmox VE
@@ -234,7 +327,8 @@ Full Proxmox API integration — manage your hypervisor cluster through natural 
 - Cluster status, nodes, storage overview
 - List, start, stop, shutdown, reboot VMs and containers
 - Snapshots: create, restore, delete
-- Backup (vzdump), migration between nodes
+- Backup (vzdump) and backup jobs (create, delete, exclude), migration between nodes
+- **Proxmox Backup Server** — PBS reachability monitoring; restore from vzdump or PBS as a new, isolated VM (change-only)
 - Task monitoring
 
 ```
@@ -1113,16 +1207,23 @@ alfred/
 │   ├── types/        # Shared TypeScript types
 │   ├── config/       # YAML + env configuration with Zod validation
 │   ├── logger/       # Structured logging (pino)
-│   ├── storage/      # SQLite database, repositories, migrations
+│   ├── storage/      # SQLite + PostgreSQL adapters, repositories, migrations
 │   ├── security/     # Rule engine, rate limiting, audit logging
 │   ├── llm/          # LLM providers, multi-model router, prompt builder
 │   ├── messaging/    # Platform adapters (Telegram, Discord, Matrix, HTTP API, ...)
 │   ├── skills/       # Skill system, built-in skills, MCP integration
-│   ├── core/         # Orchestration: pipeline, scheduler, speech, learning
-│   └── cli/          # CLI commands, setup wizard, bundled entry point
+│   ├── core/         # Orchestration: pipeline, scheduler, speech, learning,
+│   │                 #   infrastructure (CMDB/changes/Windows/SQL/PKI/vulnerabilities),
+│   │                 #   remote access, devices, health signals, cases
+│   ├── mcp-server/   # MCP server for spawned code agents (memory, KG, projects, runbooks)
+│   └── cli/          # CLI commands, setup wizard, satellite, bundled entry point
 └── apps/
-    └── alfred/       # Standalone application entry point
+    ├── alfred/       # Standalone application entry point
+    ├── web/          # Web admin UI (Next.js)
+    └── flutter/      # Desktop & iPhone app, release scripts in release/
 ```
+
+Since autumn 2026 the internal architecture follows a five-layer model (spec: `docs/specs/2026-10-04-jarvis-architektur.md`): **0 health signals** (jobs, providers, probes, watchdogs) → **1 world model** (master data and normal states per source) → **2 event-driven perception** (react in seconds, not on a timer) → **3 cases** instead of loose insights (owner, next step, outcome) → **4 measure & learn** (signals → metrics → consequences), with one interaction layer on top (voice, presence, one thread across platforms).
 
 ### Message Pipeline
 
@@ -1156,7 +1257,10 @@ User Message (Telegram, Discord, Matrix, Signal, WhatsApp, HTTP API, CLI)
 |-----------|-----------|
 | Runtime | Node.js >= 20 |
 | Language | TypeScript 5.7+ |
-| Database | better-sqlite3 |
+| Database | better-sqlite3 (single instance), PostgreSQL + pgvector (cluster) |
+| Cluster | Redis, S3/MinIO |
+| Apps | Flutter (Windows, macOS, Linux, iOS) |
+| Web UI | Next.js 15, React 19 |
 | Logging | pino |
 | Validation | zod |
 | Config | js-yaml + dotenv |
@@ -1189,6 +1293,28 @@ pnpm clean          # Clean build artifacts
 # Bundle for distribution
 pnpm --filter @madh-io/alfred-ai bundle
 ```
+
+Run the full test suite sequentially to avoid memory pressure in the core package:
+
+```bash
+pnpm turbo run test --concurrency=1
+```
+
+### Releases
+
+- **Server** — bump `packages/cli/package.json`, update `CHANGELOG.md` and this README (version badge *and* feature sections), `pnpm build`, run the tests, `node scripts/bundle.mjs`, `npm pack` plus a `.sha256` file. The tarball is installed through Alfred's self-update inbox, which verifies the checksum, runs a start probe and falls back automatically if the new version does not confirm itself.
+- **Apps** — version `X.Y.Z+N` in `apps/flutter/pubspec.yaml` (N increases with every TestFlight upload), commit first (remote builds use the committed state), then:
+
+| Platform | Script | Result |
+|----------|--------|--------|
+| Windows | `node apps/flutter/release/windows.cjs` | signed app + signed Inno Setup installer, uploaded to the server |
+| macOS | `bash apps/flutter/release/macos-fern.sh` | signed, notarized DMG built on the Mac, uploaded via the PC |
+| Linux | `apps/flutter/release/linux.sh` | `.deb` package built on Ubuntu |
+| iOS | `bash apps/flutter/release/ios-testflight-fern.sh` | build, sign and upload to TestFlight on the Mac |
+
+Released apps are picked up by the built-in auto-update (`/api/app/update`).
+
+The step-by-step procedures (including deploy and change handling) live as project skills in `.claude/skills/` (`alfred-release`, `alfred-deploy`, `alfred-app-release`, `alfred-change`, `alfred-auftrag`).
 
 ### Adding a Skill
 
@@ -1295,13 +1421,21 @@ alfred start > /tmp/alfred.log 2>&1 &
 - [x] Delegate Prompt-Modes (task-filtered tool sets for sub-agents)
 - [x] Guided Onboarding Skill
 - [x] Microsoft Teams Adapter (Bot Framework, cluster-aware)
+- [x] Five-layer architecture (health signals, world model, event-driven perception, cases, measure & learn)
+- [x] Satellite system — device service with pairing, signed commands, device control and Claude Code jobs
+- [x] Desktop app (Windows, macOS, Linux) and iPhone app with auto-update, wake word and share extension
+- [x] One conversation across channels with threads
+- [x] Change engine — step plans, independent review, fingerprinted approval, deterministic execution, rollback
+- [x] Remote access with pinned host keys, sandboxed reads and change-only write actions
+- [x] Windows / Active Directory / SQL Server (incl. Linux + Pacemaker) / PKI building blocks
+- [x] Vulnerability management (containers + hosts, EPSS/KEV, automatic change planning)
+- [x] Self-update with start probe and automatic fallback
 - [ ] SharePoint Skill (Sites, Document Libraries, Listen, Search)
 - [ ] Slack Adapter
 - [ ] n8n/Node-RED Skill
-- [ ] Worker/Satellit-System (Remote-Agent auf beliebigen VMs)
+- [ ] Android app
 - [ ] Budget/Einkaufs-Skill (OCR Kassenzettel → Ausgaben tracken)
 - [ ] Self-Skill-Creation
-- [ ] Mobile companion app
 - [ ] Plugin marketplace
 
 ---
