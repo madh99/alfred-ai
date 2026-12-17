@@ -5,7 +5,14 @@ description: Fertigen Alfred-Release (0.19.0-jarvis.<n>) per Tarball auf alfred1
 
 # Alfred Deploy auf alfred1 (.92)
 
-SSH: `ssh -i ~/.ssh/id_ed25519 madh@192.168.1.92`. Skripte liegen auf .92 in `/tmp/`; fehlen sie (Neustart leert /tmp), aus `scripts/` dieses Skills und aus `../alfred-auftrag/scripts/` per scp zurückkopieren.
+SSH: `ssh -i ~/.ssh/id_ed25519 madh@192.168.1.92`. Hilfsskripte liegen auf .92 in `/tmp/`; fehlen sie (Neustart leert /tmp), aus `scripts/` dieses Skills und aus `../alfred-auftrag/scripts/` per scp zurückkopieren.
+
+**Ausnahme Freigabe-Skript (läuft als root):** `approve-sitzung.cjs` NIE aus /tmp starten. Es liegt root-eigen in `/root/alfred/scripts/` (Modus 0644); `deploy-explizit.sh` bricht ab, wenn es fehlt oder unsicher ist. Einmalig bzw. nach Änderung installieren:
+```bash
+scp -q -i ~/.ssh/id_ed25519 .claude/skills/alfred-deploy/scripts/approve-sitzung.cjs madh@192.168.1.92:/tmp/approve-neu.cjs
+ssh … 'sudo install -d -o root -g root -m 0755 /root/alfred/scripts && sudo install -o root -g root -m 0644 /tmp/approve-neu.cjs /root/alfred/scripts/approve-sitzung.cjs && rm -f /tmp/approve-neu.cjs'
+```
+Das Skript gibt nur die EINE offene Bestätigung mit `skillName=selbstupdate`, `action=aktualisieren`, `quelle=datei` und exakt dieser Version frei; bei 0 oder mehreren Treffern nichts (fail-closed).
 
 ## 1. Voraussetzungen — alle müssen stimmen, sonst NICHT deployen
 ```bash
