@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2003-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2004-blue" alt="Version">
   <img src="https://img.shields.io/badge/node-%3E%3D20-green" alt="Node">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/typescript-5.7+-blue" alt="TypeScript">
@@ -116,7 +116,7 @@ Alfred exposes capabilities as **skills** — tools the LLM can call autonomousl
 | **Documents** | `document` | PDF, DOCX, TXT, CSV, Markdown — RAG with semantic search. OCR via Mistral |
 | **Code** | `code_sandbox`, `code_agent`, `project_agent` | Sandboxed JS/Python execution, CLI coding agent orchestration, autonomous project agent |
 | **Infrastructure** | `proxmox`, `unifi`, `homeassistant`, `docker`, `bmw`, `monitor`, `database`, `mqtt`, `mikrotik`, `commvault` | Proxmox VE cluster, UniFi network, Home Assistant smart home, Docker containers, BMW CarData (REST + MQTT Streaming + Reifendiagnose + Fahrzeugbild), health checks, MQTT pub/sub, **MikroTik RouterOS** (34 Actions: Monitoring, Firewall, NAT, DHCP, Routing, Troubleshooting, Multi-Router), **Commvault** (15 Actions: Jobs, Clients, Storage, Alerts, SLA Reports, LLM-Analyse, Auto-Retry, ITSM-Integration) |
-| **Infra Pipeline** | `cloudflare_dns`, `nginx_proxy_manager`, `pfsense`, `deploy` | Cloudflare DNS (Zonen, Records, Multi-Level TLD), Nginx Proxy Manager (Hosts, SSL), pfSense Firewall (Rules, VLANs, Gateways), SSH-basiertes Deployment mit Full Orchestrator (VM/LXC erstellen → Deploy → DNS → Proxy → Firewall) |
+| **Infra Pipeline** | `cloudflare_dns`, `nginx_proxy_manager`, `pfsense`, `deploy` | Cloudflare DNS (Zonen, Records, Multi-Level TLD), Nginx Proxy Manager (Hosts, SSL via Let's Encrypt or reuse of an existing certificate), pfSense Firewall (Rules, VLANs, Gateways), SSH-basiertes Deployment mit Full Orchestrator (VM/LXC erstellen → Deploy → DNS → Proxy → Firewall) |
 | **CMDB & ITSM** | `cmdb`, `itsm`, `infra_docs` | Configuration Management Database (Auto-Discovery aus 8 Infra-Skills inkl. MikroTik), Incident/Change/Service Management, Impact-Analysis, InfraDocs (Inventar, Topologie, Runbooks) |
 | **Backup** | `system_backup`, `database` (backup/restore) | System-Backup (Alfred DB + Tokens + Config, Zeitplan, Retention, S3/MinIO), Database-Backup für alle 7 Provider (PG, MySQL, MS SQL mit Backup-Ketten, SQLite, MongoDB, Redis, InfluxDB) |
 | **Navigation & Travel** | `routing`, `transit_search`, `travel` | Google Routes API (Live-Traffic), Öffentlicher Nahverkehr Österreich (HAFAS), Flugsuche & Reiseplanung (Kiwi/Booking.com) |

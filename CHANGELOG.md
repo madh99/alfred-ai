@@ -5,6 +5,13 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Nginx Proxy Manager: vorhandenes Zertifikat einem Host zuweisen (v2004)
+
+- **`create_host` und `update_host` nehmen `certificate_id`:** Statt immer ein neues Let’s-Encrypt-Zertifikat anzufordern, kann ein vorhandenes Zertifikat zugewiesen werden. Damit lässt sich ein gelöschter Proxy-Host als echter Rückweg mit seinem bisherigen Zertifikat wiederherstellen, und Hosts können umziehen, ohne neue Zertifikate auszustellen. Realfall 21.12.: Die Stilllegung von rs.3033.at konnte nicht geplant werden, weil der Rückweg von `delete_host` das Zertifikat nicht zurückgeben konnte.
+- **Fail-closed geprüft:** Das Zertifikat muss existieren und jede Domain des Hosts abdecken (exakt oder Wildcard über genau eine Ebene). Sonst bricht die Aktion ohne Änderung ab; `certificate_id` zusammen mit `ssl: false` wird abgewiesen. Ein schon vorhandener Host mit einem anderen Zertifikat wird nicht still umgestellt.
+- **Kein Let’s-Encrypt-Zeitlimit für vorhandene Zertifikate:** Die Anfrage läuft mit 30 s statt 180 s, weil nichts ausgestellt wird.
+- **`update_host`** entfernt vor dem Schreiben auch die Lesefelder `owner` und `access_list`, wie es `create_host` seit v1687 tut.
+
 ### Added — Datei aus dem Übergabeordner hashgeprüft auf einen Host ablegen (v2003)
 
 - **Neue Fernzugriff-Aktion `datei_ablegen`:** Sie überträgt eine Datei aus dem festen Übergabeordner des Servers (`<Datenordner>/uebergabe`) auf einen Linux-Zugang. Bisher konnte `kopieren` nur von Zugang zu Zugang kopieren. Für Alfreds eigenen Server gibt es keinen Zugang, deshalb musste ein Change das Bereitstellen einer übergebenen Datei dem Owner überlassen. Realfall: die Website-ZIP im linoraOS-Change.

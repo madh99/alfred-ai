@@ -3,6 +3,19 @@ import { Skill } from '../skill.js';
 
 type Action = 'list_hosts' | 'create_host' | 'update_host' | 'delete_host' | 'list_certificates' | 'renew_certificate';
 
+/** v2004 — deckt der Zertifikatsname die Domain ab? Exakt oder Wildcard über genau eine Ebene (*.a.b deckt x.a.b, nicht a.b und nicht y.x.a.b). */
+export function zertifikatDeckt(zertNamen: string[], domain: string): boolean {
+  const d = domain.trim().toLowerCase().replace(/\.$/, '');
+  return zertNamen.some(n => {
+    const z = n.trim().toLowerCase().replace(/\.$/, '');
+    if (z === d) return true;
+    if (!z.startsWith('*.')) return false;
+    const rest = z.slice(2);
+    const i = d.indexOf('.');
+    return i > 0 && d.slice(i + 1) === rest;
+  });
+}
+
 export class NginxProxyManagerSkill extends Skill {
   readonly metadata: SkillMetadata = {
     name: 'nginx_proxy_manager',
@@ -11,8 +24,8 @@ export class NginxProxyManagerSkill extends Skill {
     description:
       'Nginx Proxy Manager — Reverse-Proxy-Verwaltung mit automatischem SSL. ' +
       '"list_hosts" zeigt alle Proxy-Hosts. ' +
-      '"create_host" erstellt einen neuen Proxy-Host (domain, target_host, target_port). SSL via Let\'s Encrypt automatisch. ' +
-      '"update_host" aktualisiert einen Host (host_id). ' +
+      '"create_host" erstellt einen neuen Proxy-Host (domain, target_host, target_port). SSL via Let\'s Encrypt automatisch — oder mit certificate_id ein VORHANDENES Zertifikat zuweisen (muss alle Domains abdecken; z.B. Rückweg nach delete_host). ' +
+      '"update_host" aktualisiert einen Host (host_id), certificate_id weist ein vorhandenes Zertifikat zu. ' +
       '"delete_host" löscht einen Host (host_id). ' +
       '"list_certificates" zeigt SSL-Zertifikate. "renew_certificate" (certificate_id) erneuert ein Let\u2019s-Encrypt-Zertifikat und prüft danach das Ablaufdatum (Standard-Change f).',
     riskLevel: 'write',
@@ -21,7 +34,7 @@ export class NginxProxyManagerSkill extends Skill {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['list_hosts', 'create_host', 'update_host', 'delete_host', 'list_certificates', 'renew_certificate'] },
-        certificate_id: { type: 'number', description: 'renew_certificate: ID aus list_certificates' },
+        certificate_id: { type: 'number', description: 'renew_certificate: ID aus list_certificates. create_host/update_host: vorhandenes Zertifikat zuweisen statt ein neues anzufordern' },
         domain: { type: 'string', description: 'Domain für den Proxy-Host (z.B. uboot.cc)' },
         target_host: { type: 'string', description: 'Ziel-IP oder Hostname (z.B. 192.168.1.95)' },
         target_port: { type: 'number', description: 'Ziel-Port (z.B. 3000)' },
@@ -134,6 +147,14 @@ export class NginxProxyManagerSkill extends Skill {
     const ssl = input.ssl !== false;
     const forceSsl = input.force_ssl !== false;
     const scheme = (input.forward_scheme as string) ?? 'http';
+    // v2004 — vorhandenes Zertifikat zuweisen (Rückweg nach delete_host, Umzug) statt ein neues anzufordern; fail-closed
+    let zertId: number | undefined;
+    if (input.certificate_id !== undefined) {
+      if (input.ssl === false) return { success: false, error: 'certificate_id und ssl:false widersprechen sich' };
+      const g = await this.zertifikatGeprueft(input.certificate_id, domains);
+      if ('fehler' in g) return { success: false, error: g.fehler };
+      zertId = g.id;
+    }
 
     const body: Record<string, unknown> = {
       domain_names: domains,
@@ -154,8 +175,10 @@ export class NginxProxyManagerSkill extends Skill {
       locations: [],
     };
 
-    // If SSL requested, create with Let's Encrypt
-    if (ssl) {
+    // If SSL requested, create with Let's Encrypt — oder mit dem vorhandenen, geprüften Zertifikat
+    if (zertId !== undefined) {
+      body.certificate_id = zertId;
+    } else if (ssl) {
       body.certificate_id = 'new';
       body.meta = {
         letsencrypt_email: this.email,
@@ -173,15 +196,19 @@ export class NginxProxyManagerSkill extends Skill {
       if (vorhanden.forward_host !== targetHost || Number(vorhanden.forward_port) !== Number(targetPort)) {
         return { success: false, error: `${domain} gibt es schon als Proxy Host ${vorhanden.id} mit anderem Ziel (${String(vorhanden.forward_host)}:${String(vorhanden.forward_port)}) — update_host verwenden` };
       }
+      if (zertId !== undefined && vorhanden.certificate_id && Number(vorhanden.certificate_id) !== zertId) {
+        return { success: false, error: `${domain} gibt es schon als Proxy Host ${vorhanden.id} mit Zertifikat ${String(vorhanden.certificate_id)} statt ${zertId} — update_host verwenden` };
+      }
       const nach: Record<string, unknown> = {};
-      if (ssl && !vorhanden.certificate_id) { nach.certificate_id = 'new'; nach.meta = { letsencrypt_email: this.email, letsencrypt_agree: true, dns_challenge: false }; }
+      if (zertId !== undefined && !vorhanden.certificate_id) nach.certificate_id = zertId;
+      else if (ssl && !vorhanden.certificate_id) { nach.certificate_id = 'new'; nach.meta = { letsencrypt_email: this.email, letsencrypt_agree: true, dns_challenge: false }; }
       if (ssl && forceSsl && !vorhanden.ssl_forced) nach.ssl_forced = 1;
       if (ssl && !vorhanden.http2_support) nach.http2_support = 1;
       if (!vorhanden.allow_websocket_upgrade) nach.allow_websocket_upgrade = 1;
       if (Object.keys(nach).length) {
         const voll: Record<string, unknown> = { ...(await this.npmFetch(`/nginx/proxy-hosts/${vorhanden.id}`) as Record<string, unknown>), ...nach };
         for (const key of ['id', 'created_on', 'modified_on', 'owner_user_id', 'certificate', 'owner', 'access_list']) delete voll[key];
-        await this.npmFetch(`/nginx/proxy-hosts/${vorhanden.id}`, { method: 'PUT', body: JSON.stringify(voll) }, nach.certificate_id ? 180_000 : 30_000);
+        await this.npmFetch(`/nginx/proxy-hosts/${vorhanden.id}`, { method: 'PUT', body: JSON.stringify(voll) }, nach.certificate_id === 'new' ? 180_000 : 30_000);
       }
       return {
         success: true,
@@ -193,12 +220,12 @@ export class NginxProxyManagerSkill extends Skill {
     const result = await this.npmFetch('/nginx/proxy-hosts', {
       method: 'POST',
       body: JSON.stringify(body),
-    }, ssl ? 180_000 : 30_000) as { id: number; domain_names: string[] };
+    }, body.certificate_id === 'new' ? 180_000 : 30_000) as { id: number; domain_names: string[] };
 
     return {
       success: true,
       data: result,
-      display: `✅ Proxy Host erstellt: ${domains.join(', ')} → ${scheme}://${targetHost}:${targetPort}${ssl ? ' (SSL auto)' : ''} — ID: ${result.id}`,
+      display: `✅ Proxy Host erstellt: ${domains.join(', ')} → ${scheme}://${targetHost}:${targetPort}${zertId !== undefined ? ` (Zertifikat ${zertId})` : ssl ? ' (SSL auto)' : ''} — ID: ${result.id}`,
     };
   }
 
@@ -216,9 +243,14 @@ export class NginxProxyManagerSkill extends Skill {
     if (input.target_port) body.forward_port = input.target_port;
     if (input.forward_scheme) body.forward_scheme = input.forward_scheme;
     if (input.force_ssl !== undefined) body.ssl_forced = input.force_ssl ? 1 : 0;
+    if (input.certificate_id !== undefined) {
+      const g = await this.zertifikatGeprueft(input.certificate_id, (body.domain_names as string[] | undefined) ?? []);
+      if ('fehler' in g) return { success: false, error: g.fehler };
+      body.certificate_id = g.id;
+    }
 
     // Remove read-only fields
-    for (const key of ['id', 'created_on', 'modified_on', 'owner_user_id', 'certificate']) {
+    for (const key of ['id', 'created_on', 'modified_on', 'owner_user_id', 'certificate', 'owner', 'access_list']) {
       delete body[key];
     }
 
@@ -236,6 +268,18 @@ export class NginxProxyManagerSkill extends Skill {
 
     await this.npmFetch(`/nginx/proxy-hosts/${hostId}`, { method: 'DELETE' });
     return { success: true, display: `✅ Proxy Host ${hostId} gelöscht` };
+  }
+
+  /** v2004 — vorhandenes Zertifikat: muss existieren und jede Domain des Hosts abdecken, sonst Abbruch ohne Änderung */
+  private async zertifikatGeprueft(roh: unknown, domains: string[]): Promise<{ id: number } | { fehler: string }> {
+    const id = Number(roh);
+    if (!Number.isInteger(id) || id < 1) return { fehler: 'certificate_id muss eine Zertifikats-ID aus list_certificates sein' };
+    if (!domains.length) return { fehler: 'Host ohne Domains — Zertifikat nicht prüfbar' };
+    const z = (await this.npmFetch('/nginx/certificates') as Array<{ id: number; domain_names: string[]; expires_on?: string }>).find(c => c.id === id);
+    if (!z) return { fehler: `Zertifikat ${id} gibt es nicht` };
+    const fehlt = domains.filter(d => !zertifikatDeckt(z.domain_names ?? [], d));
+    if (fehlt.length) return { fehler: `Zertifikat ${id} (${(z.domain_names ?? []).join(', ')}) deckt ${fehlt.join(', ')} nicht ab` };
+    return { id };
   }
 
   /** Spec I4b Teil 4, Vorlage (f): Let's-Encrypt-Zertifikat erneuern; gilt erst, wenn das Ablaufdatum danach später liegt */

@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { NginxProxyManagerSkill } from '../built-in/nginx-proxy-manager.js';
+import { NginxProxyManagerSkill, zertifikatDeckt } from '../built-in/nginx-proxy-manager.js';
+
+const ZERTS = [
+  { id: 3, domain_names: ['rs.3033.at'], expires_on: '2027-02-21 14:18:09' },
+  { id: 7, domain_names: ['*.3033.at'], expires_on: '2027-03-01 00:00:00' },
+];
 
 // v1687 — Realfall 26.10. (Matrix J Schritt 21): create_host nach Zeitüberschreitung wiederholbar, kein zweiter Host
 function welt(hosts: Array<Record<string, unknown>>) {
@@ -9,6 +14,7 @@ function welt(hosts: Array<Record<string, unknown>>) {
     const m = o?.method ?? 'GET';
     aufrufe.push({ m, p, ...(o?.body ? { b: JSON.parse(String(o.body)) } : {}), ...(t ? { t } : {}) });
     if (m === 'GET' && p === '/nginx/proxy-hosts') return hosts;
+    if (m === 'GET' && p === '/nginx/certificates') return ZERTS;
     if (m === 'GET' && p.startsWith('/nginx/proxy-hosts/')) return { ...hosts.find(h => `/nginx/proxy-hosts/${h.id}` === p), owner: {}, certificate: {} };
     if (m === 'PUT') return {};
     if (m === 'POST') return { id: 99, domain_names: [(JSON.parse(String(o!.body)) as { domain_names: string[] }).domain_names[0]] };
@@ -34,5 +40,67 @@ describe('v1687 NPM create_host wiederholbar', () => {
     const n = await w.s.execute({ action: 'create_host', domain: 'neu.3033.at', target_host: '10.203.27.2', target_port: 8090 }, {} as never);
     expect(n.success).toBe(true);
     expect(w.aufrufe.find(a => a.m === 'POST')!.t).toBe(180_000);
+  });
+});
+
+// v2004 — Realfall 21.12. (rs.3033.at): Rückweg von delete_host muss das vorhandene Zertifikat wieder zuweisen können
+describe('v2004 NPM vorhandenes Zertifikat zuweisen', () => {
+  it('zertifikatDeckt: exakt und Wildcard über genau eine Ebene', () => {
+    expect(zertifikatDeckt(['rs.3033.at'], 'RS.3033.at.')).toBe(true);
+    expect(zertifikatDeckt(['*.3033.at'], 'rdp.3033.at')).toBe(true);
+    expect(zertifikatDeckt(['*.3033.at'], '3033.at')).toBe(false);
+    expect(zertifikatDeckt(['*.3033.at'], 'a.b.3033.at')).toBe(false);
+    expect(zertifikatDeckt(['rs.3033.at'], 'rdp.3033.at')).toBe(false);
+    expect(zertifikatDeckt([], 'rs.3033.at')).toBe(false);
+  });
+
+  it('create_host mit certificate_id: POST mit genau diesem Zertifikat, ohne Let’s-Encrypt-Anforderung, kurzes Zeitlimit', async () => {
+    const w = welt([]);
+    const r = await w.s.execute({ action: 'create_host', domain: 'rs.3033.at', target_host: '192.168.1.211', target_port: 5000, certificate_id: 3 }, {} as never);
+    expect(r.success).toBe(true);
+    expect((r.data as { id: number }).id).toBe(99);
+    const post = w.aufrufe.find(a => a.m === 'POST')!;
+    expect(post.b).toMatchObject({ certificate_id: 3, domain_names: ['rs.3033.at'] });
+    expect(post.b!.meta).not.toHaveProperty('letsencrypt_email');
+    expect(post.t).toBe(30_000);
+  });
+
+  it('fail-closed: unbekanntes, nicht deckendes oder widersprüchliches Zertifikat → keine Änderung', async () => {
+    for (const eingabe of [
+      { certificate_id: 42 },
+      { certificate_id: 3, additional_domains: ['www.rs.3033.at'] },
+      { certificate_id: 3, ssl: false },
+      { certificate_id: 'drei' },
+    ]) {
+      const w = welt([]);
+      const r = await w.s.execute({ action: 'create_host', domain: 'rs.3033.at', target_host: '192.168.1.211', target_port: 5000, ...eingabe }, {} as never);
+      expect(r.success).toBe(false);
+      expect(w.aufrufe.some(a => a.m === 'POST' || a.m === 'PUT')).toBe(false);
+    }
+  });
+
+  it('vorhandener Host mit anderem Zertifikat: abweisen; ohne Zertifikat: genau dieses nachziehen', async () => {
+    const anders = welt([{ id: 3, domain_names: ['rs.3033.at'], forward_host: '192.168.1.211', forward_port: 5000, certificate_id: 7 }]);
+    expect((await anders.s.execute({ action: 'create_host', domain: 'rs.3033.at', target_host: '192.168.1.211', target_port: 5000, certificate_id: 3 }, {} as never)).success).toBe(false);
+    expect(anders.aufrufe.some(a => a.m === 'PUT')).toBe(false);
+
+    const ohne = welt([{ id: 3, domain_names: ['rs.3033.at'], forward_host: '192.168.1.211', forward_port: 5000, certificate_id: 0, ssl_forced: 1, http2_support: 1, allow_websocket_upgrade: 1 }]);
+    const r = await ohne.s.execute({ action: 'create_host', domain: 'rs.3033.at', target_host: '192.168.1.211', target_port: 5000, certificate_id: 3 }, {} as never);
+    expect(r.success).toBe(true);
+    const put = ohne.aufrufe.find(a => a.m === 'PUT')!;
+    expect(put.b).toMatchObject({ certificate_id: 3 });
+    expect(put.t).toBe(30_000);
+  });
+
+  it('update_host mit certificate_id: prüft gegen die Domains des Hosts und setzt die ID', async () => {
+    const w = welt([{ id: 4, domain_names: ['rdp.3033.at'], forward_host: '10.203.25.2', forward_port: 8080, certificate_id: 0 }]);
+    expect((await w.s.execute({ action: 'update_host', host_id: 4, certificate_id: 3 }, {} as never)).success).toBe(false);
+    expect(w.aufrufe.some(a => a.m === 'PUT')).toBe(false);
+    const ok = await w.s.execute({ action: 'update_host', host_id: 4, certificate_id: 7 }, {} as never);
+    expect(ok.success).toBe(true);
+    const put = w.aufrufe.find(a => a.m === 'PUT')!;
+    expect(put.b).toMatchObject({ certificate_id: 7 });
+    expect(put.b).not.toHaveProperty('owner');
+    expect(put.b).not.toHaveProperty('certificate');
   });
 });
