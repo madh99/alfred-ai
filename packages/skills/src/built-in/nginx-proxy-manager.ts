@@ -16,6 +16,18 @@ export function zertifikatDeckt(zertNamen: string[], domain: string): boolean {
   });
 }
 
+/** v2005 — optionale Host-Schalter; nur echte Booleans, sonst Fehler (kein stilles Umdeuten von "false" o. Ä.) */
+export function hostSchalter(input: Record<string, unknown>): { http2?: boolean; websocket?: boolean; block_exploits?: boolean } | { fehler: string } {
+  const aus: { http2?: boolean; websocket?: boolean; block_exploits?: boolean } = {};
+  for (const k of ['http2', 'websocket', 'block_exploits'] as const) {
+    const v = input[k];
+    if (v === undefined) continue;
+    if (typeof v !== 'boolean') return { fehler: `${k} muss true oder false sein` };
+    aus[k] = v;
+  }
+  return aus;
+}
+
 export class NginxProxyManagerSkill extends Skill {
   readonly metadata: SkillMetadata = {
     name: 'nginx_proxy_manager',
@@ -24,7 +36,7 @@ export class NginxProxyManagerSkill extends Skill {
     description:
       'Nginx Proxy Manager — Reverse-Proxy-Verwaltung mit automatischem SSL. ' +
       '"list_hosts" zeigt alle Proxy-Hosts. ' +
-      '"create_host" erstellt einen neuen Proxy-Host (domain, target_host, target_port). SSL via Let\'s Encrypt automatisch — oder mit certificate_id ein VORHANDENES Zertifikat zuweisen (muss alle Domains abdecken; z.B. Rückweg nach delete_host). ' +
+      '"create_host" erstellt einen neuen Proxy-Host (domain, target_host, target_port). SSL via Let\'s Encrypt automatisch — oder mit certificate_id ein VORHANDENES Zertifikat zuweisen (muss alle Domains abdecken; z.B. Rückweg nach delete_host). Optional http2, websocket, block_exploits (sonst an) — für einen exakten Rückweg die erfassten Werte des alten Hosts übergeben. ' +
       '"update_host" aktualisiert einen Host (host_id), certificate_id weist ein vorhandenes Zertifikat zu. ' +
       '"delete_host" löscht einen Host (host_id). ' +
       '"list_certificates" zeigt SSL-Zertifikate. "renew_certificate" (certificate_id) erneuert ein Let\u2019s-Encrypt-Zertifikat und prüft danach das Ablaufdatum (Standard-Change f).',
@@ -43,6 +55,9 @@ export class NginxProxyManagerSkill extends Skill {
         host_id: { type: 'number', description: 'Host-ID für update/delete' },
         forward_scheme: { type: 'string', description: 'http oder https (default: http)' },
         additional_domains: { type: 'array', items: { type: 'string' }, description: 'Weitere Domains für denselben Host' },
+        http2: { type: 'boolean', description: 'create_host/update_host: HTTP/2 (default bei create: true)' },
+        websocket: { type: 'boolean', description: 'create_host/update_host: WebSocket-Upgrade erlauben (default bei create: true)' },
+        block_exploits: { type: 'boolean', description: 'create_host/update_host: „Block Common Exploits“ (default bei create: true). Für exakte Rückwege die erfassten Werte des alten Hosts übergeben' },
       },
       required: ['action'],
     },
@@ -147,6 +162,9 @@ export class NginxProxyManagerSkill extends Skill {
     const ssl = input.ssl !== false;
     const forceSsl = input.force_ssl !== false;
     const scheme = (input.forward_scheme as string) ?? 'http';
+    const sch = hostSchalter(input);
+    if ('fehler' in sch) return { success: false, error: sch.fehler };
+    const http2 = sch.http2 ?? true, websocket = sch.websocket ?? true, blockExploits = sch.block_exploits ?? true;
     // v2004 — vorhandenes Zertifikat zuweisen (Rückweg nach delete_host, Umzug) statt ein neues anzufordern; fail-closed
     let zertId: number | undefined;
     if (input.certificate_id !== undefined) {
@@ -164,9 +182,9 @@ export class NginxProxyManagerSkill extends Skill {
       access_list_id: 0,
       certificate_id: 0,
       ssl_forced: forceSsl ? 1 : 0,
-      http2_support: 1,
-      block_exploits: 1,
-      allow_websocket_upgrade: 1,
+      http2_support: http2 ? 1 : 0,
+      block_exploits: blockExploits ? 1 : 0,
+      allow_websocket_upgrade: websocket ? 1 : 0,
       meta: {
         letsencrypt_agree: true,
         dns_challenge: false,
@@ -203,8 +221,12 @@ export class NginxProxyManagerSkill extends Skill {
       if (zertId !== undefined && !vorhanden.certificate_id) nach.certificate_id = zertId;
       else if (ssl && !vorhanden.certificate_id) { nach.certificate_id = 'new'; nach.meta = { letsencrypt_email: this.email, letsencrypt_agree: true, dns_challenge: false }; }
       if (ssl && forceSsl && !vorhanden.ssl_forced) nach.ssl_forced = 1;
-      if (ssl && !vorhanden.http2_support) nach.http2_support = 1;
-      if (!vorhanden.allow_websocket_upgrade) nach.allow_websocket_upgrade = 1;
+      // v2005 — ausdrücklich übergebene Schalter gelten exakt; ohne Angabe wie bisher nur einschalten
+      if (sch.http2 !== undefined) { if (Boolean(vorhanden.http2_support) !== sch.http2) nach.http2_support = sch.http2 ? 1 : 0; }
+      else if (ssl && !vorhanden.http2_support) nach.http2_support = 1;
+      if (sch.websocket !== undefined) { if (Boolean(vorhanden.allow_websocket_upgrade) !== sch.websocket) nach.allow_websocket_upgrade = sch.websocket ? 1 : 0; }
+      else if (!vorhanden.allow_websocket_upgrade) nach.allow_websocket_upgrade = 1;
+      if (sch.block_exploits !== undefined && Boolean(vorhanden.block_exploits) !== sch.block_exploits) nach.block_exploits = sch.block_exploits ? 1 : 0;
       if (Object.keys(nach).length) {
         const voll: Record<string, unknown> = { ...(await this.npmFetch(`/nginx/proxy-hosts/${vorhanden.id}`) as Record<string, unknown>), ...nach };
         for (const key of ['id', 'created_on', 'modified_on', 'owner_user_id', 'certificate', 'owner', 'access_list']) delete voll[key];
@@ -243,6 +265,11 @@ export class NginxProxyManagerSkill extends Skill {
     if (input.target_port) body.forward_port = input.target_port;
     if (input.forward_scheme) body.forward_scheme = input.forward_scheme;
     if (input.force_ssl !== undefined) body.ssl_forced = input.force_ssl ? 1 : 0;
+    const sch = hostSchalter(input);
+    if ('fehler' in sch) return { success: false, error: sch.fehler };
+    if (sch.http2 !== undefined) body.http2_support = sch.http2 ? 1 : 0;
+    if (sch.websocket !== undefined) body.allow_websocket_upgrade = sch.websocket ? 1 : 0;
+    if (sch.block_exploits !== undefined) body.block_exploits = sch.block_exploits ? 1 : 0;
     if (input.certificate_id !== undefined) {
       const g = await this.zertifikatGeprueft(input.certificate_id, (body.domain_names as string[] | undefined) ?? []);
       if ('fehler' in g) return { success: false, error: g.fehler };

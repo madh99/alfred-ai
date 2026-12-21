@@ -5,6 +5,12 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Nginx Proxy Manager: Host-Schalter für exakte Rückwege (v2005)
+
+- **`create_host` und `update_host` nehmen `http2`, `websocket` und `block_exploits`:** Bisher legte `create_host` jeden Host fest mit HTTP/2, WebSocket-Upgrade und „Block Common Exploits“ an. Ein Rückweg nach `delete_host` konnte einen Host mit abweichenden Einstellungen deshalb nicht exakt wiederherstellen. Realfall 21.12.: rs.3033.at (Host 3) hat WebSocket und Exploit-Block aus — die Stilllegung war ohne exakten Rückweg nicht planbar.
+- **Ohne Angabe unverändert:** Neue Hosts bekommen weiter alle drei Schalter an. Übergebene Werte gelten exakt, auch beim Übernehmen eines schon vorhandenen Hosts (dort wird auch ausgeschaltet).
+- **Nur echte Booleans:** Andere Werte (z. B. `"false"`) werden ohne Änderung abgewiesen.
+
 ### Added — Nginx Proxy Manager: vorhandenes Zertifikat einem Host zuweisen (v2004)
 
 - **`create_host` und `update_host` nehmen `certificate_id`:** Statt immer ein neues Let’s-Encrypt-Zertifikat anzufordern, kann ein vorhandenes Zertifikat zugewiesen werden. Damit lässt sich ein gelöschter Proxy-Host als echter Rückweg mit seinem bisherigen Zertifikat wiederherstellen, und Hosts können umziehen, ohne neue Zertifikate auszustellen. Realfall 21.12.: Die Stilllegung von rs.3033.at konnte nicht geplant werden, weil der Rückweg von `delete_host` das Zertifikat nicht zurückgeben konnte.

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { NginxProxyManagerSkill, zertifikatDeckt } from '../built-in/nginx-proxy-manager.js';
+import { NginxProxyManagerSkill, zertifikatDeckt, hostSchalter } from '../built-in/nginx-proxy-manager.js';
 
 const ZERTS = [
   { id: 3, domain_names: ['rs.3033.at'], expires_on: '2027-02-21 14:18:09' },
@@ -102,5 +102,47 @@ describe('v2004 NPM vorhandenes Zertifikat zuweisen', () => {
     expect(put.b).toMatchObject({ certificate_id: 7 });
     expect(put.b).not.toHaveProperty('owner');
     expect(put.b).not.toHaveProperty('certificate');
+  });
+});
+
+// v2005 — Realfall 21.12. (rs.3033.at): exakter Rückweg braucht die Host-Schalter des alten Hosts (Host 3: WebSocket aus, Block Exploits aus)
+describe('v2005 NPM Host-Schalter http2/websocket/block_exploits', () => {
+  it('hostSchalter: nur echte Booleans', () => {
+    expect(hostSchalter({})).toEqual({});
+    expect(hostSchalter({ websocket: false, block_exploits: false, http2: true })).toEqual({ websocket: false, block_exploits: false, http2: true });
+    expect('fehler' in hostSchalter({ websocket: 'false' })).toBe(true);
+    expect('fehler' in hostSchalter({ http2: 0 })).toBe(true);
+  });
+
+  it('create_host ohne Angabe: alles an (unverändert); mit Angabe: exakt die erfassten Werte', async () => {
+    const std = welt([]);
+    await std.s.execute({ action: 'create_host', domain: 'neu.3033.at', target_host: '10.0.0.1', target_port: 80 }, {} as never);
+    expect(std.aufrufe.find(a => a.m === 'POST')!.b).toMatchObject({ http2_support: 1, allow_websocket_upgrade: 1, block_exploits: 1 });
+
+    const rw = welt([]);
+    const r = await rw.s.execute({ action: 'create_host', domain: 'rs.3033.at', target_host: '192.168.1.211', target_port: 5000, certificate_id: 3, force_ssl: true, http2: true, websocket: false, block_exploits: false }, {} as never);
+    expect(r.success).toBe(true);
+    expect(rw.aufrufe.find(a => a.m === 'POST')!.b).toMatchObject({ certificate_id: 3, ssl_forced: 1, http2_support: 1, allow_websocket_upgrade: 0, block_exploits: 0 });
+  });
+
+  it('ungültiger Schalter: keine Änderung', async () => {
+    const w = welt([]);
+    expect((await w.s.execute({ action: 'create_host', domain: 'rs.3033.at', target_host: '192.168.1.211', target_port: 5000, websocket: 'nein' }, {} as never)).success).toBe(false);
+    expect((await w.s.execute({ action: 'update_host', host_id: 4, block_exploits: 'aus' }, {} as never)).success).toBe(false);
+    expect(w.aufrufe.some(a => a.m === 'POST' || a.m === 'PUT')).toBe(false);
+  });
+
+  it('vorhandener Host: ausdrücklich übergebene Schalter werden exakt nachgezogen, auch ausschalten', async () => {
+    const w = welt([{ id: 3, domain_names: ['rs.3033.at'], forward_host: '192.168.1.211', forward_port: 5000, certificate_id: 3, ssl_forced: 1, http2_support: 1, allow_websocket_upgrade: 1, block_exploits: 1 }]);
+    const r = await w.s.execute({ action: 'create_host', domain: 'rs.3033.at', target_host: '192.168.1.211', target_port: 5000, certificate_id: 3, websocket: false, block_exploits: false }, {} as never);
+    expect(r.success).toBe(true);
+    expect(w.aufrufe.some(a => a.m === 'POST')).toBe(false);
+    expect(w.aufrufe.find(a => a.m === 'PUT')!.b).toMatchObject({ allow_websocket_upgrade: 0, block_exploits: 0, http2_support: 1, certificate_id: 3 });
+  });
+
+  it('update_host setzt nur übergebene Schalter', async () => {
+    const w = welt([{ id: 4, domain_names: ['rdp.3033.at'], forward_host: '10.203.25.2', forward_port: 8080, http2_support: 1, allow_websocket_upgrade: 1, block_exploits: 1 }]);
+    expect((await w.s.execute({ action: 'update_host', host_id: 4, block_exploits: false }, {} as never)).success).toBe(true);
+    expect(w.aufrufe.find(a => a.m === 'PUT')!.b).toMatchObject({ block_exploits: 0, allow_websocket_upgrade: 1, http2_support: 1 });
   });
 });
