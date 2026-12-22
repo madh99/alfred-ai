@@ -77,6 +77,8 @@ export const MultiModelConfigSchema = z.object({
   strong: LLMProviderConfigSchema.optional(),
   // v1922 (Spec Stufe ultra) — oberhalb von strong, nur auf Auslöser; nicht konfiguriert → strong
   ultra: LLMProviderConfigSchema.optional(),
+  // v2008 — Ersatz für ultra (anderer Anbieter); nur in der Ausfallkette, nie direkt geroutet
+  ultra_fallback: LLMProviderConfigSchema.optional(),
   // v979 — hochwertige Serienproduktion (Studio-Texte u.ä.): Qualität über
   // fast, Kosten unter strong; nicht konfiguriert → Router nutzt default
   medium: LLMProviderConfigSchema.optional(),

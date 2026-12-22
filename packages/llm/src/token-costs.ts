@@ -190,8 +190,22 @@ const PRICING_TABLE: [pattern: string, pricing: ModelPricing][] = [
  * Look up pricing for a model by prefix matching.
  * Returns undefined for unknown models (e.g. local/Ollama).
  */
+/**
+ * v2008 — Modellkern: Schreibweisen anderer Wege auf die Tabellen-ID abbilden. OpenRouter liefert
+ * „anthropic/claude-opus-5.6“, „openai/gpt-6.2-sol:batch“, „mistralai/mistral-5-flash“ — ohne Abbildung
+ * fand weder die Preis- noch die Kontexttabelle einen Treffer (Kosten 0) und die modellabhängigen
+ * Parameterregeln (temperature, Token-Limit, Denkstufe) griffen nicht.
+ */
+export function modellKern(model: string): string {
+  let m = (model ?? '').toLowerCase().trim();
+  m = m.replace(/^[a-z0-9_.-]+\//, '');          // Anbieter-Präfix (anthropic/, openai/, google/, mistralai/)
+  m = m.replace(/:(batch|free|nitro|floor|beta|online|thinking|extended)$/, ''); // OpenRouter-Varianten
+  if (m.startsWith('claude-')) m = m.replace(/(\d)\.(\d)/g, '$1-$2'); // claude-opus-5.6 → claude-opus-5-6
+  return m;
+}
+
 export function getModelPricing(model: string): ModelPricing | undefined {
-  const lower = model.toLowerCase();
+  const lower = modellKern(model);
   for (const [pattern, pricing] of PRICING_TABLE) {
     if (lower.startsWith(pattern.toLowerCase())) {
       return pricing;
@@ -210,7 +224,7 @@ export function getModelPricing(model: string): ModelPricing | undefined {
  * Cache-Read-Satz verdoppelt sich („2x input and cache rates").
  */
 export function longPromptMultiplier(model: string, inputTokens: number): { input: number; output: number } {
-  const lower = model.toLowerCase();
+  const lower = modellKern(model);
   // v1280 — Haiku 5.5: über 100k Prompt-Tokens das Fünffache (Input, Cache und Output)
   if (/^claude-haiku-5-5/.test(lower)) return inputTokens > 100_000 ? { input: 5.0, output: 5.0 } : { input: 1.0, output: 1.0 };
   if (inputTokens <= 272_000) return { input: 1.0, output: 1.0 };
@@ -223,9 +237,18 @@ export function longPromptMultiplier(model: string, inputTokens: number): { inpu
  * Calculate the cost (USD) for a single LLM call.
  * Returns 0 for unknown models.
  */
+/** v2008 — unbekannte Modelle einmal je Modell melden: fehlende Preise fielen bisher still auf 0 (Realfall OpenRouter-IDs). */
+const ohnePreisGemeldet = new Set<string>();
+
 export function calculateCost(model: string, usage: LLMUsage): number {
   const pricing = getModelPricing(model);
-  if (!pricing) return 0;
+  if (!pricing) {
+    if (model && !ohnePreisGemeldet.has(model) && (usage.inputTokens > 0 || usage.outputTokens > 0)) {
+      ohnePreisGemeldet.add(model);
+      console.warn(`[token-costs] Kein Preis für Modell „${model}“ — Kosten werden mit 0 verbucht (Preistabelle ergänzen)`);
+    }
+    return 0;
+  }
 
   const m = 1_000_000; // per-million divisor
   const mult = longPromptMultiplier(model, usage.inputTokens);

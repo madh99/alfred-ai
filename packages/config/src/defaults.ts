@@ -28,7 +28,7 @@ export const DEFAULT_CONFIG: Record<string, unknown> = {
   },
   llm: {
     provider: 'anthropic',
-    model: 'claude-sonnet-4-6',
+    model: 'claude-sonnet-5-6', // v2008 — Werksvorgabe auf aktuelles Sonnet
     temperature: 0.7,
     maxTokens: 4096,
   },

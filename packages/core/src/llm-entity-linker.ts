@@ -2,6 +2,7 @@ import type { Logger } from 'pino';
 import type { KnowledgeGraphRepository, KGEntity } from '@alfred/storage';
 import type { LLMLinkingConfig } from '@alfred/types';
 import { validateRelationTypes, istDateiFragmentName } from './knowledge-graph.js';
+import { nimmtKeineTemperatur, brauchtMaxCompletionTokens } from '@alfred/llm'; // v2008
 
 /**
  * v1141 — Attribute, die das LLM NIE an Personen schreiben darf: Geburtsdaten
@@ -331,8 +332,9 @@ TRANSITIVE INFERENZ:
       body: JSON.stringify({
         model,
         messages: [{ role: 'user', content: prompt }],
-        temperature: 0.1,
-        max_tokens: 4096,
+        // v2008 — Parameter je Modell (GPT-5/6, Claude 5.x, Mistral 5 lehnen temperature ab; GPT-5/6 verlangt max_completion_tokens)
+        ...(nimmtKeineTemperatur(model) ? {} : { temperature: 0.1 }),
+        ...(brauchtMaxCompletionTokens(model) ? { max_completion_tokens: 4096 } : { max_tokens: 4096 }),
         response_format: { type: 'json_object' },
       }),
       signal: AbortSignal.timeout(60_000),

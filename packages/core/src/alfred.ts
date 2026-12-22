@@ -21,7 +21,7 @@ import { zielPruefen, zielText, zielName, nachkontrolle, DeployFreigaben, zielBe
 import { geraetDevAus, angabeGleich, angabeText, vorschlagText, testVorschlag, envText, type GeraetDev, type StartAngabe } from './projekt/geraet-dev.js'; // v1460, v1462
 import { WEB_OWNER_QUELLE } from '@alfred/types'; // v1487
 import { MR_TAG, MR_AUTO_TAG, mrZweig, gitlabPfadAus, mrBeschreibung, gitlabMrSichern, gitlabMrKommentare, gitlabMrZusammenfuehren, gitlabMrStatus, gitlabStandardZweig, gitlabBenutzer, mrHinweisBlock } from './projekt/merge-request.js'; // v1455, v1458
-import { createModelRouter } from '@alfred/llm';
+import { createModelRouter, calculateCost } from '@alfred/llm';
 import { RuleEngine, SecurityManager, RuleLoader } from '@alfred/security';
 import {
   SkillRegistry,
@@ -9078,8 +9078,10 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               this.logger.child({ component: 'llm-entity-linker' }), llmLinkApiKey, baseUrl,
             );
             llmLinker.setUsageCallback((_service, model, inp, out) => {
-              usageRepo.record(model, inp, out, 0, 0, 0).catch(() => {});
-              usageRepo.recordZweck(aktuellerKostenZweck(), model, inp, out, 0).catch(() => {}); // v1507 D5 — eigener API-Weg, an setPersist vorbei
+              // v2008 — Kosten aus der Preistabelle statt fest 0 (Realfall 22.12.: mistral-small-latest 94 Aufrufe in 30 Tagen mit 0 $ verbucht)
+              const kosten = calculateCost(model, { inputTokens: inp, outputTokens: out });
+              usageRepo.record(model, inp, out, 0, 0, kosten).catch(() => {});
+              usageRepo.recordZweck(aktuellerKostenZweck(), model, inp, out, kosten).catch(() => {}); // v1507 D5 — eigener API-Weg, an setPersist vorbei
             });
             llmLinker.setDocumentRepo(documentRepo);
             kgServiceInstance.setLLMLinker(llmLinker);

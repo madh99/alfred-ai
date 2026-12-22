@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2007-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2008-blue" alt="Version">
   <img src="https://img.shields.io/badge/node-%3E%3D20-green" alt="Node">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/typescript-5.7+-blue" alt="TypeScript">
@@ -80,10 +80,21 @@ llm:
   fast:
     provider: anthropic
     model: claude-haiku-5-5
+  ultra:                 # only on explicit request, change cross-checks or escalation
+    provider: anthropic
+    model: claude-fable-5-2
+  ultra_fallback:        # optional: takes over when ultra fails or is not configured
+    provider: openai
+    model: gpt-6.3-astra
+  fallback:              # emergency provider, used only when the regular tiers fail
+    provider: mistral
+    model: mistral-large-latest
   local:
     provider: ollama
     model: llama3.2
 ```
+
+Failover is automatic: `ultra` → `ultra_fallback` → `strong` → `default` → … → `fallback`. Every request that did not run on `ultra` is reported. Each tier can also be set via environment variables (`ALFRED_LLM_<TIER>_PROVIDER`, `_MODEL`, `_API_KEY`, e.g. `ALFRED_LLM_ULTRA_FALLBACK_MODEL`).
 
 ### Mistral AI Dienste (optional)
 

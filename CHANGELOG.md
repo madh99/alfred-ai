@@ -5,6 +5,21 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Ultra-Ersatz eines anderen Anbieters: Stufe `ultra_fallback` (v2008)
+
+- **Neue optionale Stufe `ultra_fallback`** (`ALFRED_LLM_ULTRA_FALLBACK_PROVIDER/_MODEL/_API_KEY` bzw. `llm.ultra_fallback`): Fällt `ultra` aus (Guthaben, Überlast, unbekanntes Modell, jeder Fehler außer Abbruch durch den Owner) oder ist nicht eingerichtet, übernimmt zuerst der Ersatz in derselben Güteklasse, erst danach `strong`. Vorgesehen: GPT-6.3 Astra hinter Claude Fable 5.2 — ein Ausfall bei einem Anbieter trifft die Gegenprüfung riskanter Changes und Eskalationen damit nicht mehr.
+- **Nie direkt angesteuert:** Wie `fallback` lebt die Stufe nur in der Ausfallkette; jede ultra-Anfrage, die auf dem Ersatz lief, wird wie bisher gemeldet und mit tatsächlicher Stufe und Kosten verbucht. Gründlichkeit `high` wie bei ultra.
+- **Fällt auch der Ersatz aus:** weiter mit `strong`, `default` usw.
+
+
+- **Entity-Linker verbuchte fest 0 $:** Der Wissensgraph-Abgleich ruft das Modell über einen eigenen Weg auf und schrieb die Kosten immer als 0 (Realfall 22.12.: `mistral-small-latest` mit 94 Aufrufen in 30 Tagen ohne Kosten). Er rechnet jetzt über die Preistabelle.
+- **Entity-Linker mit neuen Modellen:** Er schickte immer `temperature` und `max_tokens`. Mit GPT-5/6, Claude 5.x oder Mistral 5 wäre jeder Aufruf mit 400 gescheitert. Die Parameter richten sich jetzt nach dem Modell.
+- **OpenRouter:** Modell-IDs in OpenRouter-Schreibweise (`anthropic/claude-opus-5.6`, `openai/gpt-6.2-sol:batch`, `mistralai/mistral-5-flash`) fanden weder Preis noch Kontextgröße; die Kosten wurden mit 0 verbucht und die Modellregeln (temperature, Token-Limit, Denkstufe) griffen nicht. Ein gemeinsamer Modellkern bildet sie jetzt auf die Tabellen-IDs ab.
+- **Gemeinsame Modellregeln:** Welche Modelle keine `temperature` annehmen und welche `max_completion_tokens` verlangen, steht jetzt an einer Stelle und gilt für OpenRouter und für eigene Aufrufwege.
+- **Fehlende Preise werden sichtbar:** Ein Modell ohne Preiszeile wird einmal im Log gemeldet, statt still mit 0 verbucht zu werden.
+- **Mistral 5:** Kontextgröße (1M) ergänzt.
+- **Einrichtung:** Ältere Modelle bleiben in `alfred setup` auswählbar (Fable 5.1, Opus 5, Sonnet 5, Sonnet 4.6, GPT-6.1 Sol, GPT-6 Astra, GPT-5.6 Sol); Mistral-Liste aktualisiert (Mistral 5 Flash/Nano, Large 4), OpenRouter-Vorgabe auf Claude Sonnet 5.6, Werksvorgabe auf `claude-sonnet-5-6`.
+
 ### Added — Modelle Dezember 2026: Claude Opus 5.6 / Sonnet 5.6, GPT-6.3 Astra, Mistral 5 Flash/Nano (v2007)
 
 - **Live-Erhebung 22.12. über Alfreds eigenen Provider-Code** (einfache Antwort, Werkzeugaufruf mit Ergebnis über zwei Runden, sparsames Denken `low`/`none`, Streaming): 18 Chat-Modelle bei Anthropic, OpenAI und Mistral geprüft. Alle bestehen, nachdem die folgenden Punkte behoben sind; Google ist mangels Schlüssel nicht geprüft.

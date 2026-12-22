@@ -1,3 +1,4 @@
+import { modellKern } from './token-costs.js'; // v2008 — OpenRouter-Schreibweisen
 import type {
   LLMProviderConfig,
   LLMRequest,
@@ -149,6 +150,11 @@ const KNOWN_CONTEXT_WINDOWS: Record<string, ContextWindow> = {
   // Mistral AI
   // v1917 — Mistral Large 4 (Live-Modellliste 21.11.: max_context_length 1048576); 'mistral-large-latest' zeigt darauf
   'mistral-large-4':              { maxInputTokens: 1_048_576, maxOutputTokens: 256_000 },
+  // v2008 — Mistral 5 Flash/Nano (/v1/models 22.12.: max_context_length 1048576)
+  'mistral-5-flash':              { maxInputTokens: 1_048_576, maxOutputTokens: 128_000 },
+  'mistral-5-0-flash':            { maxInputTokens: 1_048_576, maxOutputTokens: 128_000 },
+  'mistral-5-nano':               { maxInputTokens: 1_048_576, maxOutputTokens: 128_000 },
+  'mistral-5-0-nano':             { maxInputTokens: 1_048_576, maxOutputTokens: 128_000 },
   'mistral-large-latest':         { maxInputTokens: 1_048_576, maxOutputTokens: 256_000 },
   'mistral-large':                { maxInputTokens: 256_000, maxOutputTokens: 256_000 },
   // Mistral Medium 3.5 — must come BEFORE generic 'mistral-medium' so prefix-match catches it
@@ -185,8 +191,11 @@ const KNOWN_CONTEXT_WINDOWS: Record<string, ContextWindow> = {
 
 const DEFAULT_CONTEXT_WINDOW: ContextWindow = { maxInputTokens: 128_000, maxOutputTokens: 8_192 };
 
-export function lookupContextWindow(model: string): ContextWindow | undefined {
+export function lookupContextWindow(modelRoh: string): ContextWindow | undefined {
   // Exact match
+  if (KNOWN_CONTEXT_WINDOWS[modelRoh]) return KNOWN_CONTEXT_WINDOWS[modelRoh];
+  // v2008 — OpenRouter-/Anbieter-Schreibweisen auf die Tabellen-ID abbilden
+  const model = modellKern(modelRoh);
   if (KNOWN_CONTEXT_WINDOWS[model]) return KNOWN_CONTEXT_WINDOWS[model];
   // Prefix match (e.g. "gpt-4o-2024-08-06" → "gpt-4o")
   // Sort by key length descending so longer/more-specific prefixes match first

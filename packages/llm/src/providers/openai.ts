@@ -12,6 +12,7 @@ import type {
 import { DiagnoseKette, istDiagnoseAblehnung, openaiDiagnose } from '../cache-diagnose.js';
 import { entwicklerNachricht, haltepunkteAktiv, markiereLetzteNachricht } from '../cache-haltepunkte.js';
 import { LLMProvider, lookupContextWindow, withPrematureCloseRetry } from '../provider.js';
+import { modellKern } from '../token-costs.js'; // v2008
 
 /** v1703 — Modus des prompt_cache_key am echten OpenAI-Endpunkt */
 export function openaiCacheKeyModus(env: Record<string, string | undefined> = process.env): 'aus' | 'gespraech' | 'inhalt' {
@@ -379,7 +380,7 @@ export class OpenAIProvider extends LLMProvider {
     const cacheOptionen = { ...(explizit ? { mode: 'explicit' } : {}), ...(diag ?? {}) };
     // v1917 — Live-Probe 21.11.: gpt-6.2-sol und gpt-6.2-astra lehnen effort 'none' mit 400 ab („Supported values are: 'low', …,
     // 'max'“); bisher ging der Wert hier ungefiltert hinaus (der chat-Weg bildete schon none→low ab). 'max' bleibt erhalten.
-    const effort = request.reasoningEffort === 'none' && this.isReasoningModel() && /^gpt-6/.test(this.config.model) ? 'low' : request.reasoningEffort;
+    const effort = request.reasoningEffort === 'none' && this.isReasoningModel() && /^gpt-6/.test(this.modellKern()) ? 'low' : request.reasoningEffort;
     return {
       model: this.config.model,
       input,
@@ -523,11 +524,16 @@ export class OpenAIProvider extends LLMProvider {
    * (gpt-5.2 restored support for temperature and is a "chat" model;
    *  gpt-5.5 is a frontier reasoning model with reasoning_effort).
    */
+  /** v2008 — Modell ohne Anbieter-Präfix/Variante (OpenRouter „openai/gpt-6.2-sol“ → „gpt-6.2-sol“) für alle Modellregeln */
+  protected modellKern(): string {
+    return modellKern(this.config.model ?? '');
+  }
+
   private isReasoningModel(): boolean {
     // v1156 — gpt-6-astra (Sept. 2026) ist laut Modellseite ein Reasoning-Modell
     // (reasoning.effort low…max, Responses- und Chat-API). Live-Probe stand wegen
     // leerem OpenAI-Guthaben aus — Verhalten analog gpt-5.6 angenommen.
-    return /^(o[1-9]|gpt-6|gpt-5($|[.-][0156]))/.test(this.config.model);
+    return /^(o[1-9]|gpt-6|gpt-5($|[.-][0156]))/.test(this.modellKern());
   }
 
   /**
@@ -539,7 +545,7 @@ export class OpenAIProvider extends LLMProvider {
     if (!requested) return undefined;
     if (!this.isReasoningModel()) return undefined;
     // v1156 — gpt-6-astra kennt laut Modellseite kein Effort 'none' (nur low…max)
-    if (requested === 'none' && /^gpt-6/.test(this.config.model)) return 'low';
+    if (requested === 'none' && /^gpt-6/.test(this.modellKern())) return 'low';
     // v1099 — 'max' existiert nur in der Responses-API; chat/completions lehnt
     // es ab (live verprobt 11.07.) → beste verfügbare Stufe senden
     return requested === 'max' ? 'xhigh' : requested;
@@ -551,7 +557,7 @@ export class OpenAIProvider extends LLMProvider {
    */
   protected tokenLimitParam(requestMax?: number): { max_tokens?: number; max_completion_tokens?: number } {
     const value = requestMax ?? this.config.maxTokens ?? 4096;
-    if (/^(gpt-5|gpt-6|o[1-9])/.test(this.config.model)) {
+    if (/^(gpt-5|gpt-6|o[1-9])/.test(this.modellKern())) {
       return { max_completion_tokens: value };
     }
     return { max_tokens: value };

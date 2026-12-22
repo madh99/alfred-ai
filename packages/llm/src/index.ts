@@ -14,6 +14,7 @@ export { mitUltraAusloeser, aktuellerUltraAusloeser, ULTRA_OHNE_AUSLOESER } from
 export type { UltraAusloeser } from './ultra-grund.js';
 export { fallbackKette } from './model-router.js';
 export { PromptBuilder, estimateTokens, estimateMessageTokens, trimOldToolResults } from './prompt-builder.js';
-export { TokenCostTracker, calculateCost, getModelPricing } from './token-costs.js';
+export { TokenCostTracker, calculateCost, getModelPricing, modellKern } from './token-costs.js';
+export { nimmtKeineTemperatur, brauchtMaxCompletionTokens } from './modell-regeln.js';
 export type { ModelPricing, TokenCostSummary, ModelCostEntry, UsagePersistFn } from './token-costs.js';
 export type { MemoryForPrompt, UserProfile, CalendarEvent, SystemPromptContext, ToolResultTrimOptions } from './prompt-builder.js';

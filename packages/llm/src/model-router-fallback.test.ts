@@ -312,8 +312,43 @@ describe('v1922 Stufe ultra', () => {
     expect(ultraFaelltZurueck('ultra', Object.assign(new Error('Request was aborted.'), { name: 'AbortError' }))).toBe(false);
     expect(ultraFaelltZurueck('ultra', new Error('Request was aborted.'))).toBe(false);
   });
-  it('ultra ist nie Ersatz für andere Stufen; Kette nach ultra beginnt mit strong', () => {
-    expect(fallbackKette('ultra')).toEqual(['strong', 'default', 'medium', 'fast', 'fallback']);
-    for (const t of ['default', 'strong', 'medium', 'fast'] as const) expect(fallbackKette(t)).not.toContain('ultra');
+  it('ultra ist nie Ersatz für andere Stufen; Kette nach ultra: erst Ultra-Ersatz, dann strong (v2008)', () => {
+    expect(fallbackKette('ultra')).toEqual(['ultra_fallback', 'strong', 'default', 'medium', 'fast', 'fallback']);
+    for (const t of ['default', 'strong', 'medium', 'fast'] as const) { expect(fallbackKette(t)).not.toContain('ultra'); expect(fallbackKette(t)).not.toContain('ultra_fallback'); }
+  });
+});
+
+// v2008 — Ultra-Ersatz eines anderen Anbieters (gpt-6.3-astra hinter claude-fable-5-2)
+describe('v2008 Stufe ultra_fallback', () => {
+  const cfg = { strong: { provider: 'anthropic', model: 'opus-test' }, ultra: { provider: 'anthropic', model: 'claude-fable-5-2' }, ultra_fallback: { provider: 'openai', model: 'gpt-6.3-astra' } } as Partial<MultiModelConfig>;
+  const frage = { messages: [{ role: 'user', content: 'x' }], tier: 'ultra' } as never;
+  it('ultra fällt aus (Guthaben, 404, Überlast) → Astra statt Opus, mit Meldung; auch im Stream', async () => {
+    for (const art of ['billing', 'notfound', 'overloaded'] as const) {
+      const r = buildRouter({ default: mockProvider('ok', 'gpt'), strong: mockProvider('ok', 'opus'), ultra: mockProvider(art, 'fable'), ultra_fallback: mockProvider('ok', 'astra') }, cfg);
+      const meldungen: Array<{ ziel: string; grund: string }> = [];
+      r.setUltraRueckfallCallback(i => meldungen.push(i));
+      expect((await r.complete(frage)).content, art).toBe('antwort-von-astra');
+      expect(meldungen[0]?.ziel, art).toBe('ultra_fallback');
+      const teile: string[] = [];
+      for await (const ev of r.stream(frage)) if ((ev as { type: string }).type === 'text') teile.push((ev as { text: string }).text);
+      expect(teile.join(''), art).toBe('stream-astra');
+    }
+  });
+  it('fällt auch der Ultra-Ersatz aus → strong', async () => {
+    const r = buildRouter({ default: mockProvider('ok', 'gpt'), strong: mockProvider('ok', 'opus'), ultra: mockProvider('billing', 'fable'), ultra_fallback: mockProvider('notfound', 'astra') }, cfg);
+    expect((await r.complete(frage)).content).toBe('antwort-von-opus');
+  });
+  it('ultra nicht konfiguriert → Ultra-Ersatz statt strong; der Ersatz wird nie direkt angesteuert', async () => {
+    const r = buildRouter({ default: mockProvider('ok', 'gpt'), strong: mockProvider('ok', 'opus'), ultra_fallback: mockProvider('ok', 'astra') }, { strong: cfg.strong, ultra_fallback: cfg.ultra_fallback } as Partial<MultiModelConfig>);
+    const meldungen: Array<{ ziel: string; grund: string }> = [];
+    r.setUltraRueckfallCallback(i => meldungen.push(i));
+    expect((await r.complete(frage)).content).toBe('antwort-von-astra');
+    expect(meldungen).toEqual([{ ziel: 'ultra_fallback', grund: 'Stufe ultra ist nicht konfiguriert' }]);
+    expect((await r.complete({ messages: [{ role: 'user', content: 'x' }], tier: 'ultra_fallback' } as never)).content).toBe('antwort-von-gpt');
+    expect(r.stufen().map(s => s.stufe)).not.toContain('ultra_fallback');
+  });
+  it('ultraFaelltZurueck gilt auch für den Ersatz', () => {
+    expect(ultraFaelltZurueck('ultra_fallback', NOTFOUND_ERROR)).toBe(true);
+    expect(fallbackKette('ultra_fallback')).toEqual(['strong', 'default', 'medium', 'fast', 'fallback']);
   });
 });

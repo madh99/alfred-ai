@@ -16,7 +16,9 @@ export interface LLMProviderConfig {
  *  'default' zurück. */
 /** v1922 (Spec Stufe ultra, U1) — 'ultra' oberhalb von strong: nur ausdrücklich, Gegenprüfung riskanter Changes oder Eskalation;
  *  nicht konfiguriert oder ausgefallen → strong, dann default. */
-export type ModelTier = 'default' | 'medium' | 'strong' | 'ultra' | 'fast' | 'embeddings' | 'local' | 'fallback';
+/** v2008 — 'ultra_fallback': Ersatz für ultra mit einem Modell eines anderen Anbieters (z. B. gpt-6.3-astra hinter claude-fable-5-2);
+ *  nie direkt angesteuert, nur wenn ultra ausfällt oder nicht konfiguriert ist — erst danach strong. */
+export type ModelTier = 'default' | 'medium' | 'strong' | 'ultra' | 'ultra_fallback' | 'fast' | 'embeddings' | 'local' | 'fallback';
 
 export type MultiModelConfig = {
   [K in ModelTier]?: LLMProviderConfig;

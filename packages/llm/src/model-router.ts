@@ -12,7 +12,7 @@ import { TokenCostTracker } from './token-costs.js';
 import { aktuellerUltraAusloeser, ULTRA_OHNE_AUSLOESER } from './ultra-grund.js';
 import type { TokenCostSummary, UsagePersistFn } from './token-costs.js';
 
-const TIERS: ModelTier[] = ['default', 'strong', 'ultra', 'medium', 'fast', 'embeddings', 'local', 'fallback'];
+const TIERS: ModelTier[] = ['default', 'strong', 'ultra', 'ultra_fallback', 'medium', 'fast', 'embeddings', 'local', 'fallback'];
 
 /** v868 — Payload des Billing-Alert-Callbacks (Owner-Benachrichtigung).
  *  v868.3 — kind: 'failure' (Guthaben/Quota-Fehler) | 'recovered' (Entwarnung). */
@@ -70,14 +70,17 @@ const FALLBACK_ORDER: ModelTier[] = ['default', 'strong', 'medium', 'fast', 'fal
  * nur ein Abbruch durch den Owner. Andere Stufen behalten die bisherige Regel (nur Netz, 5xx, 429, Guthaben).
  */
 export function ultraFaelltZurueck(tier: ModelTier, err: unknown): boolean {
-  if (tier !== 'ultra') return false;
+  if (tier !== 'ultra' && tier !== 'ultra_fallback') return false; // v2008 — der Ersatz ist ebenso optional
   const e = err as { name?: string; message?: string } | undefined;
   if (e?.name === 'AbortError' || /\babort(ed)?\b/i.test(String(e?.message ?? ''))) return false;
   return true;
 }
 
 export function fallbackKette(failedTier: ModelTier): ModelTier[] {
-  if (failedTier === 'ultra') return ['strong', ...FALLBACK_ORDER.filter(t => t !== 'strong')];
+  // v2008 — zuerst der eigene Ultra-Ersatz (anderer Anbieter, gleiche Güteklasse), dann strong
+  if (failedTier === 'ultra') return ['ultra_fallback', 'strong', ...FALLBACK_ORDER.filter(t => t !== 'strong')];
+  // v2008 — fällt der Ultra-Ersatz selbst aus (nur erreichbar, wenn ultra nicht konfiguriert ist), weiter wie bei ultra
+  if (failedTier === 'ultra_fallback') return ['strong', ...FALLBACK_ORDER.filter(t => t !== 'strong')];
   return FALLBACK_ORDER.filter(t => t !== failedTier);
 }
 
@@ -100,6 +103,7 @@ const TIER_DEFAULT_EFFORT: Partial<Record<ModelTier, 'none' | 'low' | 'medium' |
   default: 'medium',
   strong: 'high',
   ultra: 'high', // v1922 (Spec Stufe ultra, O2) — max nur bei ausdrücklicher Wahl
+  ultra_fallback: 'high', // v2008 — gleiche Gründlichkeit wie ultra
 };
 
 /** Minimal logger interface to avoid hard pino dependency. */
@@ -148,8 +152,13 @@ export class ModelRouter extends LLMProvider {
 
   private resolve(tier?: ModelTier): { provider: LLMProvider; resolvedTier: ModelTier } {
     // v868 — 'fallback' ist kein reguläres Routing-Ziel (nur Notfall-Kette)
-    if (tier && tier !== 'fallback' && this.providers.has(tier)) {
+    if (tier && tier !== 'fallback' && tier !== 'ultra_fallback' && this.providers.has(tier)) {
       return { provider: this.providers.get(tier)!, resolvedTier: tier };
+    }
+    // v2008 — ultra nicht konfiguriert, aber ein Ultra-Ersatz → der Ersatz (gleiche Güteklasse), mit Meldung
+    if (tier === 'ultra' && this.providers.has('ultra_fallback')) {
+      this.meldeUltraRueckfall('ultra_fallback', 'Stufe ultra ist nicht konfiguriert');
+      return { provider: this.providers.get('ultra_fallback')!, resolvedTier: 'ultra_fallback' };
     }
     // v1922 (Spec Stufe ultra, U1) — ultra nicht konfiguriert → strong statt default, mit Meldung
     if (tier === 'ultra' && this.providers.has('strong')) {
@@ -463,7 +472,7 @@ export class ModelRouter extends LLMProvider {
       if (!provider) continue;
       try {
         this.logger?.info({ tier }, 'Fallback to tier');
-        if (failedTier === 'ultra') this.meldeUltraRueckfall(tier, `Stufe ultra ausgefallen: ${((originalErr as Error)?.message ?? String(originalErr)).slice(0, 160)}`);
+        if (failedTier === 'ultra' || failedTier === 'ultra_fallback') this.meldeUltraRueckfall(tier, `Stufe ${failedTier} ausgefallen: ${((originalErr as Error)?.message ?? String(originalErr)).slice(0, 160)}`);
         const response = await this.executeComplete(provider, tier, request);
         this.maybeNotifyRecovery(tier); // v868.3 — Tier hat sich bewiesen
         this.meldePuls('erfolg', tier);
@@ -522,7 +531,7 @@ export class ModelRouter extends LLMProvider {
       if (!fbProvider) continue;
       try {
         this.logger?.info({ tier }, 'Stream fallback to tier');
-        if (failedTier === 'ultra') this.meldeUltraRueckfall(tier, `Stufe ultra ausgefallen: ${((originalErr as Error)?.message ?? String(originalErr)).slice(0, 160)}`);
+        if (failedTier === 'ultra' || failedTier === 'ultra_fallback') this.meldeUltraRueckfall(tier, `Stufe ${failedTier} ausgefallen: ${((originalErr as Error)?.message ?? String(originalErr)).slice(0, 160)}`);
         const uhr: StreamUhr = { start: Date.now() };
         for await (const event of fbProvider.stream(this.withTierEffort(request, tier))) { this.verbucheStream(tier, event, uhr, request.tier); yield event; }
         this.maybeNotifyRecovery(tier);
