@@ -51,7 +51,7 @@ describe('I8e Systemprüfung Windows/Linux', () => {
   });
 
   it('Rückweg auf falschem System → Fehler', () => {
-    const r = pruefeChangePlan(plan([aktion('windows_ad', 'rolle_installieren', { zugang: 'sql01' }, { rueckweg: { skill: 'windows_ad', aktion: 'status', parameter: { zugang: 'sqllnx02' } } })]), ctx());
+    const r = pruefeChangePlan(plan([aktion('windows_ad', 'rolle_installieren', { zugang: 'sql01' }, { rueckweg: { skill: 'windows_ad', aktion: 'rolle_installieren', parameter: { zugang: 'sqllnx02' } } })]), ctx());
     expect(r.fehler.join('\n')).toContain('Schritt 1 (Rückweg): sqllnx02 ist Linux — windows_ad gehört auf einen Windows-Zugang');
   });
 

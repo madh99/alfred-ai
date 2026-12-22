@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { CmdbChangeRequest } from '@alfred/types';
 import type { ChangeSchrittDaten } from '@alfred/storage';
-import { aktionsArt, changeFingerabdruck, plaeneAusSchritten, pruefeChangePlan, zyklus, type PruefKontext, type ChangeSchritt } from './change-schritte.js';
+import { aktionsArt, befehlNurLesend, changeFingerabdruck, dumpOhnePlatzpruefung, plaeneAusSchritten, pruefeChangePlan, zyklus, type PruefKontext, type ChangeSchritt } from './change-schritte.js';
 import { ChangePlanung, planAusChange, vorgaengerAbdruckVon, FREIGABE_FRAGE_GUELTIG_MS, freigabeMoeglich, korrekturAbVon, changeAnzeige } from './change-planung.js';
 
 // I3 — Changes mit Schritten: Prüfung beim Anlegen, Fingerabdruck, Paket, Owner-Freigabe
@@ -1007,5 +1007,54 @@ describe('V3 Change-Verweise — Fix-Runde 2', () => {
     const roh = { ...snapshotChange(), vorgaengerAbdruck: { 'chg-x': 'erfunden' } };
     expect(pruefeChangePlan(roh, ctx()).plan.vorgaengerAbdruck).toBeUndefined();
     expect(pruefeChangePlan(snapshotChange(), ctx(), [], undefined, { 'chg-x': 'fp' }).plan.vorgaengerAbdruck).toEqual({ 'chg-x': 'fp' });
+  });
+});
+
+// v2006 — Realfall 18.12. (cb941499 Schritt 13): Dump nach /var/backups auf die volle Systemplatte, Rückweg nur „ls -ld“ → 20 GiB Teildatei blieb
+describe('v2006 Dump nur mit Platzprüfung, Rückweg darf nicht nur lesen', () => {
+  const real = 'set -eu\nd=/var/backups/a2-6ee85cc6\ninstall -d -m 700 "$d"\ntmp=$(mktemp "$d/synapse.dump.XXXXXXXX")\nrunuser -u postgres -- /usr/lib/postgresql/17/bin/pg_dump -w -Fc -d synapse > "$tmp"\nmv -T "$tmp" "$d/synapse.dump"';
+  const mitPlatz = real.replace('install -d', 'frei=$(df -B1 --output=avail /pgdata | tail -1); [ "$frei" -gt 200000000000 ] || { echo PLATZ_FEHLT; exit 1; }\ninstall -d');
+  const plan = (befehl: string, rueckweg: Record<string, unknown>) => ({ titel: 'Synapse-Dump anlegen', begruendung: 'Realfall cb941499', typ: 'normal', risiko: 'niedrig', ausfallMinuten: 0, betroffen: ['test-vm'], ohneSicherungGrund: 'nur Dump',
+    schritte: [{ titel: 'Dump', art: 'aktion', skill: 'fernzugriff', aktion: 'ausfuehren', beiFehler: 'rueckweg', parameter: { name: 'test-vm', befehl }, pruefung: { typ: 'datei', zugang: 'test-vm', pfad: '/pgdata/x/synapse.dump' }, rueckweg }] });
+  const aufraeumen = { skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'test-vm', befehl: 'rm -f -- /var/backups/a2-6ee85cc6/synapse.dump' } };
+
+  it('der Realfall wird zweifach abgewiesen: keine Platzprüfung, Rückweg liest nur', () => {
+    const r = pruefeChangePlan(plan(real, { skill: 'fernzugriff', aktion: 'lesen', parameter: { name: 'test-vm', befehl: 'ls -ld /var/backups/a2-6ee85cc6' } }), ctx());
+    const t = r.fehler.join('\n');
+    expect(t).toContain('pg_dump ohne vorherige Platzprüfung');
+    expect(t).toContain('Rückweg fernzugriff.lesen liest nur');
+  });
+  it('Rückweg per ausfuehren mit reinem Lesebefehl zählt ebenso wenig', () => {
+    const r = pruefeChangePlan(plan(mitPlatz, { skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'test-vm', befehl: 'ls -ld /var/backups/a2-6ee85cc6' } }), ctx());
+    expect(r.fehler.join('\n')).toContain('liest nur');
+  });
+  it('mit Platzprüfung vor dem Dump und aufräumendem Rückweg: keine dieser Meldungen', () => {
+    const r = pruefeChangePlan(plan(mitPlatz, aufraeumen), ctx());
+    expect(r.fehler.filter(x => /Platzprüfung|liest nur/.test(x))).toEqual([]);
+  });
+  it('alle Schreibformen des Dumps werden erkannt', () => {
+    for (const b of ['pg_dump -Fc app > /srv/a.dump', '/usr/lib/postgresql/17/bin/pg_dump app -f /srv/a', 'sudo -u postgres pg_dumpall > /srv/all.sql', 'docker exec db mysqldump app > /srv/a.sql',
+      'sh -c "mariadb-dump app > /srv/a.sql"', 'x=$(pg_basebackup -D /srv/base)', 'mongodump --out=/srv/m', 'runuser -u postgres -- pg_dump app|gzip>/srv/a.gz', 'mariabackup --backup --target-dir=/srv/b'])
+      expect(dumpOhnePlatzpruefung(b), b).toBeDefined();
+  });
+  it('Platzprüfung in allen Schreibformen, aber nur VOR dem Dump', () => {
+    for (const p of ['df -B1 /srv', '/usr/bin/df --output=avail /srv', 'findmnt -no AVAIL /srv', 'stat -f -c %a /srv', 'stat --file-system /srv', 'python3 -c "import shutil; shutil.disk_usage(\'/srv\')"', 'python3 -c "import os; os.statvfs(\'/srv\')"'])
+      expect(dumpOhnePlatzpruefung(`${p} && pg_dump app > /srv/a.dump`), p).toBeUndefined();
+    expect(dumpOhnePlatzpruefung('pg_dump app > /srv/a.dump; df -h /srv')).toBeDefined();
+  });
+  it('kein Fehlalarm: Suchtext in grep, ähnliche Namen, kein Dump', () => {
+    for (const b of ['grep -c pg_dump /var/log/x.log', 'ls /usr/lib/postgresql/17/bin/pg_dumpx', 'echo ok', 'pg_restore -l /srv/a.dump', 'cp /srv/pdf /srv/b'])
+      expect(dumpOhnePlatzpruefung(b), b).toBeUndefined();
+  });
+});
+
+describe('v2006 befehlNurLesend (Rückweg ohne Wirkung)', () => {
+  it('reine Lesebefehle in allen Formen', () => {
+    for (const b of ['ls -ld /var/backups/a2-6ee85cc6', 'sudo ls -l /srv', '/usr/bin/stat /srv/x', 'test -f /srv/x && echo da', 'cat /etc/hostname | head -1', 'find /srv -name "*.dump"', 'du -sh /var/backups; df -h /'])
+      expect(befehlNurLesend(b), b).toBe(true);
+  });
+  it('alles mit Wirkung zählt nicht als nur lesend', () => {
+    for (const b of ['rm -f -- /srv/a.dump', 'test -f /srv/x && rm -f /srv/x', 'echo x > /srv/y', 'find /srv -name "*.tmp" -delete', 'find /srv -exec rm {} +', 'ls $(rm -f /x)', 'qm rollback 120 vor', 'docker start backend', 'python3 /srv/zurueck.py', ''])
+      expect(befehlNurLesend(b), b).toBe(false);
   });
 });

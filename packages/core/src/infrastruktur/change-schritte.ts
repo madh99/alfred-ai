@@ -523,6 +523,40 @@ export function ohneSuchmuster(befehl: string): string {
   return aus;
 }
 
+/**
+ * v2006 — Realfall 18.12. (cb941499 Schritt 13): pg_dump schrieb 182 GB Datenbank nach /var/backups auf die 29-GB-Systemplatte von
+ * pgsql-p01, brach mit „No space left on device“ ab und ließ 20 GiB Teildatei zurück (/ 100 % bis 22.12.). Ein Dump in einem
+ * ändernden Schritt braucht deshalb VOR dem Dump eine Platzprüfung im selben Befehl: df/findmnt/stat -f bzw. Python
+ * shutil.disk_usage/os.statvfs. Erkannt in allen Schreibformen: Pfad (/usr/lib/postgresql/17/bin/pg_dump), nach runuser/sudo/
+ * docker exec, in $(…), in Anführungszeichen (sh -c "…"). grep-Suchtexte zählen nicht (ohneSuchmuster).
+ */
+const DUMP_WERKZEUG = /(?:^|[\s;&|(`'"/=])(pg_dump|pg_dumpall|pg_basebackup|mysqldump|mariadb-dump|mariadb-backup|mariabackup|xtrabackup|mongodump)(?=$|[\s;&|)`'"])/;
+const PLATZ_PRUEFUNG = /(?:^|[\s;&|(`'"/=])(df|findmnt)(?=$|[\s;&|)`'"])|(?:^|[\s;&|(`'"/=])stat\s+(?:-[a-zA-Z]*f|--file-system)\b|\bdisk_usage\s*\(|\bstatvfs\s*\(/;
+/**
+ * v2006 — Rückweg-Befehl, der nur liest: jedes Segment (getrennt durch ; & | Zeilenumbruch) beginnt (nach sudo) mit einem reinen
+ * Lesewerkzeug, ohne Umleitung in eine Datei und ohne find -delete/-exec. Ergänzt die Leseliste des Fernzugriffs, die z. B.
+ * „ls -ld /var/backups/…“ nicht führt (Realfall cb941499: genau dieser Rückweg).
+ */
+const NUR_LESEWERKZEUG = new Set(['ls', 'stat', 'test', '[', 'cat', 'echo', 'printf', 'find', 'du', 'df', 'head', 'tail', 'wc', 'true', 'file', 'readlink', 'realpath', 'getfacl', 'id', 'pwd', 'date', 'hostname', 'sha256sum', 'md5sum']);
+export function befehlNurLesend(befehl: string): boolean {
+  const b = befehl.trim();
+  if (!b || />/.test(b) || /\bfind\b[^;&|\n]*\s-(delete|exec|execdir|ok|okdir|fprint\S*|fls)\b/.test(b) || /[`]|\$\(/.test(b)) return false;
+  return b.split(/[;&|\n]+/).map(s => s.trim()).filter(Boolean).every(seg => {
+    const w = seg.split(/\s+/); let k = 0;
+    while (w[k] === 'sudo' || (k > 0 && w[k - 1] === 'sudo' && w[k]?.startsWith('-'))) k++;
+    return NUR_LESEWERKZEUG.has((w[k] ?? '').split('/').pop()!);
+  });
+}
+
+export function dumpOhnePlatzpruefung(roh: string): string | undefined {
+  const befehl = ohneSuchmuster(roh);
+  const d = DUMP_WERKZEUG.exec(befehl);
+  if (!d) return undefined;
+  const p = PLATZ_PRUEFUNG.exec(befehl);
+  if (p && p.index < d.index) return undefined;
+  return `${d[1]} ohne vorherige Platzprüfung — vor dem Dump im selben Befehl den freien Platz am Ziel prüfen und bei zu wenig abbrechen (z. B. frei=$(df -B1 --output=avail <zielverzeichnis> | tail -1); [ "$frei" -gt <Datenbankgröße + Reserve> ] || { echo PLATZ_FEHLT; exit 1; }) und das Ziel nicht auf die Systemplatte legen, wenn ein eigenes Datenvolumen da ist (Realfall 18.12.: pgsql-p01 / voll)`;
+}
+
 export function pruefbefehlFehler(befehl: string): string | undefined {
   if (istWindowsBefehl(befehl)) return windowsPruefbefehlFehler(befehl);
   const k = befehlsklasse(befehl);
@@ -963,6 +997,7 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
       schritt.einordnung = einordnung;
       if (schritt.skill === 'fernzugriff' && schritt.aktion === 'ausfuehren' && befehlsklasse(String(schritt.parameter.befehl ?? '')) === 'nie') f.push(`${wo}: Befehl steht auf der Nie-Liste des Fernzugriffs`);
       if (schritt.skill === 'fernzugriff' && schritt.aktion === 'ausfuehren') shFehler(schritt.parameter, wo, f, ctx);
+      if (schritt.skill === 'fernzugriff' && schritt.aktion === 'ausfuehren') { const d = dumpOhnePlatzpruefung(String(schritt.parameter.befehl ?? '')); if (d) f.push(`${wo}: ${d}`); }
       // v1684 — Fernzugriff-Schritte nur mit vorhandenen Zugängen (Verweise {{…}} und neu angelegte Zugänge ausgenommen)
       if (schritt.skill === 'fernzugriff' && schritt.aktion !== 'anlegen' && ctx.zugaenge) {
         for (const k of ['name', 'quelle', 'ziel'] as const) {
@@ -1025,6 +1060,9 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
           if (pflicht && (rueck.skill !== pflicht.skill || rueck.aktion !== pflicht.aktion)) f.push(`${wo}: ${schritt.skill}.${schritt.aktion} braucht als Rückweg genau ${pflicht.text}, nicht ${rueck.skill || '?'}.${rueck.aktion || '?'}`);
           else if (pflicht?.parameter) { const pf = pflicht.parameter(schritt.parameter, rueck.parameter!); if (pf) f.push(`${wo} (Rückweg): ${pf}`); }
           if (NIE_SKILLS.has(rueck.skill ?? '')) f.push(`${wo}: Skill ${rueck.skill} ist in Changes nicht erlaubt (Rückweg)`);
+          // v2006 — Realfall 18.12. (cb941499 Schritt 13): Rückweg „fernzugriff.lesen ls -ld <Verzeichnis>“ lief als „ok“, die halbe
+          // Dump-Datei (20 GiB) blieb liegen und füllte / von pgsql-p01 bis 22.12. Ein Rückweg, der nur liest, nimmt nichts zurück.
+          else if (rs && (aktionsArt(rueck.skill!, rueck.aktion!, rueck.parameter) === 'lesen' || (rueck.skill === 'fernzugriff' && rueck.aktion === 'ausfuehren' && befehlNurLesend(String(rueck.parameter!.befehl ?? ''))))) f.push(`${wo}: Rückweg ${rueck.skill}.${rueck.aktion} liest nur und nimmt die Wirkung nicht zurück — als Rückweg die Änderung entfernen (z. B. angelegte Dateien gezielt mit rm -f -- <pfad> löschen) oder rueckweg {keiner: „…“}`);
           else if (!rs) f.push(`${wo}: Rückweg-Skill „${rueck.skill}“ gibt es nicht`);
           else if (!skillAktionen(rs).includes(rueck.aktion!)) f.push(`${wo}: Rückweg-Aktion ${rueck.skill}.${rueck.aktion} gibt es nicht`);
           else {

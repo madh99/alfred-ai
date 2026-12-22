@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Change-Plan: Dumps nur mit Platzprüfung, Rückwege müssen wirken (v2006)
+
+- **Datenbank-Dumps in ändernden Schritten brauchen eine Platzprüfung davor.** Steht in einem Befehl `pg_dump`, `pg_dumpall`, `pg_basebackup`, `mysqldump`, `mariadb-dump`, `mariabackup`, `xtrabackup` oder `mongodump`, weist die Plan-Prüfung ihn ab, solange nicht vorher im selben Befehl der freie Platz am Ziel geprüft wird (`df`, `findmnt`, `stat -f` oder Python `shutil.disk_usage`/`os.statvfs`). Erkannt in allen Schreibformen: mit Pfad, nach `runuser`/`sudo`/`docker exec`, in `$(…)` und in `sh -c "…"`; Suchtexte in `grep` zählen nicht. Realfall 18.12.: Ein Synapse-Update schrieb den Dump der 182-GB-Datenbank nach `/var/backups` auf die 29-GB-Systemplatte, brach mit „No space left on device“ ab und hinterließ 20 GiB Teildatei — die Systemplatte blieb bis 22.12. voll.
+- **Ein Rückweg, der nur liest, gilt nicht mehr als Rückweg.** Lesende Aktionen (z. B. `fernzugriff.lesen`) und Befehle aus reinen Lesewerkzeugen (`ls`, `stat`, `test`, `cat`, `find` ohne `-delete`/`-exec` …) werden als Rückweg einer ändernden Aktion abgewiesen. Im Realfall war der Rückweg des Dump-Schritts `ls -ld <Verzeichnis>` — er lief als „ok“, die Teildatei blieb liegen.
+
 ### Added — Nginx Proxy Manager: Host-Schalter für exakte Rückwege (v2005)
 
 - **`create_host` und `update_host` nehmen `http2`, `websocket` und `block_exploits`:** Bisher legte `create_host` jeden Host fest mit HTTP/2, WebSocket-Upgrade und „Block Common Exploits“ an. Ein Rückweg nach `delete_host` konnte einen Host mit abweichenden Einstellungen deshalb nicht exakt wiederherstellen. Realfall 21.12.: rs.3033.at (Host 3) hat WebSocket und Exploit-Block aus — die Stilllegung war ohne exakten Rückweg nicht planbar.
