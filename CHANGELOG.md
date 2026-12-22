@@ -5,6 +5,10 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Security — Gemeinsamer API-Schlüssel nur für denselben Anbieter (v2009)
+
+- **Schlüsselvererbung eingeschränkt:** Der gemeinsame LLM-Schlüssel (`ALFRED_OPENAI_API_KEY` / `ALFRED_ANTHROPIC_API_KEY` → `llm.apiKey`) ging an jede Modellstufe ohne eigenen Schlüssel — auch an Stufen mit anderem Anbieter oder eigener `baseUrl` (OpenRouter, Open WebUI, fremder OpenAI-kompatibler Endpunkt). Er hätte dort an fremde Server gesendet werden können. Er wird jetzt nur noch an Stufen vererbt, die denselben Anbieter und denselben Endpunkt wie `default` nutzen; andere Stufen ohne Schlüssel werden beim Start gemeldet. Mistral-Stufen erhalten ihren Schlüssel unverändert über `ALFRED_MISTRAL_API_KEY`.
+
 ### Added — Ultra-Ersatz eines anderen Anbieters: Stufe `ultra_fallback` (v2008)
 
 - **Neue optionale Stufe `ultra_fallback`** (`ALFRED_LLM_ULTRA_FALLBACK_PROVIDER/_MODEL/_API_KEY` bzw. `llm.ultra_fallback`): Fällt `ultra` aus (Guthaben, Überlast, unbekanntes Modell, jeder Fehler außer Abbruch durch den Owner) oder ist nicht eingerichtet, übernimmt zuerst der Ersatz in derselben Güteklasse, erst danach `strong`. Vorgesehen: GPT-6.3 Astra hinter Claude Fable 5.2 — ein Ausfall bei einem Anbieter trifft die Gegenprüfung riskanter Changes und Eskalationen damit nicht mehr.

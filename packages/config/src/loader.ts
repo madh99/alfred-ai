@@ -498,10 +498,18 @@ export class ConfigLoader {
         ?? ((llmConfig.default as Record<string, unknown> | undefined)?.apiKey as string | undefined);
 
       if (sharedApiKey) {
+        // v2009 — den gemeinsamen Schlüssel nur an Stufen desselben Anbieters UND desselben Endpunkts wie default vererben.
+        // Vorher bekam jede Stufe ohne eigenen Schlüssel ihn — eine Stufe mit anderem Anbieter oder eigener baseUrl
+        // (OpenRouter, Open WebUI, fremder OpenAI-kompatibler Endpunkt) hätte den OpenAI-/Anthropic-Schlüssel an fremde
+        // Server geschickt. Mistral-Stufen bekommen ihren Schlüssel weiter über die Mistral-Zuweisung unten.
+        const def = llmConfig.default as Record<string, unknown> | undefined;
         for (const tier of ['default', 'strong', 'ultra', 'ultra_fallback', 'medium', 'fast', 'embeddings', 'local', 'fallback']) {
           const tierConfig = llmConfig[tier] as Record<string, unknown> | undefined;
-          if (tierConfig && !tierConfig.apiKey) {
-            tierConfig.apiKey = sharedApiKey;
+          if (!tierConfig || tierConfig.apiKey) continue;
+          const gleicherWeg = tier === 'default' || (tierConfig.provider === def?.provider && (tierConfig.baseUrl ?? '') === (def?.baseUrl ?? ''));
+          if (gleicherWeg) tierConfig.apiKey = sharedApiKey;
+          else if (tierConfig.provider !== 'mistral' && tierConfig.provider !== 'ollama') {
+            console.warn(`[config] Stufe „${tier}“ (${String(tierConfig.provider)}) hat keinen eigenen API-Schlüssel — der gemeinsame Schlüssel gehört zu ${String(def?.provider)} und wird nicht weitergegeben (ALFRED_LLM_${tier.toUpperCase()}_API_KEY setzen)`);
           }
         }
       }

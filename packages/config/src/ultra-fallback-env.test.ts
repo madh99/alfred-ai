@@ -47,3 +47,23 @@ describe('v2008 Stufe ultra_fallback aus ENV', () => {
     } finally { fs.rmSync(file, { force: true }); }
   });
 });
+
+describe('v2009 gemeinsamer Schlüssel nur für denselben Anbieter und Endpunkt (Sicherheitsbefund 22.12.)', () => {
+  it('Stufe mit anderem Anbieter oder eigener baseUrl erbt den gemeinsamen Schlüssel nicht', () => {
+    const file = path.join(os.tmpdir(), `alfred-v2009-${process.pid}-${Math.random().toString(36).slice(2)}.yml`);
+    fs.writeFileSync(file, ['llm:', '  default:', '    provider: openai', '    model: gpt-6.2-sol',
+      '  strong:', '    provider: openrouter', '    model: anthropic/claude-opus-5.6',
+      '  medium:', '    provider: openai', '    model: gpt-6.1-terra', '    baseUrl: https://fremder-endpunkt.example/v1',
+      '  fast:', '    provider: openai', '    model: gpt-6-luna', ''].join('\n'));
+    process.env['ALFRED_OPENAI_API_KEY'] = 'sk-openai-gemeinsam';
+    process.env['ALFRED_LLM_PROVIDER'] = 'openai'; // Live-Konstellation: ENV-Flachschlüssel wie auf dem Server
+    process.env['ALFRED_LLM_MODEL'] = 'gpt-6.2-sol';
+    try {
+      const llm = new ConfigLoader().loadConfig(file).llm as unknown as Record<string, { apiKey?: string } | undefined>;
+      expect(llm.default?.apiKey).toBe('sk-openai-gemeinsam');
+      expect(llm.fast?.apiKey).toBe('sk-openai-gemeinsam');   // gleicher Anbieter, gleicher Endpunkt
+      expect(llm.strong?.apiKey).toBeUndefined();              // anderer Anbieter
+      expect(llm.medium?.apiKey).toBeUndefined();              // gleicher Anbieter, fremder Endpunkt
+    } finally { fs.rmSync(file, { force: true }); }
+  });
+});
