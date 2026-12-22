@@ -26,6 +26,9 @@ const PRICING_TABLE: [pattern: string, pricing: ModelPricing][] = [
   // GPT-6.1-Sol-Ankündigung 29.09.): Sol/Luna-Varianten VOR dem generischen gpt-6-Präfix, sonst $10/$50.
   // v1917 — Modell-Update November 2026 (Live-Modellliste 21.11.: gpt-6.2-astra 31.10., gpt-6.2-sol 02.11., gpt-6.1-terra 13.10.;
   // Preise laut OpenAI-Preisseite/Preisvergleichen 21.11.). Vorher fielen alle drei auf den generischen gpt-6-Preis $10/$50.
+  // v2007 — gpt-6.3-astra (Live-Modellliste 22.12.: 06.12.2026): $8/$40, Cache-Read $0.40 wie 6.2 Astra (Preisvergleiche
+  // 12/2026); >272k-Regel über den gpt-6-Präfix. Ohne Zeile fiel es auf den generischen gpt-6-Preis $10/$50.
+  ['gpt-6.3-astra',   { input: 8.00, output: 40.00, cacheRead: 0.40 }],
   ['gpt-6.2-astra',   { input: 8.00, output: 40.00, cacheRead: 0.40 }],
   ['gpt-6.2-sol',     { input: 2.00, output: 10.00, cacheRead: 0.10 }],
   ['gpt-6.1-terra',   { input: 1.00, output: 5.00,  cacheRead: 0.05 }],
@@ -78,8 +81,13 @@ const PRICING_TABLE: [pattern: string, pricing: ModelPricing][] = [
   // v1135 — Opus 5 (Juli 2026): gleiche Preise wie Opus 4.8 ($5/$25)
   // v1204 — Opus 5.5 ($4/$20, Cache-Read 5 % = $0.20, Write $5) und Sonnet 5.5 ($2/$10) laut
   // claude.com/pricing + Models-Overview 06.10.; Opus 5 / Sonnet 5 / Fable 5 sind „legacy".
+  // v2007 — Opus 5.6 / Sonnet 5.6 (21.12.2026, Models-Overview): Preise wie 5.5; Cache-Read 5 % des Basispreises
+  // (Opus $0.20, Sonnet $0.10). Ohne eigene Zeile fiel Opus 5.6 auf den Präfix 'claude-opus-5' ($5/$25).
+  // Sonnet 5.5 korrigiert: Cache-Read 5 % = $0.10 (vorher $0.20).
+  ['claude-opus-5-6',   { input: 4.00, output: 20.00, cacheRead: 0.20, cacheWrite: 5.00 }],
+  ['claude-sonnet-5-6', { input: 2.00, output: 10.00, cacheRead: 0.10, cacheWrite: 2.50 }],
   ['claude-opus-5-5',   { input: 4.00, output: 20.00, cacheRead: 0.20, cacheWrite: 5.00 }],
-  ['claude-sonnet-5-5', { input: 2.00, output: 10.00, cacheRead: 0.20, cacheWrite: 2.50 }],
+  ['claude-sonnet-5-5', { input: 2.00, output: 10.00, cacheRead: 0.10, cacheWrite: 2.50 }],
   // v1280 — Haiku 5.5 (07.10.2026): Staffelpreis — bis 100k Prompt-Tokens $0.10/$0.50, darüber $0.50/$2.50
   // (longPromptMultiplier ×5); Cache-Read 10 % des Basispreises, Cache-Write 125 %.
   ['claude-haiku-5-5',  { input: 0.10, output: 0.50,  cacheRead: 0.01, cacheWrite: 0.125 }],
@@ -162,6 +170,12 @@ const PRICING_TABLE: [pattern: string, pricing: ModelPricing][] = [
   ['glm-5',                   { input: 1.40, output: 4.40 }],
   ['labs-leanstral',          { input: 0, output: 0 }],
   ['mistral-small',           { input: 0.15, output: 0.60, cacheRead: 0.015 }],
+  // v2007 — Mistral 5 Flash / Nano (Preview 17.12.2026, Live-Liste 22.12.; Aliase mistral-5-0-*): Listenpreis laut
+  // Preisvergleichen 12/2026 (offizielle Preisseite nicht abrufbar) — Flash $0.21/$0.60, Cache $0.025; Nano halb so teuer.
+  ['mistral-5-0-flash',       { input: 0.21, output: 0.60, cacheRead: 0.025 }],
+  ['mistral-5-flash',         { input: 0.21, output: 0.60, cacheRead: 0.025 }],
+  ['mistral-5-0-nano',        { input: 0.105, output: 0.30, cacheRead: 0.0125 }],
+  ['mistral-5-nano',          { input: 0.105, output: 0.30, cacheRead: 0.0125 }],
   ['mistral-moderation',      { input: 0.10, output: 0 }],
   ['mistral-embed',           { input: 0.10, output: 0 }],
   ['pixtral-large',           { input: 2.00, output: 6.00 }],

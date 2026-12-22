@@ -41,6 +41,29 @@ export class MistralProvider extends OpenAIProvider {
     return /^mistral-medium-(3-5|3\.5|2604|latest)/i.test(this.config.model);
   }
 
+  /**
+   * v2007 — Mistral 5 (mistral-5-flash / mistral-5-nano, Live-Modellliste 22.12.2026) ist ein Reasoning-Modell:
+   * `temperature` wird abgelehnt („temperature is controlled by reasoning_effort for this model; omit it or use 1.0.“,
+   * HTTP 400) — Alfred schickt sonst immer die Konfigurations-Temperatur 0.7 mit, jede Anfrage scheiterte. Die Denkstufen
+   * sind laut /v1/models nur low, high und max.
+   */
+  private istMistralReasoning(): boolean {
+    return /^mistral-([5-9]|\d{2,})(\b|-)/i.test(this.config.model);
+  }
+
+  protected safeTemperature(requested?: number): number | undefined {
+    if (this.istMistralReasoning()) return undefined;
+    return super.safeTemperature(requested);
+  }
+
+  protected reasoningEffortParam(requested?: 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'): string | undefined {
+    if (!this.istMistralReasoning()) return super.reasoningEffortParam(requested);
+    if (!requested || requested === 'medium') return undefined; // Modell-Standard
+    if (requested === 'none' || requested === 'low') return 'low';
+    if (requested === 'high') return 'high';
+    return 'max'; // xhigh, max
+  }
+
   /** Inject prompt_cache_key into the chat completion request body via the parent hook. */
   protected extraRequestParams(request: LLMRequest): Record<string, unknown> {
     if (!this.supportsPromptCaching()) return {};

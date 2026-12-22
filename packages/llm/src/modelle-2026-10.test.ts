@@ -65,7 +65,7 @@ describe('v1204 OpenAI — GPT-6.1 Sol, GPT-6 Sol/Luna', () => {
 describe('v1204 Anthropic — Opus 5.5 / Sonnet 5.5', () => {
   it('Preise und Cache-Sätze; Opus 5 bleibt $5/$25', () => {
     expect(getModelPricing('claude-opus-5-5')).toMatchObject({ input: 4.00, output: 20.00, cacheRead: 0.20, cacheWrite: 5.00 });
-    expect(getModelPricing('claude-sonnet-5-5')).toMatchObject({ input: 2.00, output: 10.00, cacheRead: 0.20, cacheWrite: 2.50 });
+    expect(getModelPricing('claude-sonnet-5-5')).toMatchObject({ input: 2.00, output: 10.00, cacheRead: 0.10, cacheWrite: 2.50 }); // v2007 — Preisseite: Cache-Read 5 %
     expect(getModelPricing('claude-opus-5')).toMatchObject({ input: 5.00, output: 25.00 });
     expect(lookupContextWindow('claude-opus-5-5')).toEqual({ maxInputTokens: 1_000_000, maxOutputTokens: 128_000 });
   });

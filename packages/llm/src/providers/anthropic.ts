@@ -139,8 +139,12 @@ export class AnthropicProvider extends LLMProvider {
     const text = String((err as { message?: string })?.message ?? err ?? '');
     if (status !== 400 || !/thinking/i.test(text)) return false;
     let neu: 'between_tools' | 'effort' | undefined;
-    if (/between_tools/.test(text)) neu = 'between_tools';
-    else if (/output_config|effort|cannot be (turned off|disabled)|always on/i.test(text)) neu = 'effort';
+    // v2007 — Sonnet 5.6 nennt between_tools in der ABLEHNUNG („"thinking.type.between_tools" is not supported … set
+    // "output_config.effort" to "low"“). Verlangt die Meldung adaptive/output_config.effort, gilt das zuerst; between_tools nur,
+    // wenn die Meldung es als zu sendende Form nennt und nicht als nicht unterstützt.
+    if (/output_config|thinking\.type\.adaptive|cannot be (turned off|disabled)|always on/i.test(text)) neu = 'effort';
+    else if (/between_tools/.test(text) && !/between_tools"? is not supported/i.test(text)) neu = 'between_tools';
+    else if (/effort/i.test(text)) neu = 'effort';
     if (!neu || neu === this.thinkingAusModus) return false;
     this.thinkingAusModus = neu;
     console.warn('[anthropic] v1208 Thinking-Abschaltung gelernt: ' + neu + ' (' + this.config.model + ')');
@@ -153,8 +157,11 @@ export class AnthropicProvider extends LLMProvider {
    * ist „Adaptive" wie Sonnet 5 und behält thinking:disabled für Serienproduktion.
    */
   private thinkingImmerAn(): boolean {
+    // v2007 — Opus 5.6 / Sonnet 5.6 (Release 21.12.2026, Models-Overview „Adaptive (always on)“; Sonnet 5.6 lehnt auch
+    // between_tools ab: „"thinking.type.between_tools" is not supported for this model. Use "thinking.type.adaptive" …“).
+    // Vorwärts gedacht: jede spätere Opus-5.x ab 5.5 und Sonnet-5.x ab 5.6 behandelt wie die aktuelle Generation.
     const model = (this.config.model ?? '').toLowerCase();
-    return /^claude-(fable|mythos)-5/.test(model) || /^claude-opus-5-5/.test(model);
+    return /^claude-(fable|mythos)-5/.test(model) || /^claude-opus-5-([5-9]|\d{2,})\b/.test(model) || /^claude-sonnet-5-([6-9]|\d{2,})\b/.test(model);
   }
 
   /** v1693 (K2) — letzte Antwort-ID je Gespräch für die Cache-Diagnose */

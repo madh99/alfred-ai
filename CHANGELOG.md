@@ -5,6 +5,15 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Modelle Dezember 2026: Claude Opus 5.6 / Sonnet 5.6, GPT-6.3 Astra, Mistral 5 Flash/Nano (v2007)
+
+- **Live-Erhebung 22.12. über Alfreds eigenen Provider-Code** (einfache Antwort, Werkzeugaufruf mit Ergebnis über zwei Runden, sparsames Denken `low`/`none`, Streaming): 18 Chat-Modelle bei Anthropic, OpenAI und Mistral geprüft. Alle bestehen, nachdem die folgenden Punkte behoben sind; Google ist mangels Schlüssel nicht geprüft.
+- **Claude Opus 5.6 und Sonnet 5.6 (seit 21.12.):** Denken lässt sich bei beiden nicht abschalten, auch nicht mit `between_tools`. Sparsame Aufrufe senden jetzt direkt `output_config.effort: low` statt erst an einem 400 zu scheitern. Gilt vorwärts für jede spätere Opus 5.x ab 5.5 und Sonnet 5.x ab 5.6.
+- **Selbstheilung korrigiert:** Sonnet 5.6 nennt `between_tools` in der Ablehnung („… is not supported … set output_config.effort to low“); gelernt wird jetzt die verlangte Form `effort`, nicht die abgelehnte.
+- **Preise und Kontext:** Opus 5.6 ($4/$20, Cache-Lesen $0.20) fiel bisher auf den Opus-5-Preis $5/$25, Sonnet 5.6 hat Cache-Lesen $0.10. Sonnet 5.5 korrigiert (Cache-Lesen 5 % = $0.10 statt $0.20). GPT-6.3 Astra ($8/$40) fiel auf den generischen GPT-6-Preis $10/$50.
+- **Mistral 5 Flash/Nano:** Jede Anfrage scheiterte mit 400, weil Alfred die Konfigurations-Temperatur mitsendet („temperature is controlled by reasoning_effort for this model“). Für Mistral 5 entfällt `temperature`; Denkstufen werden auf die verfügbaren `low`/`high`/`max` abgebildet. Preise ergänzt (bisher keine Zeile → Kosten 0).
+- **Einrichtung (`alfred setup`):** Modelllisten von Anthropic, OpenAI und Google auf den aktuellen Stand gebracht (vorher u. a. GPT-4o und Gemini 2.0 als Vorschlag).
+
 ### Fixed — Change-Plan: Dumps nur mit Platzprüfung, Rückwege müssen wirken (v2006)
 
 - **Datenbank-Dumps in ändernden Schritten brauchen eine Platzprüfung davor.** Steht in einem Befehl `pg_dump`, `pg_dumpall`, `pg_basebackup`, `mysqldump`, `mariadb-dump`, `mariabackup`, `xtrabackup` oder `mongodump`, weist die Plan-Prüfung ihn ab, solange nicht vorher im selben Befehl der freie Platz am Ziel geprüft wird (`df`, `findmnt`, `stat -f` oder Python `shutil.disk_usage`/`os.statvfs`). Erkannt in allen Schreibformen: mit Pfad, nach `runuser`/`sudo`/`docker exec`, in `$(…)` und in `sh -c "…"`; Suchtexte in `grep` zählen nicht. Realfall 18.12.: Ein Synapse-Update schrieb den Dump der 182-GB-Datenbank nach `/var/backups` auf die 29-GB-Systemplatte, brach mit „No space left on device“ ab und hinterließ 20 GiB Teildatei — die Systemplatte blieb bis 22.12. voll.

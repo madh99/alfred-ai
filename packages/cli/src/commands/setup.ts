@@ -44,30 +44,33 @@ const PROVIDERS: ProviderDef[] = [
   {
     name: 'anthropic',
     label: 'Anthropic (Claude) — recommended',
-    defaultModel: 'claude-sonnet-5',
+    defaultModel: 'claude-sonnet-5-6',
     envKeyName: 'ALFRED_ANTHROPIC_API_KEY',
     needsApiKey: true,
+    // v2007 — Stand Live-Models-API 22.12.2026 (Opus 5.6 / Sonnet 5.6 seit 21.12.)
     models: [
-      { id: 'claude-fable-5',           desc: 'Fable 5 — most capable, $10/$50 per MTok (2x Opus-Preis)' },
-      { id: 'claude-opus-4-8',          desc: 'Opus 4.8 — most capable Opus-tier, agentic coding' },
-      { id: 'claude-sonnet-5',          desc: 'Sonnet 5 — best speed+intelligence, 1M/128K, $3/$15 ($2/$10 bis 31.08.), recommended' },
-      { id: 'claude-sonnet-4-6',        desc: 'Sonnet 4.6 — Vorgänger, 1M/64K, $3/$15' },
-      { id: 'claude-opus-4-7',          desc: 'Opus 4.7 — capable, agentic coding' },
-      { id: 'claude-opus-4-6',          desc: 'Opus 4.6 — capable, extended thinking' },
+      { id: 'claude-opus-5-6',          desc: 'Opus 5.6 — agentic coding & knowledge work, 1M/128K, $4/$20, recommended für strong' },
+      { id: 'claude-sonnet-5-6',        desc: 'Sonnet 5.6 — best speed+intelligence, 1M/128K, $2/$10, recommended' },
       { id: 'claude-haiku-5-5',         desc: 'Haiku 5.5 — fastest, 1M/128K, $0.10/$0.50 bis 100k Tokens (darüber ×5), recommended für fast' },
-      { id: 'claude-haiku-4-5-20251001', desc: 'Haiku 4.5 — Vorgänger (Retirement ab 15.10.2026)' },
+      { id: 'claude-fable-5-2',         desc: 'Fable 5.2 — most capable, long-horizon reasoning, $8/$40' },
+      { id: 'claude-opus-5-5',          desc: 'Opus 5.5 — Vorgänger, $4/$20' },
+      { id: 'claude-sonnet-5-5',        desc: 'Sonnet 5.5 — Vorgänger, $2/$10' },
+      { id: 'claude-opus-4-8',          desc: 'Opus 4.8 — ältere Generation, $5/$25' },
     ],
   },
   {
     name: 'openai',
     label: 'OpenAI (GPT)',
-    defaultModel: 'gpt-4o',
+    defaultModel: 'gpt-6.2-sol',
     envKeyName: 'ALFRED_OPENAI_API_KEY',
     needsApiKey: true,
+    // v2007 — Stand Live-Modellliste 22.12.2026
     models: [
-      { id: 'gpt-4o',       desc: 'GPT-4o — flagship, 128k context' },
-      { id: 'gpt-4o-mini',  desc: 'GPT-4o Mini — fast, cheap, 128k context' },
-      { id: 'o3-mini',      desc: 'o3-mini — reasoning, 200k context' },
+      { id: 'gpt-6.2-sol',   desc: 'GPT-6.2 Sol — Alltag, 1.05M/128K, $2/$10, recommended' },
+      { id: 'gpt-6.3-astra', desc: 'GPT-6.3 Astra — flagship (06.12.2026), 1.05M/128K, $8/$40' },
+      { id: 'gpt-6.2-astra', desc: 'GPT-6.2 Astra — Vorgänger-Flagship, $8/$40' },
+      { id: 'gpt-6.1-terra', desc: 'GPT-6.1 Terra — günstig, $1/$5' },
+      { id: 'gpt-6-luna',    desc: 'GPT-6 Luna — sehr günstig, $0.10/$0.50' },
     ],
   },
   {
@@ -97,14 +100,14 @@ const PROVIDERS: ProviderDef[] = [
   {
     name: 'google',
     label: 'Google (Gemini)',
-    defaultModel: 'gemini-2.0-flash',
+    defaultModel: 'gemini-3.8-flash',
     envKeyName: 'ALFRED_GOOGLE_API_KEY',
     needsApiKey: true,
+    // v2007 — Stand Preistabelle (token-costs.ts); live nicht geprüft (kein Google-Schlüssel auf dem Server)
     models: [
-      { id: 'gemini-2.0-flash', desc: 'Flash 2.0 — fast, 1M context' },
-      { id: 'gemini-2.0-pro',   desc: 'Pro 2.0 — capable, 1M context' },
-      { id: 'gemini-1.5-pro',   desc: 'Pro 1.5 — 2M context' },
-      { id: 'gemini-1.5-flash', desc: 'Flash 1.5 — fast, 1M context' },
+      { id: 'gemini-3.8-flash',      desc: 'Flash 3.8 — fast, $0.75/$3.75' },
+      { id: 'gemini-3.1-pro',        desc: 'Pro 3.1 — capable, $2/$12' },
+      { id: 'gemini-3.5-flash-lite', desc: 'Flash-Lite 3.5 — günstig, $0.30/$2.50' },
     ],
   },
   {
@@ -577,7 +580,7 @@ export async function setupCommand(): Promise<void> {
 
     if (enableMultiModel) {
       const tierDefs: { key: string; label: string; hint: string; defaultModel: string }[] = [
-        { key: 'strong', label: 'Strong', hint: 'complex reasoning, coding, long documents', defaultModel: 'claude-opus-4-8' },
+        { key: 'strong', label: 'Strong', hint: 'complex reasoning, coding, long documents', defaultModel: 'claude-opus-5-6' }, // v2007
         { key: 'fast', label: 'Fast', hint: 'quick responses, simple tasks', defaultModel: 'claude-haiku-5-5' }, // v1280 — Haiku 5.5
         { key: 'embeddings', label: 'Embeddings', hint: 'semantic search & memory', defaultModel: 'text-embedding-3-small' },
         { key: 'local', label: 'Local', hint: 'offline fallback via Ollama', defaultModel: 'llama3.2' },

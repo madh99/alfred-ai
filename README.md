@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2006-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2007-blue" alt="Version">
   <img src="https://img.shields.io/badge/node-%3E%3D20-green" alt="Node">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/typescript-5.7+-blue" alt="TypeScript">
@@ -35,7 +35,7 @@ I built Alfred because I wanted a single AI assistant I could reach from any mes
 - **90+ Skills** — Goes beyond chat. Manages infrastructure (Proxmox, UniFi, MikroTik, Home Assistant, Docker), vehicles (BMW CarData + MQTT), backup systems (Commvault, System Backup), CMDB/ITSM, emails, calendars, code agents, and more.
 - **Safe Infrastructure Operations** — ITSM with incidents, problems and change requests. Changes are step plans with checks and rollback paths, reviewed by a second model for high-risk work, bound to your approval by fingerprint, and executed without an LLM in the loop. Remote access, Windows/AD/SQL Server/PKI building blocks and vulnerability scanning all feed into the same change process.
 - **Apps & Devices** — Desktop app (Windows, macOS, Linux) and iPhone app with threads, voice and custom wake word. A satellite service on each PC lets Alfred see and operate the device through signed commands and run Claude Code jobs locally.
-- **Any LLM** — Works with Claude, GPT-5, Gemini, Ollama, or any OpenAI-compatible endpoint. Different models can be assigned to different task tiers. Runs fully local if needed.
+- **Any LLM** — Works with Claude, GPT-6, Gemini, Mistral, Ollama, or any OpenAI-compatible endpoint. Different models can be assigned to different task tiers. Runs fully local if needed.
 - **Self-Hosted** — All data stays on your machine. SQLite for single-instance, PostgreSQL + Redis + MinIO for HA cluster. No cloud dependency, no telemetry.
 
 ---
@@ -59,10 +59,10 @@ I built Alfred because I wanted a single AI assistant I could reach from any mes
 
 | Provider | Models | API Key Required |
 |----------|--------|:---:|
-| **Anthropic** | Claude Opus 4.6, Sonnet 4.6, Haiku 4.5 | Yes |
-| **OpenAI** | GPT-5, GPT-4.5, GPT-4o, o3 | Yes |
-| **Google** | Gemini 3.1 Pro, Gemini 2.5 Flash | Yes |
-| **Mistral** | Mistral Large, Medium, Small, Codestral | Yes |
+| **Anthropic** | Claude Fable 5.2, Opus 5.6, Sonnet 5.6, Haiku 5.5 (and earlier generations) | Yes |
+| **OpenAI** | GPT-6.3 Astra, GPT-6.2 Sol/Astra, GPT-6.1 Terra, GPT-6 Luna, GPT-5.x | Yes |
+| **Google** | Gemini 3.8 Flash, Gemini 3.1 Pro, Gemini 3.5 Flash-Lite | Yes |
+| **Mistral** | Mistral 5 Flash/Nano, Large 4, Medium 3.5, Small, Magistral, Codestral | Yes |
 | **OpenRouter** | 200+ models via unified API | Yes |
 | **Ollama** | Llama, Mistral, Phi, any local model | No |
 | **Open WebUI** | Any OpenAI-compatible endpoint | Configurable |
@@ -73,13 +73,13 @@ I built Alfred because I wanted a single AI assistant I could reach from any mes
 llm:
   default:
     provider: anthropic
-    model: claude-sonnet-4-6-20260320
+    model: claude-sonnet-5-6
   strong:
     provider: anthropic
-    model: claude-opus-4-6-20260320
+    model: claude-opus-5-6
   fast:
-    provider: google
-    model: gemini-2.5-flash
+    provider: anthropic
+    model: claude-haiku-5-5
   local:
     provider: ollama
     model: llama3.2

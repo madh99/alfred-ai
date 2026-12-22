@@ -65,6 +65,9 @@ const KNOWN_CONTEXT_WINDOWS: Record<string, ContextWindow> = {
   'claude-fable-5':               { maxInputTokens: 1_000_000, maxOutputTokens: 128_000 },
   'claude-mythos-5':              { maxInputTokens: 1_000_000, maxOutputTokens: 128_000 },
   // v1204 — Opus 5.5 / Sonnet 5.5 (Models-Overview 06.10.2026: 1M / 128k; Live-Models-API: claude-opus-5-5, claude-sonnet-5-5)
+  // v2007 — Opus 5.6 / Sonnet 5.6 (Live-Models-API 22.12.2026: 1000000 / 128000)
+  'claude-opus-5-6':              { maxInputTokens: 1_000_000, maxOutputTokens: 128_000 },
+  'claude-sonnet-5-6':            { maxInputTokens: 1_000_000, maxOutputTokens: 128_000 },
   'claude-opus-5-5':              { maxInputTokens: 1_000_000, maxOutputTokens: 128_000 },
   'claude-sonnet-5-5':            { maxInputTokens: 1_000_000, maxOutputTokens: 128_000 },
   // v1280 — Haiku 5.5 (Release 07.10.2026; Models-API: max_input_tokens 1000000, max_tokens 128000, thinking.disabled unterstützt)
@@ -96,6 +99,7 @@ const KNOWN_CONTEXT_WINDOWS: Record<string, ContextWindow> = {
   'gpt-6-astra':                  { maxInputTokens: 1_050_000, maxOutputTokens: 128_000 },
   // v1204 — GPT-6.1 Sol (29.09.2026) und GPT-6 Sol/Luna (22.09.2026): 1.050.000 / 128.000 wie Astra
   // v1917 — GPT-6.2 Astra/Sol und GPT-6.1 Terra (Live-Modellliste 21.11.2026): wie die GPT-6-Familie
+  'gpt-6.3-astra':                { maxInputTokens: 1_050_000, maxOutputTokens: 128_000 }, // v2007 — 06.12.2026
   'gpt-6.2-astra':                { maxInputTokens: 1_050_000, maxOutputTokens: 128_000 },
   'gpt-6.2-sol':                  { maxInputTokens: 1_050_000, maxOutputTokens: 128_000 },
   'gpt-6.1-terra':                { maxInputTokens: 1_050_000, maxOutputTokens: 128_000 },
