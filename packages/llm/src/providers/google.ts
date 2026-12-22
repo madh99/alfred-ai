@@ -14,7 +14,7 @@ import type {
   ToolCall,
   ToolDefinition,
 } from '@alfred/types';
-import { LLMProvider, lookupContextWindow } from '../provider.js';
+import { LLMProvider, lookupContextWindow, KEIN_SCHLUESSEL } from '../provider.js';
 
 /**
  * Native Google Gemini provider using the @google/genai SDK.
@@ -42,7 +42,7 @@ export class GoogleProvider extends LLMProvider {
   }
 
   async initialize(): Promise<void> {
-    this.client = new GoogleGenAI({ apiKey: this.config.apiKey });
+    this.client = new GoogleGenAI({ apiKey: this.config.apiKey || KEIN_SCHLUESSEL }); // v2009 — nie GEMINI_/GOOGLE_API_KEY aus der Umgebung
     const cw = lookupContextWindow(this.config.model);
     if (cw) this.contextWindow = cw;
   }

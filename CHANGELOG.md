@@ -5,6 +5,12 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Security — Kein Rückgriff der SDKs auf Schlüssel und Adressen aus der Umgebung (v2010)
+
+- **Platzhalter statt Umgebungsschlüssel:** Fehlt einer Modellstufe der Schlüssel, lasen die SDKs selbst `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` bzw. `GEMINI_API_KEY`/`GOOGLE_API_KEY` aus der Umgebung — eine Stufe auf einem fremden Endpunkt hätte so doch einen Schlüssel versendet. Die Clients erhalten jetzt einen festen Platzhalter; die Anfrage scheitert dann mit 401.
+- **Feste Standardadressen:** Ohne konfigurierte `baseUrl` nutzen OpenAI- und Anthropic-Clients die offizielle Adresse statt `OPENAI_BASE_URL`/`ANTHROPIC_BASE_URL` aus der Umgebung.
+- Gilt für alle LLM-Provider (OpenAI, Mistral, OpenRouter, Anthropic, Google) und den Bildgenerator.
+
 ### Security — Gemeinsamer API-Schlüssel nur für denselben Anbieter (v2009)
 
 - **Schlüsselvererbung eingeschränkt:** Der gemeinsame LLM-Schlüssel (`ALFRED_OPENAI_API_KEY` / `ALFRED_ANTHROPIC_API_KEY` → `llm.apiKey`) ging an jede Modellstufe ohne eigenen Schlüssel — auch an Stufen mit anderem Anbieter oder eigener `baseUrl` (OpenRouter, Open WebUI, fremder OpenAI-kompatibler Endpunkt). Er hätte dort an fremde Server gesendet werden können. Er wird jetzt nur noch an Stufen vererbt, die denselben Anbieter und denselben Endpunkt wie `default` nutzen; andere Stufen ohne Schlüssel werden beim Start gemeldet. Mistral-Stufen erhalten ihren Schlüssel unverändert über `ALFRED_MISTRAL_API_KEY`.

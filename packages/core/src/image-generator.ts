@@ -1,5 +1,6 @@
 import type { Logger } from 'pino';
 import type { ImageGeneratorInterface } from '@alfred/skills';
+import { KEIN_SCHLUESSEL } from '@alfred/llm'; // v2009
 
 interface ImageGeneratorConfig {
   provider: 'openai' | 'google';
@@ -58,7 +59,7 @@ export class ImageGenerator implements ImageGeneratorInterface {
   private async generateGemini(prompt: string, model: string, apiKey: string, options: GenerateOptions): Promise<{ data: Buffer; mimeType: string }> {
     // @ts-ignore — @google/genai is an optional peer dep (installed at runtime)
     const { GoogleGenAI } = await import('@google/genai');
-    const genai = new GoogleGenAI({ apiKey });
+    const genai = new GoogleGenAI({ apiKey: apiKey || KEIN_SCHLUESSEL }); // v2009
     const imageConfig = geminiImageOptions(model, options.size, options.quality);
     // v1074 — Stil-Referenzen: gepinnte Stamm-Bilder geben Look/Farbwelt vor;
     // best-effort (unlesbare Datei wird übersprungen, Motiv bleibt neu)
@@ -115,9 +116,10 @@ export class ImageGenerator implements ImageGeneratorInterface {
   private async generateOpenAI(prompt: string, options: GenerateOptions): Promise<{ data: Buffer; mimeType: string }> {
     // @ts-ignore — openai is an optional peer dep (installed at runtime)
     const { default: OpenAI } = await import('openai');
+    // v2009 — nie OPENAI_API_KEY/OPENAI_BASE_URL aus der Umgebung (Sicherheitsbefund 22.12.)
     const client = new OpenAI({
-      apiKey: this.config.apiKey,
-      ...(this.config.baseUrl && { baseURL: this.config.baseUrl }),
+      apiKey: this.config.apiKey || KEIN_SCHLUESSEL,
+      baseURL: this.config.baseUrl || 'https://api.openai.com/v1',
     });
 
     const model = options.model ?? 'gpt-image-1';
@@ -142,7 +144,7 @@ export class ImageGenerator implements ImageGeneratorInterface {
   private async generateGoogle(prompt: string, options: GenerateOptions): Promise<{ data: Buffer; mimeType: string }> {
     // @ts-ignore — @google/genai is an optional peer dep (installed at runtime)
     const { GoogleGenAI } = await import('@google/genai');
-    const genai = new GoogleGenAI({ apiKey: this.config.apiKey });
+    const genai = new GoogleGenAI({ apiKey: this.config.apiKey || KEIN_SCHLUESSEL }); // v2009 — nie GEMINI_/GOOGLE_API_KEY aus der Umgebung
 
     const model = options.model ?? 'gemini-2.0-flash-exp';
     const response = await genai.models.generateContent({

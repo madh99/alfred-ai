@@ -9,7 +9,7 @@ import type {
   ToolDefinition,
 } from '@alfred/types';
 import { DiagnoseKette, anthropicDiagnose, istDiagnoseAblehnung } from '../cache-diagnose.js';
-import { LLMProvider, lookupContextWindow, withPrematureCloseRetry } from '../provider.js';
+import { LLMProvider, lookupContextWindow, withPrematureCloseRetry, KEIN_SCHLUESSEL } from '../provider.js';
 
 /** v1917 — Beta-Header für den serverseitigen Ersatz bei Ablehnung (fallbacks), live geprüft 21.11.2026 */
 export const ANTHROPIC_FALLBACK_BETA = 'server-side-fallback-2026-07-01';
@@ -43,7 +43,9 @@ export class AnthropicProvider extends LLMProvider {
 
   async initialize(): Promise<void> {
     this.client = new Anthropic({
-      apiKey: this.config.apiKey,
+      apiKey: this.config.apiKey || KEIN_SCHLUESSEL,                   // v2009 — nie ANTHROPIC_API_KEY aus der Umgebung
+      authToken: null,                                                 // v2009 — nie ANTHROPIC_AUTH_TOKEN aus der Umgebung
+      baseURL: this.config.baseUrl ?? 'https://api.anthropic.com',     // v2009 — nie ANTHROPIC_BASE_URL aus der Umgebung
       maxRetries: 5,        // Default 2 reicht bei Overload (529) oft nicht
     });
     const cw = lookupContextWindow(this.config.model);

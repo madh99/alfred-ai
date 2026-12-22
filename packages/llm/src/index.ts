@@ -1,4 +1,4 @@
-export { LLMProvider, lookupContextWindow } from './provider.js';
+export { LLMProvider, lookupContextWindow, KEIN_SCHLUESSEL } from './provider.js';
 export type { ContextWindow, EmbeddingResult } from './provider.js';
 export { AnthropicProvider } from './providers/anthropic.js';
 export { OpenAIProvider } from './providers/openai.js';

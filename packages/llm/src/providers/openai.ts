@@ -11,7 +11,7 @@ import type {
 } from '@alfred/types';
 import { DiagnoseKette, istDiagnoseAblehnung, openaiDiagnose } from '../cache-diagnose.js';
 import { entwicklerNachricht, haltepunkteAktiv, markiereLetzteNachricht } from '../cache-haltepunkte.js';
-import { LLMProvider, lookupContextWindow, withPrematureCloseRetry } from '../provider.js';
+import { LLMProvider, lookupContextWindow, withPrematureCloseRetry, KEIN_SCHLUESSEL } from '../provider.js';
 import { modellKern } from '../token-costs.js'; // v2008
 
 /** v1703 — Modus des prompt_cache_key am echten OpenAI-Endpunkt */
@@ -44,8 +44,8 @@ export class OpenAIProvider extends LLMProvider {
 
   async initialize(): Promise<void> {
     this.client = new OpenAI({
-      apiKey: this.config.apiKey,
-      baseURL: this.config.baseUrl,
+      apiKey: this.config.apiKey || KEIN_SCHLUESSEL,                    // v2009 — nie OPENAI_API_KEY aus der Umgebung
+      baseURL: this.config.baseUrl ?? 'https://api.openai.com/v1',     // v2009 — nie OPENAI_BASE_URL aus der Umgebung
       maxRetries: 5,
       // v919 — Wurzel-Fix: Das openai-SDK ist auf v6 aktualisiert (nutzt natives
       // `fetch`/undici, KEIN node-fetch v2 mehr → behebt „Premature close" für openai

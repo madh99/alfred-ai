@@ -191,6 +191,14 @@ const KNOWN_CONTEXT_WINDOWS: Record<string, ContextWindow> = {
 
 const DEFAULT_CONTEXT_WINDOW: ContextWindow = { maxInputTokens: 128_000, maxOutputTokens: 8_192 };
 
+/**
+ * v2009 — Platzhalter, wenn eine Stufe keinen Schlüssel hat. Die SDKs lesen bei fehlendem apiKey/baseURL selbst
+ * OPENAI_API_KEY / ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / GEMINI_API_KEY / OPENAI_BASE_URL / ANTHROPIC_BASE_URL aus der
+ * Umgebung — eine Stufe ohne eigenen Schlüssel (z. B. auf OpenRouter oder einem fremden Endpunkt) hätte so einen
+ * fremden Schlüssel versenden oder an eine fremde Adresse umgeleitet werden können. Mit Platzhalter scheitert sie mit 401.
+ */
+export const KEIN_SCHLUESSEL = 'kein-schluessel-konfiguriert';
+
 export function lookupContextWindow(modelRoh: string): ContextWindow | undefined {
   // Exact match
   if (KNOWN_CONTEXT_WINDOWS[modelRoh]) return KNOWN_CONTEXT_WINDOWS[modelRoh];
