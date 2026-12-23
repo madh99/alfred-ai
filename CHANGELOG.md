@@ -5,6 +5,12 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Anthropic-Guthaben vollständig und zeitrichtig geschätzt (v2015)
+
+- **Die laufende Stunde zählt mit:** Die Stundenwerte liegen in lokaler Zeit vor, die Schätzung las sie als UTC und ließ dadurch immer die jüngste Stunde aus. Realfall 23.12.: 15,89 $ Verbrauch fehlten, angezeigt wurden 17,38 $ statt rund 1,50 $, die Vorwarnung blieb aus.
+- **Guthaben aus dem Claude-Abo wird erkannt:** Diese Gutschriften kommen ohne Stripe-Beleg („$200 USD an API-Guthaben wurde hinzugefügt“) und wurden bisher übersehen. Angebote ohne gebuchten Betrag zählen nicht.
+- **Abschalt-Mail setzt den Stand auf 0:** Meldet Anthropic, dass das Guthaben aufgebraucht ist, gilt das ab dem Eingang der Mail, auch wenn Alfred selbst keinen Fehler gesehen hat.
+
 ### Fixed — Lange Aufträge der Stufe ultra brechen nicht mehr ergebnislos ab (v2014)
 
 - **Großes Ausgabelimit ab der ersten Runde:** Auf ultra lief jede Runde zuerst in das Standardlimit von 4096 Tokens und wurde dann ein zweites Mal ausgeführt und bezahlt. Realfall 23.12. (Planung der Docker-Probe): In allen vier Runden war der erste Aufruf umsonst. Andere Stufen behalten das größere Limit, sobald sie es in einer Anfrage einmal gebraucht haben.

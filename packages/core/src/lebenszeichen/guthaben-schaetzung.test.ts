@@ -1,10 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { leseLadung, schaetze, warnen, warnText, anbieterVonModell, neuerFaktor, guthabenEingabe, leseEzbKurs, bruttoEur, type Schaetzung } from './guthaben-schaetzung.js';
+import { leseLadung, schaetze, warnen, warnText, anbieterVonModell, neuerFaktor, guthabenEingabe, leseEzbKurs, bruttoEur, istGuthabenLeerMail, type Schaetzung } from './guthaben-schaetzung.js';
 
 const openaiMail = { id: 'm1', from: 'OpenAI <noreply@tm.openai.com>', subject: 'Your OpenAI API account has been funded', body: 'Hi, We charged $24.00 to your credit card ending in 1234 to fund your OpenAI API credit balance.', date: '2026-10-31T08:20:10Z' };
 const anthropicMail = { id: 'm2', from: 'invoice+statements+acct_1REyrSBNUnCSzfs9@stripe.com', subject: 'Your receipt from Anthropic Ireland, Limited #2795-4841-5882', body: 'One-time credit purchase\n Qty 1\n $20.00\nVAT - Austria (20%) $4.00\nAmount paid $24.00', date: '2026-10-30T10:44:27Z' };
 const maxAbo = { id: 'm3', from: 'invoice+statements@mail.anthropic.com', subject: 'Your receipt from Anthropic, PBC #2552-0722-0291', body: 'Max plan - 20x Qty 1 €180.00 VAT - Austria (20%) €36.00 Amount paid €216.00', date: '2026-10-28T00:48:54Z' };
 const s = (x: Partial<Schaetzung>): Schaetzung => ({ anbieter: 'openai', rest: 10, geladen: 20, verbraucht: 10, seit: 'x', grundlage: 'leer-ereignis', start: 0, faktor: 1, ...x });
+
+describe('v2015 — Anthropic-Guthaben aus dem Abo und Abschalt-Mail (Realfall 23.12.)', () => {
+  const von = 'Anthropic <no-reply-RH5rx34cxpgm@mail.anthropic.com>'; const date = '2026-12-23T07:35:06Z';
+  const mail = (subject: string, body = '') => ({ id: 'x', from: von, subject, body, date });
+  it('erkennt die Gutschrift aus Betreff oder Text', () => {
+    expect(leseLadung(mail('$200 USD an API-Guthaben wurde hinzugefügt', 'Org, die mit deinem Ultra-Plan verknüpfte API-Organisation, hat $200 USD an API-Guthaben erhalten.'))).toEqual({ anbieter: 'anthropic', guthaben: 200, zeit: date, mailId: 'x' });
+    expect(leseLadung(mail('API-Guthaben hinzugefügt', 'Deine Organisation hat $1.000,50 USD an API-Guthaben erhalten.'))?.guthaben).toBe(1000.5);
+    expect(leseLadung(mail('$1,000 USD in API credits added'))?.guthaben).toBe(1000);
+  });
+  it('zählt weder Angebote noch die Abschalt-Mail noch fremde Absender', () => {
+    expect(leseLadung(mail('Get $50 in API credits', 'Upgrade now to get $50 in API credits.'))).toBeUndefined();
+    expect(leseLadung({ ...mail('$200 USD an API-Guthaben wurde hinzugefügt'), from: 'x@anthropic.com.example.org' })).toBeUndefined();
+    expect(leseLadung(mail('[Handlung erforderlich] Dein Claude API Zugang ist deaktiviert', 'kein Nutzungsguthaben mehr hat'))).toBeUndefined();
+  });
+  it('Abschalt-Mail setzt den Stand auf 0', () => {
+    expect(istGuthabenLeerMail(mail('[Handlung erforderlich] Dein Claude API Zugang ist deaktiviert', 'weil deine Organisation „X“ kein Nutzungsguthaben mehr hat.'))).toBe(true);
+    expect(istGuthabenLeerMail(mail('Dein API Schlüssel wurde deaktiviert', 'Der Schlüssel wurde 90 Tage nicht benutzt.'))).toBe(false);
+    const l = leseLadung(mail('$200 USD an API-Guthaben wurde hinzugefügt'))!;
+    expect(schaetze('anthropic', [l], { art: 'leer', betrag: 0, zeit: '2026-12-23T07:32:24Z' }, () => 0, 0)?.rest).toBe(200);
+  });
+});
 
 describe('v1726/v1727 — Guthaben-Schätzung', () => {
   it('erkennt Ladungen (OpenAI ohne MwSt., Anthropic Einmal-Guthaben), nicht das Max-Abo', () => {

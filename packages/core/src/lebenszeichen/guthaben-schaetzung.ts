@@ -20,6 +20,19 @@ export const OPENAI_MWST = MWST;
 
 const betrag = (s: string) => Number.parseFloat(s.replace(/,/g, ''));
 
+/** v2015 — Betrag in deutscher oder englischer Schreibweise: 200 · 1,000 · 1.000 · 1.000,50 · 1,000.50 */
+const betragFrei = (s: string): number => {
+  const t = /[.,]\d{1,2}$/.exec(s);
+  return t ? Number.parseFloat(`${s.slice(0, t.index).replace(/[.,]/g, '')}.${t[0].slice(1)}`) : Number.parseFloat(s.replace(/[.,]/g, ''));
+};
+const istAnthropic = (von: string): boolean => /@(?:[\w-]+\.)*anthropic\.com(?![\w.-])/i.test(von);
+
+/** v2015 — „Dein Claude API Zugang ist deaktiviert … kein Nutzungsguthaben mehr“: Stand 0 zu diesem Zeitpunkt, auch ohne eigenen Fehlaufruf */
+export function istGuthabenLeerMail(m: { from: string; subject: string; body: string }): boolean {
+  return istAnthropic(m.from) && /api/i.test(m.subject) && /deaktiviert|disabled|deactivated/i.test(m.subject)
+    && /kein (?:nutzungs)?guthaben mehr|(?:out of|no (?:more |remaining )?|run out of )\s*(?:usage |api )?credits/i.test(m.body.replace(/\s+/g, ' '));
+}
+
 /** Erkennt eine Guthaben-Ladung (keine Abo-Rechnung) und liefert den Guthabenbetrag in USD ohne Steuer */
 export function leseLadung(m: { id: string; from: string; subject: string; body: string; date: string }, mwstOpenai = OPENAI_MWST): Ladung | undefined {
   const von = m.from.toLowerCase();
@@ -33,6 +46,20 @@ export function leseLadung(m: { id: string; from: string; subject: string; body:
     const t = /you received \$\s?([\d.,]+) in api credits/i.exec(m.body.replace(/\s+/g, ' '));
     if (!t) return undefined;
     return { anbieter: 'openai', guthaben: betrag(t[1]!), zeit: m.date, mailId: m.id };
+  }
+  // v2015 — Realfall 23.12.: Guthaben aus dem Claude-Abo kommt ohne Stripe-Beleg („$200 USD an API-Guthaben wurde hinzugefügt“)
+  if (istAnthropic(von) && /api[- ]?(guthaben|credits?)/i.test(m.subject) && !istGuthabenLeerMail(m)) {
+    const muster = [
+      /(?:US)?\$\s?([\d.,]*\d)\s*(?:USD)?\s+(?:an|in|of)\s+api[- ]?(?:guthaben|credits?)\b/i,
+      /([\d.,]*\d)\s?(?:\$|USD|US-Dollar)\s+(?:an|in|of)\s+api[- ]?(?:guthaben|credits?)\b/i,
+    ];
+    // nur eine gebuchte Ladung zählt, kein Angebot
+    const gebucht = /hinzugefügt|gutgeschrieben|erhalten|added|received|credited/i;
+    for (const text of [m.subject, m.body.replace(/\s+/g, ' ')]) {
+      if (!gebucht.test(text)) continue;
+      for (const re of muster) { const t = re.exec(text); if (t) { const b = betragFrei(t[1]!); if (b > 0) return { anbieter: 'anthropic', guthaben: b, zeit: m.date, mailId: m.id }; } }
+    }
+    return undefined;
   }
   if (/receipt from anthropic/i.test(m.subject) && (von.includes('stripe.com') || von.includes('anthropic.com'))) {
     // nur Einmal-Guthaben; Abo-Rechnungen (Max plan, Team …) sind keine API-Ladung

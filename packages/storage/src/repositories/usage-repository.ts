@@ -41,7 +41,8 @@ function localDateKey(now: Date, tz: string | undefined): string {
   }
 }
 
-function localHourKey(now: Date, tz: string | undefined): string {
+/** Stunden-Schlüssel wie in llm_usage_hourly.hour_bucket (lokale Zeitzone, NICHT UTC) */
+export function localHourKey(now: Date, tz: string | undefined): string {
   const timeZone = tz || 'UTC';
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
@@ -300,6 +301,18 @@ export class UsageRepository {
       `DELETE FROM llm_usage WHERE date < ?`, [cutoff],
     );
     return result.changes;
+  }
+
+  /**
+   * v2015 — Kosten je Modell zwischen zwei Zeitpunkten, stundengenau; angebrochene Stunden am Anfang und Ende zählen ganz.
+   * Vergleich über denselben lokalen Schlüssel wie beim Schreiben (Realfall 23.12.: als UTC gelesen fehlte immer die laufende Stunde).
+   */
+  async kostenZwischen(ab: Date, bis: Date = new Date()): Promise<Array<{ model: string; costUsd: number }>> {
+    const rows = await this.adapter.query(
+      'SELECT model, SUM(cost_usd) AS kosten FROM llm_usage_hourly WHERE hour_bucket >= ? AND hour_bucket <= ? GROUP BY model',
+      [localHourKey(ab, this.timezone), localHourKey(bis, this.timezone)],
+    ) as Array<{ model: string; kosten: number | string | null }>;
+    return rows.map(z => ({ model: z.model, costUsd: Number(z.kosten ?? 0) }));
   }
 
   /**

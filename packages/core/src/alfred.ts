@@ -7089,8 +7089,8 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
       // Kosten je Anbieter aus llm_usage_hourly (stundengenau; die angebrochene Startstunde zählt ganz — vorsichtige Schätzung)
       const gsKosten = async (a: string, ab: number, bis = Date.now()): Promise<number> => {
         const { anbieterVonModell } = await import('./lebenszeichen/guthaben-schaetzung.js');
-        const zeilen = await this.database.getAdapter().query('SELECT hour_bucket, model, cost_usd FROM llm_usage_hourly WHERE hour_bucket >= ?', [new Date(ab - 3_600_000).toISOString().slice(0, 13)]) as Array<{ hour_bucket: string; model: string; cost_usd: number }>;
-        return zeilen.filter(z => anbieterVonModell(z.model) === a && Date.parse(`${z.hour_bucket}:00:00Z`) >= ab - 3_600_000 + 1 && Date.parse(`${z.hour_bucket}:00:00Z`) <= bis).reduce((x, z) => x + Number(z.cost_usd || 0), 0);
+        const zeilen = await (this.usageRepo?.kostenZwischen(new Date(ab), new Date(bis)) ?? Promise.resolve([])); // v2015 — Stunden-Schlüssel sind lokal, nicht UTC
+        return zeilen.filter(z => anbieterVonModell(z.model) === a).reduce((x, z) => x + z.costUsd, 0);
       };
       // EZB-Referenzkurs, einmal je Tag (öffentliche Quelle, ohne Schlüssel; TLS geprüft)
       const gsKurs = async (owner: string): Promise<number | undefined> => {
@@ -7111,14 +7111,14 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
         const emailSkill = skillRegistry.get('email');
         const ownerChat = this.config.security?.ownerUserId;
         if (!owner || !emailSkill || !ownerChat) return { ladungen: 0 };
-        const { leseLadung, schaetze, warnen, warnText } = await import('./lebenszeichen/guthaben-schaetzung.js');
+        const { leseLadung, istGuthabenLeerMail, schaetze, warnen, warnText } = await import('./lebenszeichen/guthaben-schaetzung.js');
         const ladungen = await gsLies<import('./lebenszeichen/guthaben-schaetzung.js').Ladung[]>(owner, 'ladungen', []);
         const gesehen = new Set(await gsLies<string[]>(owner, 'gesehen', []));
         const { context } = await baueKontext(userRepo, { userId: ownerChat, platform: (this.config.telegram?.enabled ? 'telegram' : 'api') as import('@alfred/types').Platform, chatId: ownerChat });
         let neu = 0;
         // Erstlauf (noch keine Ladung bekannt): Suche im Postfach, sonst die 50 neuesten Mails des Posteingangs
         const erstlauf = ladungen.length === 0;
-        for (const filter of [{ from: 'tm.openai.com', subject: 'account has been funded', query: 'OpenAI API account has been funded' }, { from: 'tm.openai.com', subject: 'API credits are ready', query: 'Your API credits are ready' }, { subject: 'receipt from anthropic', query: 'receipt from Anthropic' }]) {
+        for (const filter of [{ from: 'tm.openai.com', subject: 'account has been funded', query: 'OpenAI API account has been funded' }, { from: 'tm.openai.com', subject: 'API credits are ready', query: 'Your API credits are ready' }, { subject: 'receipt from anthropic', query: 'receipt from Anthropic' }, { from: 'mail.anthropic.com', subject: 'api', query: 'Anthropic API Guthaben' }]) {
           const r = erstlauf
             ? await skillSandbox.execute(emailSkill, { action: 'search', query: filter.query, count: 20 }, context)
             : await skillSandbox.execute(emailSkill, { action: 'new_messages', ...(filter.from ? { from: filter.from } : {}), subject: filter.subject, count: 50 }, context);
@@ -7130,6 +7130,12 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             const d = await skillSandbox.execute(emailSkill, { action: 'read', messageId: m.id }, context);
             const body = d.success ? String((d.data as { body?: string })?.body ?? '') : '';
             const l = body ? leseLadung({ id: m.id, from: m.from, subject: m.subject, body, date: m.date }) : undefined;
+            // v2015 — Abschalt-Mail: Stand 0 ab ihrem Eingang, sofern kein neuerer Stand bekannt ist
+            if (body && istGuthabenLeerMail({ from: m.from, subject: m.subject, body })) {
+              const alt = await gsAnker(owner, 'anthropic');
+              if (!alt || Date.parse(alt.zeit) < Date.parse(m.date)) await gsSetze(owner, 'anker:anthropic', { art: 'leer', betrag: 0, zeit: m.date });
+              this.logger.info({ zeit: m.date }, 'v2015 Abschalt-Mail von Anthropic: Guthaben leer');
+            }
             if (l) { ladungen.push(l); neu++; this.logger.info({ anbieter: l.anbieter, guthaben: l.guthaben, zeit: l.zeit }, 'v1726 Guthaben-Ladung erkannt'); }
           }
         }
