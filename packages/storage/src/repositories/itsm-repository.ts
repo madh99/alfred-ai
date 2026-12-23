@@ -199,6 +199,16 @@ export function passtZuIncidentTitel(title: string, sourceLabel: string, titleKe
   return matchCount >= Math.min(3, titleKeywords.length);
 }
 
+/**
+ * v2011 — Notiz stammt nur vom Change-Motor („Möglicherweise durch Change …“), nicht von einer Bearbeitung. Realfall 23.12.: diese
+ * Notiz galt als Nutzer-Eingriff, deshalb blieben 14 Monitor-Incidents wochenlang offen, obwohl die Bedingung längst vorbei war.
+ * Jeder andere Abschnitt (auch unbekannter Form) blockiert die Selbstheilung weiterhin.
+ */
+export function nurMotorNotizen(notizen: string | undefined | null): boolean {
+  if (!notizen?.trim()) return true;
+  return notizen.split('\n---\n').every(n => /^(?:\d{1,2}\.\d{1,2}\.\d{4}, \d{2}:\d{2}(?::\d{2})? )?Möglicherweise durch Change [0-9a-f]{8} „/.test(n.trim()));
+}
+
 export class ItsmRepository {
   /** User timezone for human-readable timestamps (e.g. 'Europe/Vienna'). */
   timezone?: string;
@@ -320,7 +330,7 @@ export class ItsmRepository {
     return this.updateIncident(userId, id, { status: 'closed', resolution });
   }
 
-  async findOpenIncidentForAsset(userId: string, sourceLabel: string, titleKeywords: string[]): Promise<CmdbIncident | null> {
+  async findOpenIncidentForAsset(userId: string, sourceLabel: string, titleKeywords: string[], gleicherTitel?: (titel: string) => boolean): Promise<CmdbIncident | null> {
     // Single query for all active statuses (replaces 4 separate queries)
     const rows = await this.db.query(
       `SELECT * FROM cmdb_incidents WHERE user_id = ? AND status IN ('open', 'investigating', 'acknowledged', 'mitigating') ORDER BY created_at DESC LIMIT 100`,
@@ -334,8 +344,9 @@ export class ItsmRepository {
     // 180 Symptomzeilen am falschen Incident, der dadurch nie auto-resolven
     // konnte. Ein Treffer braucht jetzt mindestens zwei gemeinsame Schlüssel-
     // wörter (bei Quellen-Übereinstimmung) bzw. drei ohne.
+    // v2011 — kennt der Aufrufer den Gegenstand genau, entscheidet nur dieser Vergleich.
     for (const inc of all) {
-      if (passtZuIncidentTitel(inc.title, sourceLabel, titleKeywords)) return inc;
+      if (gleicherTitel ? gleicherTitel(inc.title) : passtZuIncidentTitel(inc.title, sourceLabel, titleKeywords)) return inc;
     }
     return null;
   }
@@ -354,7 +365,8 @@ export class ItsmRepository {
 
   /**
    * Find auto-recovery candidates: monitor-created incidents that are still 'open',
-   * have no user-authored fields filled, are not linked to a problem, and whose
+   * have no user-authored fields filled (v2011: notes written by the change motor do not count),
+   * are not linked to a problem (v2011: except automatically detected patterns), and whose
    * updated_at is older than minAgeMinutes.
    *
    * Source-based filtering (by title prefix) must be done in the caller after fetch,
@@ -368,16 +380,15 @@ export class ItsmRepository {
          AND status = 'open'
          AND detected_by = 'monitor'
          AND updated_at <= ?
-         AND (investigation_notes IS NULL OR investigation_notes = '')
          AND (lessons_learned IS NULL OR lessons_learned = '')
          AND (action_items IS NULL OR action_items = '')
          AND (postmortem IS NULL OR postmortem = '')
-         AND (problem_id IS NULL OR problem_id = '')
+         AND (problem_id IS NULL OR problem_id = '' OR problem_id IN (SELECT id FROM cmdb_problems WHERE detected_by = 'pattern_detection'))
        ORDER BY updated_at ASC
-       LIMIT 50`,
+       LIMIT 200`,
       [userId, cutoffIso],
     );
-    return rows.map(rowToIncident);
+    return rows.map(rowToIncident).filter(i => nurMotorNotizen(i.investigationNotes));
   }
 
   /** Append a new alert message to an existing incident's symptoms. */
@@ -402,7 +413,7 @@ export class ItsmRepository {
    * window. Used to prefer "re-open + recurrence_count++" over creating a fresh duplicate
    * incident every time the same flapping condition fires.
    */
-  async findRecentResolvedDuplicate(userId: string, sourceLabel: string, titleKeywords: string[], withinHours = 24): Promise<CmdbIncident | null> {
+  async findRecentResolvedDuplicate(userId: string, sourceLabel: string, titleKeywords: string[], withinHours = 24, gleicherTitel?: (titel: string) => boolean): Promise<CmdbIncident | null> {
     const cutoffIso = new Date(Date.now() - withinHours * 3_600_000).toISOString();
     const rows = await this.db.query(
       `SELECT * FROM cmdb_incidents
@@ -413,7 +424,7 @@ export class ItsmRepository {
     const all = (rows as any[]).map(rowToIncident);
     // v1183 — gleiche Regel wie findOpenIncidentForAsset (vorher: EIN Wort reichte).
     for (const inc of all) {
-      if (passtZuIncidentTitel(inc.title, sourceLabel, titleKeywords)) return inc;
+      if (gleicherTitel ? gleicherTitel(inc.title) : passtZuIncidentTitel(inc.title, sourceLabel, titleKeywords)) return inc;
     }
     return null;
   }

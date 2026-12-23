@@ -5,6 +5,13 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Arbeitsspeicher-Fehlalarme und Incidents, die nie zugingen (v2011)
+
+- **RAM wird im Gast gemessen statt in Proxmox:** Bei QEMU-VMs kennt Proxmox nur den vom Host zugeteilten Speicher, der Dateicache des Gasts zählt dort als belegt. Realfall 23.12.: docker-host 98,7 % (im Gast 22 %), dc01 95,1 % (40 %), authProxy 92,4 % (22 %). Der Monitor wertet diesen Wert nur noch bei Containern aus. Für Hosts mit Fernzugriff zählt die Messung der Bestandsaufnahme (Warnung ab 90 %, kritisch ab 97 %, erledigt unter 85 %), für den eigenen Host der aktuelle Wert. VMs ohne Fernzugriff bekommen keine RAM-Aussage mehr.
+- **Alarme finden ihren Incident über den Gegenstand:** Der Wortvergleich traf schon über „usage“ und denselben Prozentwert. So schrieb sqladm25 den Incident von authProxy fort und Win11-Dev den von pkiroot01, und beide blieben offen. Für Proxmox-, UniFi- und Batteriealarme entscheidet jetzt der feste Schlüssel (VM, Gerät).
+- **Eigene Notizen blockieren die Selbstheilung nicht mehr:** Der Hinweis „Möglicherweise durch Change …“ des Change-Motors galt als Bearbeitung durch den Nutzer; die betroffenen Incidents wurden nie automatisch erledigt. Dasselbe galt für automatisch erkannte Muster-Problems. Notizen und Verknüpfungen des Nutzers verhindern das automatische Erledigen weiterhin.
+- **Proxmox-Anzeige:** Der RAM-Wert von QEMU-VMs ist als Host-Sicht gekennzeichnet.
+
 ### Security — Kein Rückgriff der SDKs auf Schlüssel und Adressen aus der Umgebung (v2010)
 
 - **Platzhalter statt Umgebungsschlüssel:** Fehlt einer Modellstufe der Schlüssel, lasen die SDKs selbst `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` bzw. `GEMINI_API_KEY`/`GOOGLE_API_KEY` aus der Umgebung — eine Stufe auf einem fremden Endpunkt hätte so doch einen Schlüssel versendet. Die Clients erhalten jetzt einen festen Platzhalter; die Anfrage scheitert dann mit 401.

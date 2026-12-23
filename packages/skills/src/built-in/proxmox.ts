@@ -57,6 +57,9 @@ interface VmEntry {
  * `vm_status` mit `{"vm":"git-server"}` vor, der Skill kannte nur `vmid` → „Missing required vmid“ bei jedem Klick.
  * Genau gleichnamig (ohne Groß/Klein) gewinnt, sonst — nur bei lesenden Aktionen — ein eindeutiger Teiltreffer; mehrdeutig oder unbekannt → klare Meldung.
  */
+/** v2011 — bei QEMU-VMs ist der RAM-Wert von Proxmox die Zuteilung des Hosts, nicht die Belegung im Gast (Realfall: docker-host 98,7 % / im Gast 22 %) */
+export const RAM_HOST_SICHT = 'Hinweis RAM (qemu): Host-Sicht, der Dateicache des Gasts zählt mit. Kein Beleg für Speichermangel — die echte Belegung steht nur im Gast (free, Bestandsaufnahme).';
+
 /** I8d — Zusatzplatten für provision_windows_vm: extra_disks [GB, …] oder (älter) extra_disk_size; höchstens 6, je 1–4096 GB, verschieden */
 export function zusatzPlatten(input: Record<string, unknown>): number[] {
   const roh = Array.isArray(input.extra_disks) ? input.extra_disks : typeof input.extra_disk_size === 'number' && input.extra_disk_size > 0 ? [input.extra_disk_size] : [];
@@ -847,7 +850,7 @@ export class ProxmoxSkill extends Skill {
     const lines = [
       '## Virtual Machines & Containers',
       '',
-      `| VMID | Name | Type | Node | Status | CPU | RAM Used / Max | Uptime |`,
+      `| VMID | Name | Type | Node | Status | CPU | RAM Host View / Max | Uptime |`,
       '|------|------|------|------|--------|-----|----------------|--------|',
     ];
 
@@ -859,6 +862,8 @@ export class ProxmoxSkill extends Skill {
 
     if (entries.length === 0) {
       lines.push('| - | No VMs found | - | - | - | - | - | - |');
+    } else if (entries.some((e) => e.type === 'qemu')) {
+      lines.push('', RAM_HOST_SICHT);
     }
 
     return { success: true, data: entries, display: lines.join('\n') };
@@ -904,6 +909,7 @@ export class ProxmoxSkill extends Skill {
       `**Status:** ${data.status}`,
       `**CPU:** ${pct(data.cpu as number | undefined)} (${data.cpus ?? '-'} cores)`,
       `**RAM:** ${bytes(data.mem as number | undefined)} / ${bytes(data.maxmem as number | undefined)}`,
+      ...(resolved.type === 'qemu' ? [RAM_HOST_SICHT] : []),
       `**Disk:** ${bytes(data.disk as number | undefined)} / ${bytes(data.maxdisk as number | undefined)}`,
       `**Uptime:** ${uptimeStr(data.uptime as number | undefined)}`,
       `**PID:** ${data.pid ?? '-'}`,

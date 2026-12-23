@@ -15,7 +15,7 @@ export interface HostBestand {
   zugang: string; host: string;
   os?: { name: string; id?: string; version?: string };
   kernel?: string; cpus?: number;
-  ram?: { gesamt: number; belegt: number };
+  ram?: { gesamt: number; belegt: number; verfuegbar?: number };
   dateisysteme: Array<{ mount: string; groesse: string; belegt: string; prozent: number; typ?: string }>;
   dienste: string[];
   ports: Array<{ adresse: string; port: number; prozess?: string }>;
@@ -93,7 +93,9 @@ export function leseRam(t: string): HostBestand['ram'] | undefined {
   const z = t.split(/\r?\n/).find(l => /^Mem:/i.test(l.trim()));
   if (!z) return undefined;
   const n = z.trim().split(/\s+/);
-  return { gesamt: Number(n[1]) || 0, belegt: Number(n[2]) || 0 };
+  // v2011 — Spalte „available“ (procps ≥ 3.3.10): rechnet den freigebbaren Cache heraus
+  const verfuegbar = n[6] !== undefined ? Number(n[6]) : NaN;
+  return { gesamt: Number(n[1]) || 0, belegt: Number(n[2]) || 0, ...(Number.isFinite(verfuegbar) ? { verfuegbar } : {}) };
 }
 
 export function leseDf(t: string): HostBestand['dateisysteme'] {

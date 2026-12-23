@@ -3535,7 +3535,7 @@ export class Alfred {
             this.hostBestaende.set(z.name, b);
             const hostKey = `fernzugriff:host:${z.name}`;
             assets.push({ name: z.name, assetType: 'server', sourceSkill: 'fernzugriff', sourceId: `host:${z.name}`, ipAddress: z.host, status: 'active', attributes: {
-              os: b.os?.name, os_id: b.os?.id, os_version: b.os?.version, kernel: b.kernel, cpus: b.cpus, ram_total: b.ram?.gesamt, ram_used: b.ram?.belegt,
+              os: b.os?.name, os_id: b.os?.id, os_version: b.os?.version, kernel: b.kernel, cpus: b.cpus, ram_total: b.ram?.gesamt, ram_used: b.ram?.belegt, ram_available: b.ram?.verfuegbar,
               updates: b.updates?.anzahl, security_updates: b.updates?.sicherheit, ...(b.composeVersion ? { compose_version: b.composeVersion } : {}), ...(b.composeOptionen ? { compose_optionen: b.composeOptionen } : {}), disks: b.dateisysteme, services: b.dienste.length, ports: [...new Set(b.ports.map(p => p.port))], erfassungsfehler: b.fehler,
               ...(win ? { system: 'windows', domain: win.windows.domaene, roles: win.windows.rollen, hotfixes: win.windows.hotfixes.anzahl, last_hotfix: win.windows.hotfixes.letztes, pending_updates: win.windows.ausstehend,
                 ...(win.windows.lizenz ? { license_status: win.windows.lizenz.status, license_channel: win.windows.lizenz.kanal, license_product: win.windows.lizenz.produkt, license_expires: win.windows.lizenz.ablauf } : {}),
@@ -4008,6 +4008,41 @@ export class Alfred {
           return belegungen.filter(b => sp.zaehlt(b) && sp.stufe(b.prozent)).map(b => ({ source: 'speicher', message: sp.speicherMeldung(b) }));
         };
 
+        // v2011 — Arbeitsspeicher aus der Messung im Gast (siehe infrastruktur/arbeitsspeicher.ts), eigener Incident je Host
+        const ramLetzte = new Map<string, number>();
+        const ramPruefen = async (userId: string): Promise<Array<{ source: string; message: string }>> => {
+          const rm = await import('./infrastruktur/arbeitsspeicher.js');
+          const { SPEICHER_HOECHSTALTER_MS } = await import('./infrastruktur/speicher.js');
+          const belegungen: import('./infrastruktur/arbeitsspeicher.js').RamBelegung[] = [];
+          for (const a of await cmdbRepo.listAssets(userId, { assetType: 'server' as any, status: 'active' as any })) {
+            if (!(Date.now() - new Date(a.updatedAt).getTime() <= SPEICHER_HOECHSTALTER_MS)) continue;
+            const b = rm.ramAusBestand(a.name, a.attributes, a.id);
+            if (b) belegungen.push(b);
+          }
+          // eigener Host (nicht in der Bestandsaufnahme); os.freemem() ist unter Linux MemAvailable
+          const eigen = os.hostname();
+          const eigenId = (await cmdbRepo.listAssets(userId, { search: eigen })).find(x => x.name === eigen)?.id;
+          const eigenRam = rm.ramAusWerten(eigen, os.totalmem(), undefined, os.freemem(), eigenId);
+          if (eigenRam) belegungen.push(eigenRam);
+          const offen = (await itsmRepo.listIncidents(userId, { limit: 500 }))
+            .filter(i => i.title.startsWith('arbeitsspeicher: ') && !['resolved', 'closed', 'cancelled'].includes(i.status));
+          const ab = rm.ramAbgleich(belegungen, offen, ramLetzte);
+          for (const n of ab.neu) {
+            const inc = await itsmRepo.createIncident(userId, { title: n.titel, severity: n.schwere, symptoms: n.text, detectedBy: 'monitor', affectedAssetIds: n.b.assetId ? [n.b.assetId] : [] });
+            this.logger.info({ incidentId: inc.id, host: n.b.host, prozent: n.b.prozent }, 'v2011 RAM-Incident angelegt');
+          }
+          for (const f of ab.fortschreiben) {
+            await itsmRepo.updateIncident(userId, f.id, { symptoms: f.text, ...(f.hochgestuft ? { severity: 'critical' as const } : {}) });
+          }
+          for (const e of ab.erledigen) {
+            await itsmRepo.updateIncident(userId, e.id, { status: 'resolved', resolution: `🔄 ${e.text}` });
+            this.logger.info({ incidentId: e.id }, 'v2011 RAM-Incident erledigt');
+          }
+          const auffaellig = belegungen.filter(b => rm.ramStufe(b.prozent));
+          this.logger.info({ hosts: belegungen.length, auffaellig: auffaellig.length }, 'v2011 Arbeitsspeicher im Gast geprüft');
+          return auffaellig.map(b => ({ source: 'arbeitsspeicher', message: rm.ramMeldung(b) }));
+        };
+
         // Wire monitor alert → auto-incident creation with batch-aware dedup + linking
         if (this.config.cmdb?.autoIncidentFromMonitor !== false && skillRegistry.has('monitor')) {
           const origMonitor = skillRegistry.get('monitor')!;
@@ -4026,12 +4061,14 @@ export class Alfred {
               const speicherAlerts: Array<{ source: string; message: string }> = [];
               try { speicherAlerts.push(...await speicherPruefen(userId)); }
               catch (err) { this.logger.warn({ err: (err as Error).message }, 'v2002 Speicher-Prüfung fehlgeschlagen'); }
+              try { speicherAlerts.push(...await ramPruefen(userId)); }
+              catch (err) { this.logger.warn({ err: (err as Error).message }, 'v2011 RAM-Prüfung fehlgeschlagen'); }
               try {
                 const { infraDeutungAus } = await import('./ereignisse/befunde.js');
                 await this.weltmodellBeobachter?.beobachte('infra', infraDeutungAus([...alerts, ...speicherAlerts]));
               } catch (err) { this.logger.debug({ err: (err as Error).message }, 'v1219 Infra-Befunde nicht fortgeschrieben'); }
               if (speicherAlerts.length) {
-                const zeilen = speicherAlerts.map(a => `- [speicher] ${a.message}`);
+                const zeilen = speicherAlerts.map(a => `- [${a.source}] ${a.message}`);
                 result.display = result.display ? `${result.display}\n${zeilen.join('\n')}` : ['⚠ Infrastructure Alerts:', '', ...zeilen].join('\n');
               }
 
@@ -4045,6 +4082,7 @@ export class Alfred {
                 // Patch B: pre-load asset name index for O(1) lookup during the loop.
                 // Used to populate `affectedAssetIds` on each created incident, which makes
                 // pattern-detection clustering by asset work (`problem-repository.detectPatterns`).
+                const { gleicherAlarmTitel } = await import('./ereignisse/befunde.js');
                 const allAssets = await cmdbRepo.listAssets(userId);
                 const assetByLowerName = new Map<string, string>(); // normalized name → asset.id
                 for (const a of allAssets) {
@@ -4095,7 +4133,7 @@ export class Alfred {
                     // v633 T3.5 — Re-Open statt Duplicate: wenn ein resolved/closed Incident
                     // mit demselben Pattern in den letzten 24h existiert, re-open + recurrence++
                     // statt neuen Incident anlegen. Verhindert Flapping-Spam.
-                    const reopenCandidate = await itsmRepo.findRecentResolvedDuplicate(userId, alert.source, keywords, 24);
+                    const reopenCandidate = await itsmRepo.findRecentResolvedDuplicate(userId, alert.source, keywords, 24, gleicherAlarmTitel(alert));
                     if (reopenCandidate) {
                       const reopened = await itsmRepo.reopenIncident(userId, reopenCandidate.id, alert.message);
                       if (reopened) {
@@ -4108,7 +4146,7 @@ export class Alfred {
                     }
 
                     // 1. Check keyword-match against existing open incidents → duplicate → append symptoms
-                    const existingInc = await itsmRepo.findOpenIncidentForAsset(userId, alert.source, keywords);
+                    const existingInc = await itsmRepo.findOpenIncidentForAsset(userId, alert.source, keywords, gleicherAlarmTitel(alert));
                     if (existingInc) {
                       await itsmRepo.appendSymptoms(userId, existingInc.id, alert.message);
                       if (!batchFirstBySource.has(alert.source)) batchFirstBySource.set(alert.source, existingInc.id);

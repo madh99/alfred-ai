@@ -144,8 +144,9 @@ export class MonitorSkill extends Skill {
         }
       }
 
-      // RAM usage > 95% (only for running VMs)
-      if (status === 'running') {
+      // RAM usage > 95% — nur Container. v2011: bei QEMU-VMs zählt Proxmox den Dateicache des Gasts als belegt (docker-host 98,7 %,
+      // im Gast 22 %); deren Arbeitsspeicher wertet core/infrastruktur/arbeitsspeicher.ts aus der Messung im Gast aus.
+      if (status === 'running' && r.type === 'lxc') {
         const maxmem = r.maxmem as number | undefined;
         const mem = r.mem as number | undefined;
         if (maxmem && maxmem > 0 && mem != null) {

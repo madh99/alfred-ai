@@ -95,7 +95,8 @@ function slug(t: string): string {
   return t.toLowerCase().replace(/(?<![\p{L}\p{N}])\d+([.,]\d+)?\s*%?(?![\p{L}\p{N}])/gu, '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 60);
 }
 
-export function infraAlertSchluessel(a: InfraAlert): string {
+/** Schlüssel nur für Alarme, deren Gegenstand eindeutig im Text steht (Host, Gerät, Dateisystem) — sonst undefined */
+export function festerAlarmSchluessel(a: InfraAlert): string | undefined {
   const m = a.message;
   let t: RegExpMatchArray | null;
   if (a.source === 'proxmox') {
@@ -110,10 +111,27 @@ export function infraAlertSchluessel(a: InfraAlert): string {
   }
   // v2002 — „authProxy / 94 % belegt …“: fester Schlüssel je Host und Dateisystem (Wert und Stufe zählen nicht)
   if (a.source === 'speicher' && (t = m.match(/^(\S+) (\/\S*) \d/))) return `speicher:${t[1].toLowerCase()}:${t[2]}`;
+  if (a.source === 'arbeitsspeicher' && (t = m.match(/^(\S+) RAM \d/))) return `arbeitsspeicher:${t[1].toLowerCase()}`; // v2011
   if (a.source === 'homeassistant') {
     if ((t = m.match(/^Low battery: (.+?) at /))) return `homeassistant:battery:${slug(t[1])}`;
   }
-  return `${a.source}:${slug(m) || 'alert'}`;
+  return undefined;
+}
+
+export function infraAlertSchluessel(a: InfraAlert): string {
+  return festerAlarmSchluessel(a) ?? `${a.source}:${slug(a.message) || 'alert'}`;
+}
+
+/**
+ * v2011 — gehört ein Monitor-Incident („quelle: meldung“) zum selben Gegenstand wie dieser Alarm? Realfall 23.12.: der Wortvergleich
+ * traf über „usage“ und denselben Prozentwert — sqladm25 schrieb den Incident von authProxy fort, Win11-Dev den von pkiroot01.
+ * Ohne festen Schlüssel → undefined (dann gilt weiter der Wortvergleich).
+ */
+export function gleicherAlarmTitel(a: InfraAlert): ((titel: string) => boolean) | undefined {
+  const key = festerAlarmSchluessel(a);
+  if (!key) return undefined;
+  const anfang = `${a.source}: `;
+  return titel => titel.startsWith(anfang) && festerAlarmSchluessel({ source: a.source, message: titel.slice(anfang.length) }) === key;
 }
 
 /**
