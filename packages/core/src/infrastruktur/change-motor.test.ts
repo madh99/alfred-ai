@@ -1291,3 +1291,27 @@ describe('Realfall 21.11. (3af9930c L6-E) — kein zweiter Lauf in der Startlüc
     expect(angelegt).toBe(0);
   });
 });
+
+// v2013 — Realfall 9e87eb4f/3af12e8a: Anlass-Incident bekommt das Ergebnis, wird vom Motor aber nie gelöst
+describe('v2013 Anlass-Incident', () => {
+  it('gelungener Lauf: Ergebnis vermerkt, nicht gelöst; Halt-Incident bleibt getrennt', async () => {
+    const w = welt(probe());
+    const notizen: string[] = [];
+    w.c.linkedIncidentId = 'anlass-1';
+    w.deps.incident!.anlass = async () => ['anlass-1'];
+    w.deps.incident!.notiz = async (_o, id, t) => { notizen.push(`${id}:${t}`); };
+    await w.motor.anstossen(); await warte(w.motor);
+    expect(w.c.status).toBe('completed');
+    expect((w.c.lauf as ChangeLauf).incidentId).toBeUndefined();
+    expect(notizen.some(n => /^anlass-1:Change-Ergebnis chg-1 „Probe“: abgeschlossen/.test(n))).toBe(true);
+    expect(w.aufrufe.some(a => a.startsWith('geloest:'))).toBe(false);
+  });
+  it('Einordnung nicht möglich → verknüpfter Incident wird nicht als Halt-Incident gelöst', async () => {
+    const w = welt(probe());
+    w.c.linkedIncidentId = 'anlass-1';
+    w.deps.incident!.anlass = async () => { throw new Error('db'); };
+    await w.motor.anstossen(); await warte(w.motor);
+    expect(w.c.status).toBe('completed');
+    expect(w.aufrufe.some(a => a.startsWith('geloest:'))).toBe(false);
+  });
+});

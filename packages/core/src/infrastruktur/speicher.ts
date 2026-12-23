@@ -74,6 +74,40 @@ export function bereinigungsVorschlag(b: Belegung): string {
 
 export interface SpeicherIncident { id: string; title: string; status: string }
 
+/** Wiedervorlage, solange nichts geplant ist */
+export const NACHFASSEN_MS = 7 * 24 * 3_600_000;
+export interface NachfassChange { id: string; title: string; status: string; ende?: string; incidentIds: string[] }
+export interface Nachfassen { id: string; notiz: string; meldung: string }
+
+/**
+ * v2013 — Realfall 9e87eb4f (authProxy): nach der Maßnahme vom 14.12. 86 % (erledigt erst unter 80 %), danach neun Tage nur Messwerte.
+ * Ist ein Speicher-Incident weiter offen und kein Change dafür geplant, wird der nächste Schritt vorgelegt: 2 h nach dem letzten Change,
+ * ohne Change 24 h nach dem Anlegen, danach alle 7 Tage. Der Vermerk im Incident („Nächster Schritt nötig [Zeit]“) übersteht Neustarts.
+ */
+export function speicherNachfassen(belegungen: Belegung[], offen: Array<SpeicherIncident & { angelegt: string; notizen?: string }>, changes: NachfassChange[], jetzt: number): Nachfassen[] {
+  const out: Nachfassen[] = [];
+  for (const i of offen) {
+    const b = belegungen.find(x => zaehlt(x) && i.title.startsWith(speicherTitelAnfang(x.host, x.mount)));
+    if (!b || b.prozent < SPEICHER_ERLEDIGT) continue;
+    const eigene = changes.filter(c => c.incidentIds.some(id => i.id.startsWith(id)));
+    if (eigene.some(c => ['draft', 'submitted', 'approved', 'in_progress'].includes(c.status))) continue;
+    const letzter = eigene.filter(c => c.status === 'completed' && c.ende).sort((x, y) => y.ende!.localeCompare(x.ende!))[0];
+    const faellig = letzter ? Date.parse(letzter.ende!) + 2 * 3_600_000 : Date.parse(i.angelegt) + 24 * 3_600_000;
+    if (!(jetzt >= faellig)) continue;
+    const vermerke = [...(i.notizen ?? '').matchAll(/Nächster Schritt nötig \[([^\]]+)\]/g)].map(m => Date.parse(m[1]!)).filter(Number.isFinite);
+    const zuletzt = Math.max(0, ...vermerke);
+    // ein neuer abgeschlossener Change macht erneut fällig, sonst Wiedervorlage
+    if (zuletzt >= faellig && jetzt - zuletzt < NACHFASSEN_MS) continue;
+    const warum = letzter ? `Change ${letzter.id.slice(0, 8)} „${letzter.title}“ reichte nicht` : 'bisher ist keine Maßnahme geplant';
+    const kopf = `${speicherMeldung(b)}; ${warum} (erledigt erst unter ${SPEICHER_ERLEDIGT} %)`;
+    out.push({
+      id: i.id, notiz: `Nächster Schritt nötig [${new Date(jetzt).toISOString()}]: ${kopf}.`,
+      meldung: `💾 Speicher: ${kopf}.\n${bereinigungsVorschlag(b)}\nZum Planen im Chat: „Plane den nächsten Schritt für Incident ${i.id.slice(0, 8)}“.`,
+    });
+  }
+  return out;
+}
+
 export interface SpeicherAbgleich {
   /** neu anlegen */
   neu: Array<{ b: Belegung; titel: string; schwere: 'critical' | 'medium'; text: string }>;

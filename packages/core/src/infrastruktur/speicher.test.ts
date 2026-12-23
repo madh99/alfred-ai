@@ -73,3 +73,29 @@ describe('v2002 Speicher je Host und Dateisystem', () => {
     expect(bereinigungsVorschlag(AUTHPROXY)).toContain('Nicht automatisch: Docker-Images (auch ohne Tag');
   });
 });
+
+describe('v2013 Nachfassen bei offenem Speicher-Incident (Realfall 9e87eb4f)', () => {
+  const T = (s: string) => Date.parse(s);
+  const inc = (notizen?: string) => ({ id: '9e87eb4f-13aa-4610-8ef6-70988600b555', title: 'speicher: authProxy / 86 % belegt', status: 'open', angelegt: '2026-12-14T10:30:00Z', ...(notizen ? { notizen } : {}) });
+  const fertig = { id: '3af12e8a-1', title: 'Image entfernen', status: 'completed', ende: '2026-12-14T14:44:00Z', incidentIds: ['9e87eb4f'] };
+  const b86 = [{ ...AUTHPROXY, prozent: 86 }];
+  it('Maßnahme reichte nicht → einmal vorlegen, nach 7 Tagen erneut, nach neuem Change erneut', async () => {
+    const { speicherNachfassen } = await import('./speicher.js');
+    expect(speicherNachfassen(b86, [inc()], [fertig], T('2026-12-14T15:30:00Z'))).toEqual([]);
+    const r = speicherNachfassen(b86, [inc()], [fertig], T('2026-12-14T17:00:00Z'));
+    expect(r).toHaveLength(1);
+    expect(r[0]!.meldung).toMatch(/86 %.*3af12e8a.*reichte nicht/);
+    expect(speicherNachfassen(b86, [inc(r[0]!.notiz)], [fertig], T('2026-12-16T17:00:00Z'))).toEqual([]);
+    expect(speicherNachfassen(b86, [inc(r[0]!.notiz)], [fertig], T('2026-12-21T17:01:00Z'))).toHaveLength(1);
+    expect(speicherNachfassen(b86, [inc(r[0]!.notiz)], [fertig, { ...fertig, id: 'neu12345', ende: '2026-12-15T10:00:00Z' }], T('2026-12-15T12:30:00Z'))).toHaveLength(1);
+  });
+  it('still bei geplantem Change, unter 80 %, ohne Messwert und in den ersten 24 h ohne Change', async () => {
+    const { speicherNachfassen } = await import('./speicher.js');
+    const jetzt = T('2026-12-20T00:00:00Z');
+    expect(speicherNachfassen(b86, [inc()], [fertig, { ...fertig, id: 'x', status: 'submitted' }], jetzt)).toEqual([]);
+    expect(speicherNachfassen([{ ...AUTHPROXY, prozent: 79 }], [inc()], [fertig], jetzt)).toEqual([]);
+    expect(speicherNachfassen([], [inc()], [fertig], jetzt)).toEqual([]);
+    expect(speicherNachfassen(b86, [inc()], [], T('2026-12-15T10:00:00Z'))).toEqual([]);
+    expect(speicherNachfassen(b86, [inc()], [], T('2026-12-15T11:00:00Z'))).toHaveLength(1);
+  });
+});

@@ -46,6 +46,8 @@ export interface MotorDeps {
     anlegen(o: string, d: { titel: string; text: string; schwere: string; assetIds: string[] }): Promise<string>; notiz(o: string, id: string, text: string): Promise<void>;
     /** v1620 — Change-Ende ohne Restwirkung: eigenen Incident lösen (Lösung = Bericht) bzw. bei Restwirkung hochstufen */
     loese?(o: string, id: string, loesung: string): Promise<void>; hochstufen?(o: string, id: string): Promise<void>;
+    /** v2013 — offene Incidents, dieser Change soll sie beheben (nie die beim Anhalten selbst angelegten) */
+    anlass?(o: string, c: CmdbChangeRequest): Promise<string[]>;
   };
   /** Owner-Meldung; `anhaenge` (Dokument-Vorlagen V2: PDF/DOCX des Abnahmeprotokolls) gehen als Dateien mit */
   melde?: (text: string, dringend: boolean, anhaenge?: SkillResultAttachment[]) => Promise<void>;
@@ -294,7 +296,10 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
     let uebergeben = false;
     try {
       // v1651 — nach Neuplanung eines angehaltenen Changes gehört dessen Halt-Incident weiter zum Lauf (wird am Ende gelöst)
-      const lauf: ChangeLauf = { phase: 'laeuft', schritt: 1, start: this.iso(), ergebnisse: [], ...(c.linkedIncidentId ? { incidentId: c.linkedIncidentId } : {}) };
+      // v2013 — der Anlass-Incident ist keiner: er gehört nicht in den Lauf, sonst gälte er nach jedem gelungenen Lauf als gelöst.
+      // Ist die Einordnung nicht möglich, wird nichts übernommen (ein offener Incident ist besser als ein fälschlich gelöster).
+      const anlass = c.linkedIncidentId && this.d.incident?.anlass ? await this.d.incident.anlass(o, c).catch(() => [c.linkedIncidentId!]) : [];
+      const lauf: ChangeLauf = { phase: 'laeuft', schritt: 1, start: this.iso(), ergebnisse: [], ...(c.linkedIncidentId && !anlass.includes(c.linkedIncidentId) ? { incidentId: c.linkedIncidentId } : {}) };
       const akt = await this.d.itsm.motorSetze(o, c.id, { status: 'in_progress', lauf });
       this.log('I4 Change gestartet', { id: c.id, titel: c.title, schritte: (c.schritte ?? []).length });
       await this.d.melde?.(`▶️ Change gestartet: ${c.title} (${c.id.slice(0, 8)}, ${(c.schritte ?? []).length} Schritte)`, false);
@@ -880,6 +885,11 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
     // setzte; die Frage „Schritt 7 erledigt?“ blieb nach dem Ende offen. Am Ende jedes Laufs sind alle Owner-Fragen dieses Changes veraltet.
     await this.d.fragenAufraeumen?.().catch(() => undefined);
     if (this.d.incident && lauf.incidentId) await this.incidentZumEnde(o, c, lauf, status, bericht);
+    // v2013 — Ergebnis im Anlass-Incident festhalten; gelöst wird er nur durch die Messung oder den Owner
+    for (const id of (await this.d.incident?.anlass?.(o, c).catch(() => []) ?? []).filter(x => x !== lauf.incidentId)) {
+      await this.d.incident!.notiz(o, id, `Change-Ergebnis ${c.id.slice(0, 8)} „${c.title}“: ${{ completed: 'abgeschlossen', failed: 'gescheitert', rolled_back: 'zurückgerollt', cancelled: 'abgebrochen' }[status]}${grund ? ` (${grund.slice(0, 200)})` : ''}. Der Incident bleibt offen, bis die Messung oder der Owner ihn erledigt.`)
+        .catch(err => this.log('v2013 Ergebnis nicht im Incident vermerkt', { id: c.id, incident: id, fehler: (err as Error).message }));
+    }
     this.log('I4 Change beendet', { id: c.id, status, dauerS: Math.round((Date.parse(lauf.ende) - Date.parse(lauf.start)) / 1000), discovery });
     const sollIst = status === 'completed' && c.vorhabenId ? await this.d.nachAbschluss?.(o, c).catch(() => undefined) : undefined;
     // Empfänger der Benachrichtigungsregeln warten nicht auf das Protokoll

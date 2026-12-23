@@ -4005,6 +4005,19 @@ export class Alfred {
             await itsmRepo.updateIncident(userId, e.id, { status: 'resolved', resolution: `🔄 ${e.text}` });
             this.logger.info({ incidentId: e.id }, 'v2002 Speicher-Incident erledigt');
           }
+          // v2013 — offen, aber nichts geplant: nächsten Schritt vorlegen statt nur Messwerte anzuhängen
+          const erledigt = new Set(ab.erledigen.map(e => e.id));
+          const { genannteIncidentIds } = await import('@alfred/storage');
+          const changes = (await itsmRepo.listChangeRequests(userId, { limit: 500 })).map(c => ({
+            id: c.id, title: c.title, status: c.status as string, ...(c.completedAt ? { ende: c.completedAt } : {}),
+            incidentIds: [...genannteIncidentIds(c.title, c.description), ...(c.linkedIncidentId ? [c.linkedIncidentId] : [])],
+          }));
+          const nachfassen = sp.speicherNachfassen(belegungen, offen.filter(i => !erledigt.has(i.id)).map(i => ({ id: i.id, title: i.title, status: i.status, angelegt: i.createdAt, ...(i.investigationNotes ? { notizen: i.investigationNotes } : {}) })), changes, jetzt);
+          for (const n of nachfassen) {
+            await itsmRepo.updateIncident(userId, n.id, { investigationNotes: n.notiz, status: 'investigating' });
+            this.logger.info({ incidentId: n.id }, 'v2013 Speicher-Incident: nächster Schritt vorgelegt');
+            await this.meldeOhneModell(n.meldung).catch((err: Error) => this.logger.warn({ err: err.message, incidentId: n.id }, 'v2013 Meldung fehlgeschlagen'));
+          }
           return belegungen.filter(b => sp.zaehlt(b) && sp.stufe(b.prozent)).map(b => ({ source: 'speicher', message: sp.speicherMeldung(b) }));
         };
 
@@ -7781,7 +7794,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             liste: (o) => itsmI3.listChangeRequests(o, { limit: 500 }),
             hole: (o, id) => itsmI3.getChangeRequestById(o, id),
             legeAn: (o, d) => itsmI3.legeSchrittChangeAn(o, d),
-            setzeSchritte: (o, id, d, x) => itsmI3.setzeSchritte(o, id, d, x),
+            setzeSchritte: async (o, id, d, x) => itsmI3.verknuepfeAnlass(o, await itsmI3.setzeSchritte(o, id, d, x)),
             freigeben: (o, id, fp, ueber) => itsmI3.freigebeSchrittChange(o, id, fp, ueber),
             setzeFreigabeAnfrage: (o, id, a) => itsmI3.setzeFreigabeAnfrage(o, id, a),
             legeStandardAn: (o, d, v) => itsmI3.legeStandardChangeAn(o, d, v),
@@ -8028,6 +8041,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               notiz: async (o, id, text) => { await itsmI3.updateIncident(o, id, { investigationNotes: text } as never); },
               loese: async (o, id, loesung) => { await itsmI3.updateIncident(o, id, { status: 'resolved', resolution: loesung } as never); },
               hochstufen: async (o, id) => { await itsmI3.updateIncident(o, id, { severity: 'high' } as never); },
+              anlass: async (o, c) => (await itsmI3.anlassIncidents(o, c)).filter(i => !['resolved', 'closed', 'cancelled'].includes(i.status)).map(i => i.id),
             },
             melde: async (text, dringend, anhaenge) => {
               // Realfall 22.10.: Fertigmeldungen kamen nur über Telegram/Push, nicht in den App-Verlauf (Freigabe-Fragen schon) — jetzt wie alle

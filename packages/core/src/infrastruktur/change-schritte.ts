@@ -184,6 +184,17 @@ export function einwegBefehl(befehl: string): boolean {
   return EINWEG_BEFEHL.test(normalisiereBefehl(befehl));
 }
 
+/**
+ * v2013 — Realfall 23.12. (authProxy, Incident 9e87eb4f): das Entfernen alter Journal-Archive war nur im festen Befehl der Vorlage (k)
+ * zulässig, einzeln geplant scheiterte es am fehlenden Rückweg. Abgelaufene Protokolle und Caches haben keinen; zulässig sind genau diese
+ * Einzelbefehle ohne weitere Optionen oder Verkettung, Journal nur jenseits von 30 Tagen.
+ */
+export function cachePflegeBefehl(befehl: string): boolean {
+  const b = befehl.trim().replace(/^sudo (-n )?/, '');
+  const tage = /^journalctl --vacuum-time=(\d{1,4})d(?:ays)?$/.exec(b);
+  return tage ? Number(tage[1]) >= 30 : /^(docker builder prune (-f|--force)|apt-get clean)$/.test(b);
+}
+
 /** Endgültiges Entfernen von Bestehendem — nur in einem eigenen Stilllegungs-Change (Owner 22.10.: Altes mindestens 7 Tage) */
 const LOESCH_MUSTER = /^(delete_vm|delete_backup(?!_job)|destroy|destroy_vm|delete_lxc|delete_container|remove_container|purge|wipe|format|delete_volume|remove_volume|prune|decommission)/;
 /** Ändernde Aktionen, für die es keinen Rückweg geben kann (Grund ist anzugeben) */
@@ -1082,7 +1093,7 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
           const entfernen = plan.zweck === 'stilllegung' && schritt.skill === 'fernzugriff' && schritt.aktion === 'ausfuehren' && STILLLEGUNG_ENTFERNEN.test(bef);
           if (schritt.skill === 'fernzugriff' && /--destroy-unreferenced-disks/.test(bef)) f.push(`${wo}: --destroy-unreferenced-disks löscht auch gleichnamige Disks auf geteilten Speichern (andere Hosts/Cluster) — nur die Volumes der Gast-Konfiguration löschen (qm/pct destroy <id> --purge)`);
           // v2002 — Vorlage (k) „Platz schaffen“: genau der feste Befehl (nur Ungenutztes und Caches), kein Rückweg möglich
-          const einweg = schritt.skill === 'fernzugriff' && schritt.aktion === 'ausfuehren' && (einwegBefehl(bef) || bef === PLATZ_SCHAFFEN_BEFEHL);
+          const einweg = schritt.skill === 'fernzugriff' && schritt.aktion === 'ausfuehren' && (einwegBefehl(bef) || cachePflegeBefehl(bef) || bef === PLATZ_SCHAFFEN_BEFEHL);
           const pflicht = RUECKWEG_PFLICHT_JE_SKILL[schritt.skill ?? '']?.get(schritt.aktion ?? '');
           if (pflicht) {
             f.push(`${wo}: ${schritt.skill}.${schritt.aktion} braucht immer einen Rückweg — rueckweg ${pflicht.text}`);
@@ -1091,7 +1102,7 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
           } else if (NEUAUFBAU_SKILLS.has(schritt.skill)) {
             const z = txt(schritt.parameter.zugang).toLowerCase();
             if (!(z && bereitgestellt.has(z)) && !plan.ohneSicherungGrund) f.push(`${wo}: ${schritt.skill}.${schritt.aktion} ohne Rückweg nur beim Neuaufbau — derselbe Change stellt die VM „${z}“ vorher mit proxmox.provision_vm neu bereit (Name noch nicht in der CMDB; Rückweg = VM löschen) oder ohneSicherungGrund ist gesetzt; sonst vorher sichern (proxmox create_snapshot/backup_vm) und rueckweg angeben (z. B. proxmox rollback_snapshot)`);
-          } else if (!OHNE_RUECKWEG_MOEGLICH.has(schritt.aktion) && einordnung !== 'loeschen' && !neustart && !entfernen && !einweg) f.push(`${wo}: ohne Rückweg nur bei ${[...OHNE_RUECKWEG_MOEGLICH].join(', ')} oder Stilllegung — sonst rueckweg mit skill/aktion angeben`);
+          } else if (!OHNE_RUECKWEG_MOEGLICH.has(schritt.aktion) && einordnung !== 'loeschen' && !neustart && !entfernen && !einweg) f.push(`${wo}: ohne Rückweg nur bei ${[...OHNE_RUECKWEG_MOEGLICH].join(', ')} oder Stilllegung sowie bei den Einzelbefehlen „journalctl --vacuum-time=30d“ (oder länger), „docker builder prune -f“ und „apt-get clean“ — sonst rueckweg mit skill/aktion angeben`);
           schritt.rueckweg = { keiner: txt(rw.keiner) };
         } else {
           const rs = ctx.skill(txt(rw.skill));

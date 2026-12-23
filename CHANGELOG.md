@@ -5,6 +5,13 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Incidents zeigen ihre Bearbeitung und bleiben nicht liegen (v2013)
+
+- **Change und Incident sind verknüpft:** Nennt ein Change in Titel oder Begründung einen Incident, wird er mit ihm verknüpft. Realfall 9e87eb4f (authProxy): Der Change vom 14.12. nannte den Incident im Titel, im Incident stand davon nichts.
+- **Das Ergebnis steht im Incident:** Nach dem Lauf wird festgehalten, welcher Change lief und wie er endete. Gelöst wird der Incident dadurch nicht, das entscheidet weiterhin die Messung oder der Owner. Beim Anhalten eines Changes angelegte Incidents bleiben davon getrennt.
+- **Speicher-Incidents werden nachgefasst:** Ist zwei Stunden nach einem Change der Wert noch nicht unter 80 % oder nach 24 Stunden noch nichts geplant, meldet Alfred den nächsten Schritt und setzt den Incident auf „in Untersuchung“. Solange nichts geplant ist, folgt alle sieben Tage eine Erinnerung.
+- **Alte Journal-Archive einzeln entfernbar:** `journalctl --vacuum-time` ab 30 Tagen, `docker builder prune -f` und `apt-get clean` sind als einzelne Schritte ohne Rückweg planbar, bisher ging das nur gemeinsam über die Vorlage „Platz schaffen“.
+
 ### Fixed — Platzprüfungen in Changes und veraltete Werte in Incident-Titeln (v2012)
 
 - **Vergleiche gelten nicht mehr als Umleitung:** Die Planprüfung hielt jedes „>“ für das Schreiben in eine Datei, auch `frei >= bedarf` in einem Python- oder awk-Einzeiler. Realfall 23.12. (e22ddf28, Portainer): Eine Platzprüfung, die bei zu wenig Platz anhält, ließ sich nicht speichern. Es zählen nur noch Umleitungen außerhalb von Anführungszeichen; `2>/dev/null` und `2>&1` sind erlaubt. Text für `sh -c`, `eval`, `xargs` und `$(…)` wird weiterhin vollständig geprüft.

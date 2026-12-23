@@ -1085,3 +1085,12 @@ describe('v2012 Umleitung nur außerhalb von Anführungszeichen', () => {
     expect(pruefbefehlFehler('head -n1 /etc/hosts | tee /etc/y')).toMatch(/verändert etwas\): „tee“/);
   });
 });
+
+describe('v2013 Cache-Pflege ohne Rückweg', () => {
+  it('nur die genauen Einzelbefehle, Journal ab 30 Tagen', async () => {
+    const { cachePflegeBefehl } = await import('./change-schritte.js');
+    for (const ja of ['journalctl --vacuum-time=30d', 'sudo journalctl --vacuum-time=90d', 'sudo -n journalctl --vacuum-time=30days', 'docker builder prune -f', 'apt-get clean']) expect(cachePflegeBefehl(ja), ja).toBe(true);
+    for (const nein of ['journalctl --vacuum-time=7d', 'journalctl --vacuum-time=30s', 'journalctl --vacuum-size=100M', 'journalctl --rotate --vacuum-time=30d', 'journalctl --vacuum-time=30d; rm -rf /srv',
+      'journalctl --vacuum-time=30d\nrm -rf /srv', 'journalctl --vacuum-time=30d -D /srv', 'docker builder prune -af', 'docker image prune -f', 'docker system prune -f', 'apt-get clean && reboot', 'apt-get autoremove']) expect(cachePflegeBefehl(nein), nein).toBe(false);
+  });
+});

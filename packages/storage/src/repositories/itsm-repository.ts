@@ -206,7 +206,22 @@ export function passtZuIncidentTitel(title: string, sourceLabel: string, titleKe
  */
 export function nurMotorNotizen(notizen: string | undefined | null): boolean {
   if (!notizen?.trim()) return true;
-  return notizen.split('\n---\n').every(n => /^(?:\d{1,2}\.\d{1,2}\.\d{4}, \d{2}:\d{2}(?::\d{2})? )?Möglicherweise durch Change [0-9a-f]{8} „/.test(n.trim()));
+  return notizen.split('\n---\n').every(n => /^(?:\d{1,2}\.\d{1,2}\.\d{4}, \d{2}:\d{2}(?::\d{2})? )?(?:Möglicherweise durch Change [0-9a-f]{8} „|Change-Ergebnis [0-9a-f]{8} „|Nächster Schritt nötig \[)/.test(n.trim()));
+}
+
+/**
+ * v2013 — Realfall 23.12. (9e87eb4f, authProxy): der Change 3af12e8a nannte den Incident im Titel, war aber nicht mit ihm verknüpft; im
+ * Incident stand nichts von der Maßnahme. Liefert die nach „Incident“ genannten Kurz-IDs (auch Listen und volle IDs). Ob es sie als
+ * Incident gibt, prüft der Aufrufer — eine dort mitgenannte Change-ID findet keinen Incident und fällt so weg.
+ */
+export function genannteIncidentIds(...texte: Array<string | undefined | null>): string[] {
+  const out = new Set<string>();
+  for (const t of texte) {
+    for (const m of (t ?? '').matchAll(/\bIncidents?\b([^\n;()]{0,160})/gi)) {
+      for (const id of m[1]!.matchAll(/(?<![\w-])([0-9a-f]{8})(?:-[0-9a-f]{4}){0,3}(?:-[0-9a-f]{12})?(?![\w-])/gi)) out.add(id[1]!.toLowerCase());
+    }
+  }
+  return [...out];
 }
 
 export class ItsmRepository {
@@ -929,7 +944,26 @@ export class ItsmRepository {
         d.scheduledAt ?? null, JSON.stringify(d.schritte), d.vorhabenId ?? null, JSON.stringify(d.abhaengigVon), d.ausfallMinuten ?? null,
         d.auswirkung === undefined ? null : JSON.stringify(d.auswirkung), JSON.stringify(d.pruefung), d.fingerabdruck, now, now],
     );
-    return (await this.getChangeRequestById(userId, id))!;
+    return this.verknuepfeAnlass(userId, (await this.getChangeRequestById(userId, id))!);
+  }
+
+  /** v2013 — Incident, dessentwegen der Change geplant ist (in Titel oder Begründung genannt); Halt-Incidents des Motors zählen nicht */
+  async anlassIncidents(userId: string, c: Pick<CmdbChangeRequest, 'title' | 'description' | 'linkedIncidentId'>): Promise<CmdbIncident[]> {
+    const out = new Map<string, CmdbIncident>();
+    for (const id of [...genannteIncidentIds(c.title, c.description), ...(c.linkedIncidentId ? [c.linkedIncidentId] : [])]) {
+      const i = await this.getIncidentById(userId, id);
+      if (i && i.detectedBy !== 'change-motor') out.set(i.id, i);
+    }
+    return [...out.values()];
+  }
+
+  /** v2013 — Change mit seinem Anlass verknüpfen; eine bestehende Verknüpfung (z. B. Halt-Incident) bleibt */
+  async verknuepfeAnlass(userId: string, c: CmdbChangeRequest): Promise<CmdbChangeRequest> {
+    if (c.linkedIncidentId) return c;
+    const i = (await this.anlassIncidents(userId, c))[0];
+    if (!i) return c;
+    await this.db.execute('UPDATE cmdb_change_requests SET linked_incident_id = ? WHERE id = ? AND user_id = ?', [i.id, c.id, userId]);
+    return { ...c, linkedIncidentId: i.id };
   }
 
   /**
@@ -1025,7 +1059,8 @@ export class ItsmRepository {
     if (d.result !== undefined) { felder.push('result = ?'); werte.push(d.result); }
     // v1651 — auch der Incident eines Halts sofort (steht im Lauf): ein Neuplanen nach Halt ohne Wirkung verwirft den Lauf
     const incidentId = d.linkedIncidentId ?? (d.lauf as { incidentId?: string } | null | undefined)?.incidentId;
-    if (incidentId && !e.linkedIncidentId) { felder.push('linked_incident_id = ?'); werte.push(incidentId); }
+    // v2013 — der Halt-Incident verdrängt den Anlass: er muss ein Neuplanen überstehen, der Anlass steht auch in Titel/Begründung
+    if (incidentId && incidentId !== e.linkedIncidentId) { felder.push('linked_incident_id = ?'); werte.push(incidentId); }
     werte.push(e.id, userId);
     await this.db.execute(`UPDATE cmdb_change_requests SET ${felder.join(', ')} WHERE id = ? AND user_id = ?`, werte);
     return (await this.getChangeRequestById(userId, e.id))!;
