@@ -1,3 +1,5 @@
+import type { Echtheit } from './echtheit.js';
+
 export interface EmailMessage {
   id: string;
   from: string;
@@ -23,6 +25,10 @@ export interface EmailDetail extends EmailMessage {
   cc?: string[];
   bcc?: string[];
   attachments?: EmailAttachment[];
+  /** v2018 — Prüfergebnis des empfangenden Mailservers (DMARC) für die Absenderadresse */
+  echtheit?: Echtheit;
+  /** v2018 — liegt im Spam-Ordner oder Papierkorb; undefined = nicht feststellbar */
+  aussortiert?: boolean;
 }
 
 export interface EmailAttachment {

@@ -7077,7 +7077,8 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
       // v1726 — Guthaben-Schätzung (Owner 01.11.): Ladungs-Mails von OpenAI/Anthropic ohne Modell auslesen, Restguthaben ab dem letzten
       // bekannten Stand schätzen und rechtzeitig warnen. v1727: genannte Kontostände als Ausgangspunkt, Korrekturfaktor, Euro brutto.
       // Zustand im skill_state (Namensraum guthaben) unter dem Owner.
-      const gsLies = async <T>(owner: string, k: string, leer: T): Promise<T> => { try { return JSON.parse((await skillStateRepo.get(owner, 'guthaben', k)) ?? 'null') ?? leer; } catch { return leer; } };
+      const { leseZustand } = await import('./zustand-lesen.js'); // v2018 — Datenbankfehler ist nicht „leer“ (11.12.: Ladungen gelöscht)
+      const gsLies = <T>(owner: string, k: string, leer: T): Promise<T> => leseZustand(() => skillStateRepo.get(owner, 'guthaben', k), leer);
       const gsSetze = (owner: string, k: string, v: unknown) => skillStateRepo.set(owner, 'guthaben', k, JSON.stringify(v));
       type GsAnker = import('./lebenszeichen/guthaben-schaetzung.js').Anker;
       const gsAnker = async (owner: string, a: string): Promise<GsAnker | undefined> => {
@@ -7105,7 +7106,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
         } catch (err) { this.logger.debug({ err: (err as Error).message }, 'v1727 EZB-Kurs nicht abrufbar'); }
         return k?.kurs;
       };
-      this.guthabenKurs = async () => { const o = this.ownerMasterUserId ?? this.tryOwner(); return o ? gsKurs(o) : undefined; };
+      this.guthabenKurs = async () => { const o = this.ownerMasterUserId ?? this.tryOwner(); return o ? gsKurs(o).catch(() => undefined) : undefined; };
       const gsLauf = async (): Promise<Record<string, number>> => {
         const owner = this.ownerMasterUserId ?? this.tryOwner();
         const emailSkill = skillRegistry.get('email');
@@ -7116,7 +7117,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
         const gesehen = new Set(await gsLies<string[]>(owner, 'gesehen', []));
         const { context } = await baueKontext(userRepo, { userId: ownerChat, platform: (this.config.telegram?.enabled ? 'telegram' : 'api') as import('@alfred/types').Platform, chatId: ownerChat });
         const versuche = await gsLies<Record<string, number>>(owner, 'leseversuche', {});
-        let neu = 0, abruffehler = 0, lesefehler = 0;
+        let neu = 0, abruffehler = 0, lesefehler = 0, unecht = 0;
         // Alle 30 min die 50 neuesten Mails des Posteingangs; v2017: beim Erstlauf und einmal je Tag zusätzlich die Suche im ganzen
         // Postfach, damit nach Ausfall, vielen Mails oder Verschieben keine Ladung fehlt
         const heuteMail = new Date().toISOString().slice(0, 10);
@@ -7132,7 +7133,9 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             const mails = (daten?.messages ?? daten?.results ?? []).map(x => ({ id: x.id, from: x.from, subject: x.subject, date: new Date(x.date).toISOString() }));
             const e = await werteMailsAus(mails, { gesehen, versuche, ladungen }, async id => {
               const d = await skillSandbox.execute(emailSkill, { action: 'read', messageId: id }, context);
-              return d.success ? String((d.data as { body?: string })?.body ?? '') : undefined;
+              if (!d.success) return undefined;
+              const x = d.data as { body?: string; echtheit?: string; aussortiert?: boolean } | undefined;
+              return { body: String(x?.body ?? ''), echtheit: x?.echtheit, aussortiert: x?.aussortiert };
             }, async () => { await gsSetze(owner, 'gesehen', [...gesehen].slice(-300)); await gsSetze(owner, 'leseversuche', versuche); });
             if (e.neu.length) await gsSetze(owner, 'ladungen', ladungen.slice(-100));
             for (const l of e.neu) this.logger.info({ anbieter: l.anbieter, guthaben: l.guthaben, zeit: l.zeit }, 'v1726 Guthaben-Ladung erkannt');
@@ -7147,7 +7150,8 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               const name = /openai/i.test(m.from) ? 'OpenAI' : 'Anthropic';
               await this.meldeOhneModell(`💳 Eine Guthaben-Mail von ${name} konnte ich nicht auswerten: „${m.subject.slice(0, 160)}“. Falls du aufgeladen hast, nenne mir bitte den aktuellen Stand, z. B. „${name} Guthaben 12,34“.`).catch(() => undefined);
             }
-            neu += e.neu.length; lesefehler += e.lesefehler;
+            neu += e.neu.length; lesefehler += e.lesefehler; unecht += e.unecht;
+            if (e.unecht) this.logger.warn({ anzahl: e.unecht }, 'v2018 Guthaben-Mail verworfen: Absender nicht echt oder im Spam-Ordner/Papierkorb');
           }
         }
         if (suchen && abruffehler === 0) await gsSetze(owner, 'mailsuche', heuteMail);
@@ -7155,7 +7159,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
         await gsSetze(owner, 'ladungen', ladungen.slice(-100));
         const kurs = await gsKurs(owner);
         const gemeldet = await gsLies<Record<string, string>>(owner, 'gewarnt', {});
-        const zaehler: Record<string, number> = { ladungen: ladungen.length, neu, ...(abruffehler ? { abruffehler } : {}), ...(lesefehler ? { lesefehler } : {}) };
+        const zaehler: Record<string, number> = { ladungen: ladungen.length, neu, ...(abruffehler ? { abruffehler } : {}), ...(lesefehler ? { lesefehler } : {}), ...(unecht ? { unecht } : {}) };
         for (const a of ['openai', 'anthropic'] as const) {
           const anker = await gsAnker(owner, a);
           const faktor = await gsLies<number>(owner, `faktor:${a}`, 1);
@@ -9458,7 +9462,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
       this.pipeline.setQuickActions(quickActions);
       // v1727 — Kontostand-Eingabe „OpenAI Guthaben 2,07“ (Owner-Kanäle)
       this.pipeline.setGuthabenStand(
-        async (anbieter, betrag) => this.guthabenStand ? this.guthabenStand(anbieter, betrag) : 'Guthaben-Schätzung nicht verfügbar',
+        async (anbieter, betrag) => this.guthabenStand ? this.guthabenStand(anbieter, betrag).catch((err: unknown) => { this.logger.warn({ err: (err as Error).message }, 'v2018 Kontostand nicht gespeichert'); return 'Der Kontostand konnte gerade nicht gespeichert werden (Datenbankfehler). Bitte gleich noch einmal senden.'; }) : 'Guthaben-Schätzung nicht verfügbar',
         (chatId) => String(chatId) === String(this.config.security?.ownerUserId ?? '') || String(chatId).startsWith('owner:') || String(chatId).startsWith('sitzung:'),
       );
       // v1937 — L1: „change <id> schritt wiederholen“ und „status change <id>“ ohne Modell (Owner-Kanäle wie oben)
@@ -17228,7 +17232,8 @@ A clean, idiomatic scaffold matching the stack. After this, "npm run dev" (or eq
         {
           const { SkillStateRepository: SSDigest } = await import('@alfred/storage');
           const st = new SSDigest(this.database.getAdapter());
-          const lese = async (o: string): Promise<import('./insights/digest.js').DigestEintrag[]> => { try { return JSON.parse((await st.get(o, 'digest', 'eintraege')) ?? '[]'); } catch { return []; } };
+          const { leseZustand } = await import('./zustand-lesen.js');
+          const lese = (o: string) => leseZustand<import('./insights/digest.js').DigestEintrag[]>(() => st.get(o, 'digest', 'eintraege'), []);
           this.reasoningEngine?.setDigestAblage(async (neu) => {
             const o = this.tryOwner(); if (!o) throw new Error('kein Owner');
             await st.set(o, 'digest', 'eintraege', JSON.stringify([...(await lese(o)), ...neu].slice(-200)));

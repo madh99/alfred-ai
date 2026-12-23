@@ -100,7 +100,9 @@ export function betrifftGuthaben(m: { from: string; subject: string }): boolean 
 }
 
 export interface GuthabenMail { id: string; from: string; subject: string; date: string }
-export interface MailAuswertung { neu: Ladung[]; leer: string[]; unklar: GuthabenMail[]; lesefehler: number }
+export interface MailAuswertung { neu: Ladung[]; leer: string[]; unklar: GuthabenMail[]; lesefehler: number; unecht: number }
+/** v2018 — gelesene Mail samt Echtheit; aussortiert = Spam-Ordner oder Papierkorb */
+export interface GeleseneMail { body: string; echtheit?: string; aussortiert?: boolean }
 /** So oft wird eine nicht lesbare Mail erneut versucht (Takt 30 min), danach gilt sie als unklar */
 export const MAX_LESEVERSUCHE = 6;
 
@@ -108,13 +110,16 @@ export const MAX_LESEVERSUCHE = 6;
  * v2017 — Guthaben-Mails auswerten (Owner 23.12.: „offensichtlich gibt es hier eine Lücke“). Eine Mail gilt erst nach erfolgreichem
  * Lesen als gesehen; vorher ging eine Ladung bei einem Lesefehler still verloren. Guthaben-Mails ohne erkannten Betrag kommen als
  * „unklar“ zurück. Dieselbe Ladung zählt nur einmal, auch wenn die Mail verschoben wurde (neue Mail-ID).
+ * v2018: Nur vom Mailserver bestätigte Absender (DMARC) außerhalb von Spam und Papierkorb ändern den Stand; abgelehnte werden nur
+ * gezählt, nicht feststellbare gemeldet.
  * Ändert gesehen, versuche und ladungen; merke() sichert vor dem Auswerten.
  */
-export async function werteMailsAus(mails: GuthabenMail[], z: { gesehen: Set<string>; versuche: Record<string, number>; ladungen: Ladung[] }, lese: (id: string) => Promise<string | undefined>, merke: () => Promise<void>, jetzt = Date.now()): Promise<MailAuswertung> {
-  const e: MailAuswertung = { neu: [], leer: [], unklar: [], lesefehler: 0 };
+export async function werteMailsAus(mails: GuthabenMail[], z: { gesehen: Set<string>; versuche: Record<string, number>; ladungen: Ladung[] }, lese: (id: string) => Promise<GeleseneMail | undefined>, merke: () => Promise<void>, jetzt = Date.now()): Promise<MailAuswertung> {
+  const e: MailAuswertung = { neu: [], leer: [], unklar: [], lesefehler: 0, unecht: 0 };
   for (const m of mails) {
     if (z.gesehen.has(m.id) || !betrifftGuthaben(m)) continue;
-    const body = await lese(m.id).catch(() => undefined);
+    const mail = await lese(m.id).catch(() => undefined);
+    const body = mail?.aussortiert === undefined ? undefined : mail.body; // Ablageort nicht feststellbar → später erneut
     const frisch = jetzt - Date.parse(m.date) < 3 * 86_400_000;
     if (!body) {
       e.lesefehler++;
@@ -125,6 +130,8 @@ export async function werteMailsAus(mails: GuthabenMail[], z: { gesehen: Set<str
     }
     z.gesehen.add(m.id); delete z.versuche[m.id];
     await merke(); // vor dem Auswerten, damit eine fehlerhafte Mail nicht endlos wiederkehrt (v2016)
+    if (mail!.aussortiert || mail!.echtheit === 'abgelehnt') { e.unecht++; continue; }
+    if (mail!.echtheit !== 'bestaetigt') { if (frisch) e.unklar.push(m); continue; }
     if (istGuthabenLeerMail({ ...m, body })) { e.leer.push(m.date); continue; }
     const l = leseLadung({ ...m, body });
     if (l) {

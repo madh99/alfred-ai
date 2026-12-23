@@ -11,31 +11,40 @@ describe('v2017 — keine Guthaben-Mail geht still verloren (Realfall 23.12.)', 
   const kopf = { id: 'a', from: 'Anthropic <no-reply@mail.anthropic.com>', subject: '$200 USD an API-Guthaben wurde hinzugefügt', date: '2026-12-23T07:35:06Z' };
   const zustand = () => ({ gesehen: new Set<string>(), versuche: {} as Record<string, number>, ladungen: [] as Ladung[] });
   const merke = async () => undefined;
+  const echt = (body: string) => async () => ({ body, echtheit: 'bestaetigt', aussortiert: false });
   it('versucht es nach einem Lesefehler erneut und meldet nach mehreren Versuchen', async () => {
     const z = zustand();
     expect(await werteMailsAus([kopf], z, async () => undefined, merke, jetzt)).toMatchObject({ lesefehler: 1, unklar: [] });
     expect(z.gesehen.size).toBe(0);
-    expect((await werteMailsAus([kopf], z, async () => 'Text', merke, jetzt)).neu[0]?.guthaben).toBe(200);
+    expect((await werteMailsAus([kopf], z, echt('Text'), merke, jetzt)).neu[0]?.guthaben).toBe(200);
     const y = zustand(); let letzte;
     for (let i = 0; i < MAX_LESEVERSUCHE; i++) letzte = await werteMailsAus([kopf], y, async () => { throw new Error('x'); }, merke, jetzt);
     expect(letzte?.unklar).toHaveLength(1); expect(y.gesehen.has('a')).toBe(true);
   });
   it('zählt dieselbe Ladung nach dem Verschieben der Mail nur einmal', async () => {
     const z = zustand();
-    await werteMailsAus([kopf, { ...kopf, id: 'b' }], z, async () => 'Text', merke, jetzt);
+    await werteMailsAus([kopf, { ...kopf, id: 'b' }], z, echt('Text'), merke, jetzt);
     expect(z.ladungen).toHaveLength(1);
   });
   it('meldet unbekannten Wortlaut, aber weder Abo-Belege noch alte oder fremde Mails', async () => {
     const m = { ...kopf, subject: 'Your API credits have changed' };
-    const lauf = async (x: typeof kopf, body = 'neuer Wortlaut') => (await werteMailsAus([x], zustand(), async () => body, merke, jetzt)).unklar.length;
+    const lauf = async (x: typeof kopf, body = 'neuer Wortlaut') => (await werteMailsAus([x], zustand(), echt(body), merke, jetzt)).unklar.length;
     expect(await lauf(m)).toBe(1);
     expect(await lauf({ ...m, date: '2026-12-01T00:00:00Z' })).toBe(0);
     expect(await lauf({ ...m, from: '"a@mail.anthropic.com" <x@evil.example>' })).toBe(0);
     expect(await lauf(maxAbo, maxAbo.body)).toBe(0);
   });
+  it('v2018 gefälschte oder aussortierte Mails ändern nichts', async () => {
+    const lauf = async (x: object) => { const z = zustand(); const e = await werteMailsAus([kopf], z, async () => ({ body: 'Text', echtheit: 'bestaetigt', aussortiert: false, ...x }), merke, jetzt); return { n: z.ladungen.length, unecht: e.unecht, unklar: e.unklar.length, lesefehler: e.lesefehler }; };
+    expect(await lauf({})).toEqual({ n: 1, unecht: 0, unklar: 0, lesefehler: 0 });
+    expect(await lauf({ aussortiert: true })).toEqual({ n: 0, unecht: 1, unklar: 0, lesefehler: 0 });
+    expect(await lauf({ echtheit: 'abgelehnt' })).toEqual({ n: 0, unecht: 1, unklar: 0, lesefehler: 0 });
+    expect(await lauf({ echtheit: 'unbekannt' })).toEqual({ n: 0, unecht: 0, unklar: 1, lesefehler: 0 });
+    expect(await lauf({ aussortiert: undefined })).toEqual({ n: 0, unecht: 0, unklar: 0, lesefehler: 1 });
+  });
   it('erkennt die Abschalt-Mail', async () => {
     const m = { ...kopf, subject: 'Dein Claude API Zugang ist deaktiviert' };
-    expect((await werteMailsAus([m], zustand(), async () => 'Org hat kein Nutzungsguthaben mehr', merke, jetzt)).leer).toEqual([m.date]);
+    expect((await werteMailsAus([m], zustand(), echt('Org hat kein Nutzungsguthaben mehr'), merke, jetzt)).leer).toEqual([m.date]);
   });
 });
 

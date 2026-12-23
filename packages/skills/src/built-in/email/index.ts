@@ -448,6 +448,8 @@ export class EmailSkill extends Skill {
         ...(detail.cc?.length ? [`CC: ${detail.cc.join(', ')}`] : []),
         `Subject: ${detail.subject}`,
         `Date: ${detail.date.toISOString()}`,
+        ...(detail.echtheit === 'bestaetigt' ? ['Absender: vom Mailserver bestätigt (DMARC)'] : detail.echtheit === 'abgelehnt' ? ['⚠️ Absender: DMARC-Prüfung NICHT bestanden — möglicherweise gefälscht'] : []),
+        ...(detail.aussortiert ? ['⚠️ Liegt im Spam-Ordner oder Papierkorb'] : []),
         attLine,
         '',
         detail.body.slice(0, 3000) + (detail.body.length > 3000 ? '\n\n... (truncated)' : ''),

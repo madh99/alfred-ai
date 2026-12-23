@@ -1,3 +1,4 @@
+import { pruefeEchtheit } from './echtheit.js';
 import type { MicrosoftEmailConfig } from '@alfred/types';
 import { EmailProvider } from './email-provider.js';
 import type { EmailMessage, EmailDetail, EmailAttachment, SendEmailInput } from './email-provider.js';
@@ -175,7 +176,7 @@ export class MicrosoftGraphEmailProvider extends EmailProvider {
 
   async readMessage(id: string): Promise<EmailDetail> {
     const params = new URLSearchParams({
-      $select: 'id,from,toRecipients,ccRecipients,bccRecipients,subject,body,receivedDateTime,isRead,hasAttachments',
+      $select: 'id,from,toRecipients,ccRecipients,bccRecipients,subject,body,receivedDateTime,isRead,hasAttachments,parentFolderId,internetMessageHeaders',
     });
 
     const data = await this.graphRequest(`${this.userPath}/messages/${id}?${params}`);
@@ -220,7 +221,20 @@ export class MicrosoftGraphEmailProvider extends EmailProvider {
       bcc: data.bccRecipients?.map((r: any) => this.formatGraphAddress(r)),
       hasAttachments: data.hasAttachments,
       attachments,
+      echtheit: pruefeEchtheit(this.formatGraphAddress(data.from), (data.internetMessageHeaders ?? [])
+        .filter((h: any) => String(h.name).toLowerCase() === 'authentication-results').map((h: any) => String(h.value ?? ''))),
+      aussortiert: await this.istAussortiert(data.parentFolderId),
     };
+  }
+
+  private aussortierteOrdner?: string[];
+  /** v2018 — Spam-Ordner oder Papierkorb? undefined, wenn nicht feststellbar */
+  private async istAussortiert(ordnerId: unknown): Promise<boolean | undefined> {
+    if (typeof ordnerId !== 'string' || !ordnerId) return undefined;
+    try {
+      this.aussortierteOrdner ??= await Promise.all(['junkemail', 'deleteditems'].map(async o => String((await this.graphRequest(`${this.userPath}/mailFolders/${o}?$select=id`)).id)));
+      return this.aussortierteOrdner.includes(ordnerId);
+    } catch { return undefined; }
   }
 
   async searchMessages(query: string, count: number): Promise<EmailMessage[]> {

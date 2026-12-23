@@ -5,6 +5,17 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Datenbankfehler löscht keinen gespeicherten Stand mehr (v2018)
+
+- **Guthaben-Schätzung:** Schlug das Lesen der gespeicherten Ladungen fehl, galt das als „keine Ladungen“, und der leere Stand wurde zurückgeschrieben. Jetzt bricht der Lauf ab, steht als fehlgeschlagen im Protokoll und wird beim nächsten Takt wiederholt. Am 11.12. waren die gespeicherten Ladungen nach einem ausgefallenen Lauf verschwunden.
+- **Tageszusammenfassung:** Dieselbe Schwäche bei den gesammelten Vorschlägen ist behoben.
+
+### Security — Guthaben-Mails nur mit bestätigtem Absender (v2018)
+
+- **DMARC statt Vertrauen in die Adresse:** Eine Guthaben-Mail ändert den Stand nur, wenn der empfangende Mailserver den Absender bestätigt hat. Lässt sich das nicht feststellen, fragt Alfred nach dem Stand.
+- **Spam und Papierkorb zählen nicht:** Die tägliche Suche im ganzen Postfach (v2017) fand auch Mails aus diesen Ordnern.
+- **Sichtbar beim Lesen:** Gelesene Mails zeigen, ob der Absender bestätigt oder die Prüfung nicht bestanden ist.
+
 ### Fixed — Keine Guthaben-Mail geht mehr still verloren (v2017)
 
 - **Lesefehler werden wiederholt:** Eine Mail gilt erst nach erfolgreichem Lesen als gesehen. Vorher war eine Aufladung nach einem einzigen Fehler dauerhaft verloren. Nach sechs Versuchen kommt eine Meldung.
