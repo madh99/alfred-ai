@@ -7134,8 +7134,8 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             const e = await werteMailsAus(mails, { gesehen, versuche, ladungen }, async id => {
               const d = await skillSandbox.execute(emailSkill, { action: 'read', messageId: id }, context);
               if (!d.success) return undefined;
-              const x = d.data as { body?: string; echtheit?: string; aussortiert?: boolean } | undefined;
-              return { body: String(x?.body ?? ''), echtheit: x?.echtheit, aussortiert: x?.aussortiert };
+              const x = d.data as { from?: string; subject?: string; date?: string | Date; body?: string; echtheit?: string; aussortiert?: boolean } | undefined;
+              return { from: String(x?.from ?? ''), subject: String(x?.subject ?? ''), date: new Date(x?.date ?? NaN).toString() === 'Invalid Date' ? '' : new Date(x!.date!).toISOString(), body: String(x?.body ?? ''), echtheit: x?.echtheit, aussortiert: x?.aussortiert };
             }, async () => { await gsSetze(owner, 'gesehen', [...gesehen].slice(-300)); await gsSetze(owner, 'leseversuche', versuche); });
             if (e.neu.length) await gsSetze(owner, 'ladungen', ladungen.slice(-100));
             for (const l of e.neu) this.logger.info({ anbieter: l.anbieter, guthaben: l.guthaben, zeit: l.zeit }, 'v1726 Guthaben-Ladung erkannt');

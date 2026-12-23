@@ -102,7 +102,7 @@ export function betrifftGuthaben(m: { from: string; subject: string }): boolean 
 export interface GuthabenMail { id: string; from: string; subject: string; date: string }
 export interface MailAuswertung { neu: Ladung[]; leer: string[]; unklar: GuthabenMail[]; lesefehler: number; unecht: number }
 /** v2018 — gelesene Mail samt Echtheit; aussortiert = Spam-Ordner oder Papierkorb */
-export interface GeleseneMail { body: string; echtheit?: string; aussortiert?: boolean }
+export interface GeleseneMail { from: string; subject: string; date: string; body: string; echtheit?: string; aussortiert?: boolean }
 /** So oft wird eine nicht lesbare Mail erneut versucht (Takt 30 min), danach gilt sie als unklar */
 export const MAX_LESEVERSUCHE = 6;
 
@@ -119,7 +119,9 @@ export async function werteMailsAus(mails: GuthabenMail[], z: { gesehen: Set<str
   for (const m of mails) {
     if (z.gesehen.has(m.id) || !betrifftGuthaben(m)) continue;
     const mail = await lese(m.id).catch(() => undefined);
-    const body = mail?.aussortiert === undefined ? undefined : mail.body; // Ablageort nicht feststellbar → später erneut
+    // v2019 — geprüft und ausgewertet wird dieselbe Mail: weicht die gelesene von der Liste ab (IMAP-Nummern verschieben sich), später erneut
+    const dieselbe = mail !== undefined && mail.from === m.from && mail.subject === m.subject && Date.parse(mail.date) === Date.parse(m.date);
+    const body = !dieselbe || mail.aussortiert === undefined ? undefined : mail.body; // Ablageort nicht feststellbar → später erneut
     const frisch = jetzt - Date.parse(m.date) < 3 * 86_400_000;
     if (!body) {
       e.lesefehler++;

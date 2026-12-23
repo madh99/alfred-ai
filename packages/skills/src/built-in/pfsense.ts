@@ -538,13 +538,13 @@ export class PfSenseSkill extends Skill {
   private async listDhcpLeases(): Promise<SkillResult> {
     let leases: Array<Record<string, unknown>>;
     try {
-      leases = await this.fetchDualEndpoint<Record<string, unknown>>('/services/dhcpd/leases', '/services/dhcpd/lease');
+      leases = await this.fetchDualEndpoint<Record<string, unknown>>('/status/dhcp_server/leases', '/services/dhcpd/leases');
     } catch (err) {
       return { success: false, error: err instanceof Error ? err.message : String(err) };
     }
 
     const lines = leases.map((l: any) =>
-      `| ${l.ip ?? '?'} | ${l.mac ?? '?'} | ${l.hostname ?? '—'} | ${l.type ?? l.state ?? '?'} | ${l.end ?? '—'} |`,
+      `| ${l.ip ?? '?'} | ${l.mac ?? '?'} | ${l.hostname || '—'} | ${l.active_status ?? l.type ?? l.state ?? '?'} | ${l.ends ?? l.end ?? '—'} |`,
     );
     const display = `## pfSense DHCP Leases (${leases.length})\n\n| IP | MAC | Hostname | Typ | Ablauf |\n|----|-----|----------|-----|--------|\n${lines.join('\n')}`;
     return { success: true, data: leases, display };
@@ -553,13 +553,15 @@ export class PfSenseSkill extends Skill {
   private async listArp(): Promise<SkillResult> {
     let entries: Array<Record<string, unknown>>;
     try {
-      entries = await this.fetchDualEndpoint<Record<string, unknown>>('/diagnostics/arp', '/diagnostics/arp_table');
+      // v2019 — v2 nennt die Felder ip_address/mac_address; die CMDB-Zuordnung liest ip/mac
+      entries = (await this.fetchDualEndpoint<Record<string, unknown>>('/diagnostics/arp_table', '/diagnostics/arp'))
+        .map(e => ({ ...e, ip: e.ip ?? e.ip_address, mac: e.mac ?? e.mac_address }));
     } catch (err) {
       return { success: false, error: err instanceof Error ? err.message : String(err) };
     }
 
     const lines = entries.map((e: any) =>
-      `| ${e.ip ?? '?'} | ${e.mac ?? '?'} | ${e.interface ?? '?'} | ${e.hostname ?? '—'} |`,
+      `| ${e.ip ?? '?'} | ${e.mac ?? '?'} | ${e.interface ?? '?'} | ${e.hostname || '—'} |`,
     );
     const display = `## pfSense ARP-Tabelle (${entries.length})\n\n| IP | MAC | Interface | Hostname |\n|----|-----|-----------|----------|\n${lines.join('\n')}`;
     return { success: true, data: entries, display };

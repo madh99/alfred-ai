@@ -5,6 +5,16 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — pfSense-Gerätelisten passen zur REST-API v2 (v2019)
+
+- **DHCP-Liste:** Beide abgefragten Pfade gab es auf der pfSense nicht, jede Abfrage endete mit 404 und hob die Fehlerrate (Realfall 23.12.: 6 von 38 Aufrufen). Gelesen wird jetzt `/status/dhcp_server/leases`, mit Status und Ablauf.
+- **ARP-Tabelle:** Die API nennt die Felder `ip_address` und `mac_address`. IP und MAC blieben deshalb leer, und die CMDB konnte fehlende IP-Adressen nicht über die pfSense ergänzen.
+
+### Security — Echtheitsprüfung von Mails enger gefasst (v2019)
+
+- **IMAP-Konten gelten als „unbekannt“:** Dort ist nicht sicher, dass der eigene Server das Prüfergebnis geschrieben hat; es könnte vom Absender stammen. Bestätigt wird nur noch bei Microsoft-Konten.
+- **Geprüft wird die Mail, die auch zählt:** Weicht die gelesene Mail in Absender, Betreff oder Datum von der Liste ab, wird sie nicht ausgewertet, sondern erneut gelesen.
+
 ### Fixed — Datenbankfehler löscht keinen gespeicherten Stand mehr (v2018)
 
 - **Guthaben-Schätzung:** Schlug das Lesen der gespeicherten Ladungen fehl, galt das als „keine Ladungen“, und der leere Stand wurde zurückgeschrieben. Jetzt bricht der Lauf ab, steht als fehlgeschlagen im Protokoll und wird beim nächsten Takt wiederholt. Am 11.12. waren die gespeicherten Ladungen nach einem ausgefallenen Lauf verschwunden.

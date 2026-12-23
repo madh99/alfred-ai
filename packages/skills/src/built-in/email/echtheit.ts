@@ -2,6 +2,8 @@
  * v2018 — Echtheit des Absenders aus dem Prüfergebnis des empfangenden Mailservers (Authentication-Results, RFC 8601).
  * Die From-Adresse allein ist fälschbar. Gewertet wird nur die oberste Kopfzeile: Sie stammt vom letzten, eigenen Server;
  * weiter unten stehende kann der Absender selbst mitgeschickt haben.
+ * v2019: Nur für Exchange Online (Graph) — dort setzt der Server die oberste Zeile immer selbst. Bei IMAP ist unbekannt, ob der eigene Server
+ * überhaupt prüft; die oberste Zeile könnte vom Absender stammen, deshalb meldet der IMAP-Anbieter immer „unbekannt“.
  */
 export type Echtheit = 'bestaetigt' | 'abgelehnt' | 'unbekannt';
 
@@ -15,10 +17,4 @@ export function pruefeEchtheit(from: string, authResults: string[]): Echtheit {
   const ergebnis = /^dmarc=([a-z]+)/.exec(teile[0]!)?.[1];
   if (ergebnis === 'pass') return /\bheader\.from=([^\s;]+)/.exec(teile[0]!)?.[1] === domain ? 'bestaetigt' : 'abgelehnt';
   return ergebnis === 'fail' ? 'abgelehnt' : 'unbekannt';
-}
-
-/** Kopfzeilen „Authentication-Results“ aus dem Rohtext einer Mail (nur Kopfbereich, Fortsetzungszeilen zusammengefasst) */
-export function authResultsAusRoh(roh: string): string[] {
-  const kopf = roh.slice(0, 200_000).split(/\r?\n\r?\n/, 1)[0]!.replace(/\r?\n[ \t]+/g, ' ');
-  return kopf.split(/\r?\n/).filter(z => /^authentication-results:/i.test(z)).map(z => z.slice(z.indexOf(':') + 1).trim());
 }

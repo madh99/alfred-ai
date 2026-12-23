@@ -1,4 +1,3 @@
-import { authResultsAusRoh, pruefeEchtheit } from './echtheit.js';
 import type { EmailAccountConfig } from '@alfred/types';
 import { EmailProvider } from './email-provider.js';
 import type { EmailMessage, EmailDetail, SendEmailInput } from './email-provider.js';
@@ -88,7 +87,7 @@ export class StandardEmailProvider extends EmailProvider {
           body,
           cc,
           attachments,
-          echtheit: pruefeEchtheit(from, authResultsAusRoh(rawSource)),
+          echtheit: 'unbekannt', // v2019 — kein vertrauenswürdiges Prüfergebnis, siehe echtheit.ts
           aussortiert: false, // gelesen wird nur der Posteingang
         };
       } finally {
