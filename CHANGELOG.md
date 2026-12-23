@@ -5,6 +5,13 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Lange Aufträge der Stufe ultra brechen nicht mehr ergebnislos ab (v2014)
+
+- **Großes Ausgabelimit ab der ersten Runde:** Auf ultra lief jede Runde zuerst in das Standardlimit von 4096 Tokens und wurde dann ein zweites Mal ausgeführt und bezahlt. Realfall 23.12. (Planung der Docker-Probe): In allen vier Runden war der erste Aufruf umsonst. Andere Stufen behalten das größere Limit, sobald sie es in einer Anfrage einmal gebraucht haben.
+- **45 statt 15 Minuten für ultra:** Einzelne Runden dauern dort vier bis sechs Minuten, der Auftrag endete deshalb nach drei Runden. Alle übrigen Stufen bleiben bei 15 Minuten.
+- **Ein Abbruch ist als Abbruch erkennbar:** Endet ein Auftrag am Zeit- oder Rundenlimit, steht das fest am Anfang der Antwort, samt Zahl der nicht ausgeführten Aufrufe. Bisher konnte dort nur eine Ankündigung stehen.
+- **Freigabe-Fragen nach einem Einwand:** Geht ein Change durch einen Einwand zurück in den Entwurf, wird seine offene Freigabe-Frage in Telegram und App zurückgezogen (Realfall e22ddf28).
+
 ### Fixed — Incidents zeigen ihre Bearbeitung und bleiben nicht liegen (v2013)
 
 - **Change und Incident sind verknüpft:** Nennt ein Change in Titel oder Begründung einen Incident, wird er mit ihm verknüpft. Realfall 9e87eb4f (authProxy): Der Change vom 14.12. nannte den Incident im Titel, im Incident stand davon nichts.

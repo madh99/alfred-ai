@@ -68,6 +68,17 @@ function classifyErrorMessage(err: string): string {
 }
 
 const MAX_TOOL_DURATION_MS = 15 * 60 * 1000; // 15 minutes timeout for tool loop
+/**
+ * v2014 — Realfall 23.12. 08:11 (Docker-Probe, Fable 5.2): Runden von 4–6 Minuten, nach drei Runden griff das Zeitlimit und der Auftrag
+ * endete ohne Ergebnis. Die Stufe ultra denkt länger und bekommt deshalb 45 Minuten; alle übrigen Stufen bleiben bei 15.
+ */
+export function werkzeugZeitlimitMs(tier: string | undefined): number {
+  return tier === 'ultra' ? 45 * 60 * 1000 : MAX_TOOL_DURATION_MS;
+}
+/** v2014 — fester Vorspann, wenn die Werkzeugschleife abgebrochen wurde: nie als Ergebnis lesbar, unabhängig vom Modelltext */
+export function abbruchVorspann(grund: string, offeneAufrufe: number): string {
+  return `⏱ Der Auftrag ist NICHT fertig: ${grund}${offeneAufrufe ? ` ${offeneAufrufe} geplante Werkzeugaufrufe wurden nicht ausgeführt.` : ''} Zum Fortsetzen „weitermachen“ schreiben.`;
+}
 const MAX_TOOL_ITERATIONS = 50; // Abort tool loop after N iterations
 const MAX_REPEATED_ERRORS = 2; // Abort tool loop after N identical consecutive errors
 const MAX_TOOL_RESULT_CHARS = 12_000; // Truncate tool results exceeding this length
@@ -1747,7 +1758,11 @@ export class MessagePipeline {
       // v1099 (Etappe 2) — Responses-API-Kontinuität innerhalb der Tool-Schleife
       let previousResponseId: string | undefined;
       let abgeschnittenRunden = 0; // v1650
-      let amAusgabelimit = false; let groesseresLimit: number | undefined; // v1985
+      let amAusgabelimit = false;
+      // v2014 — ultra beginnt mit dem großen Limit, andere Stufen behalten es ab dem ersten Bedarf: vorher lief jede Runde erst bei 4096
+      // Tokens leer und wurde dann ein zweites Mal bezahlt (Realfall 23.12.: fünf von zehn Aufrufen umsonst)
+      let groesseresLimit: number | undefined = message.metadata?.tier === 'ultra' ? abgeschnittenGroesseresLimit(this.llm.getContextWindow().maxOutputTokens) : undefined; // v1985
+      let schleifenAbbruch: string | undefined; // v2014
       const pendingAttachments: SkillResultAttachment[] = [];
       const usedSkillNames = new Set<string>();
       const accumulatedToolCalls: ToolCall[] = [];
@@ -1827,6 +1842,7 @@ export class MessagePipeline {
             // OpenAI-Provider sendet dann nur die neuen Tool-Ergebnisse);
             // andere Provider ignorieren das Feld, messages bleiben komplett.
             ...(previousResponseId ? { previousResponseId } : {}),
+            ...(groesseresLimit ? { maxTokens: groesseresLimit } : {}), // v2014
             cacheDiagnose: message.chatId, // v1693 (K2) — Cache-Diagnose je Gespräch, nur Messung
             gespraech: message.chatId, // v1694 (K1) — fester Cache-Schlüssel je Gespräch
           };
@@ -1855,9 +1871,9 @@ export class MessagePipeline {
         // 4096 Tokens ohne Text und ohne Werkzeugaufruf — das Limit ging im Denkblock bzw. im verworfenen tool_use auf. Die
         // Text-Fortsetzung schickte dreimal dieselbe Anfrage mit demselben Limit, am Ende „(no response)“. Jetzt: einmal dieselbe
         // Anfrage mit größerem Limit; ein danach abgeschnittener Werkzeugaufruf geht ohne erneute Vergrößerung in den v1650-Pfad.
-        let schonVergroessert = false;
+        let schonVergroessert = groesseresLimit !== undefined; // v2014 — diese Anfrage lief schon mit dem großen Limit
         if (response.stopReason === 'max_tokens') amAusgabelimit = true; // v1985
-        if (response.stopReason === 'max_tokens' && !response.toolCalls?.length && !(response.content ?? '').trim()) {
+        if (response.stopReason === 'max_tokens' && !response.toolCalls?.length && !(response.content ?? '').trim() && !schonVergroessert) {
           const groesser = abgeschnittenGroesseresLimit(this.llm.getContextWindow().maxOutputTokens);
           groesseresLimit = groesser; // v1985 — gilt auch für die Fortsetzungen unten
           this.logger.warn({ groesser, outputTokens: response.usage?.outputTokens }, 'v1674 leere Antwort am Ausgabelimit — Wiederholung mit größerem Limit');
@@ -1880,6 +1896,7 @@ export class MessagePipeline {
         // aufgefordert, ihn aufzuteilen (Realfall 25.10.: changes_planen bei 4096 Tokens zweimal „Unbekannte Aktion“).
         if (response.stopReason === 'max_tokens' && response.toolCalls?.length && !schonVergroessert) {
           const groesser = abgeschnittenGroesseresLimit(this.llm.getContextWindow().maxOutputTokens);
+          groesseresLimit = groesser; // v2014
           this.logger.warn({ toolCallCount: response.toolCalls.length, groesser }, 'v1650 Werkzeugaufruf am Ausgabelimit abgeschnitten — Wiederholung mit größerem Limit');
           onProgress?.({ kind: 'status', text: 'Werkzeugaufruf am Ausgabelimit abgeschnitten – Wiederholung mit größerem Limit' }); // v1975
           try {
@@ -1951,13 +1968,14 @@ export class MessagePipeline {
 
         // Timeout check
         const elapsed = Date.now() - toolLoopStart;
-        if (elapsed >= MAX_TOOL_DURATION_MS) {
+        if (elapsed >= werkzeugZeitlimitMs(message.metadata?.tier)) {
           const elapsedMin = Math.round(elapsed / 60_000);
           this.logger.warn({ iteration, elapsedMin, pendingToolCalls: response.toolCalls.length }, 'Tool loop timeout reached');
+          schleifenAbbruch = abbruchVorspann(`Das Zeitlimit wurde nach ${elapsedMin} Minuten erreicht.`, response.toolCalls.length);
           response = await this.abortToolLoop(
             messages, response, conversation.id, system,
-            `Das Zeitlimit von ${elapsedMin} Minuten für Tool-Aufrufe wurde erreicht.`,
-            false, message.metadata?.tier,
+            `Das Zeitlimit für Tool-Aufrufe wurde nach ${elapsedMin} Minuten erreicht.`,
+            false, message.metadata?.tier, groesseresLimit,
           );
           break;
         }
@@ -1965,10 +1983,11 @@ export class MessagePipeline {
         // Iteration cap check
         if (iteration >= MAX_TOOL_ITERATIONS) {
           this.logger.warn({ iteration, pendingToolCalls: response.toolCalls.length }, 'Tool loop iteration cap reached');
+          schleifenAbbruch = abbruchVorspann(`Das Limit von ${MAX_TOOL_ITERATIONS} Runden wurde erreicht.`, response.toolCalls.length);
           response = await this.abortToolLoop(
             messages, response, conversation.id, system,
             `Das Iterationslimit von ${MAX_TOOL_ITERATIONS} Tool-Aufrufen wurde erreicht.`,
-            false, message.metadata?.tier,
+            false, message.metadata?.tier, groesseresLimit,
           );
           break;
         }
@@ -2039,7 +2058,7 @@ export class MessagePipeline {
             response = await this.abortToolLoop(
               messages, response, conversation.id, system,
               `Der gleiche Tool-Fehler ist ${consecutiveErrors}x hintereinander aufgetreten: "${lastErrorSignature.slice(0, 200)}". Erkläre dem User kurz was nicht funktioniert hat und schlage eine Alternative vor.`,
-              true, message.metadata?.tier,
+              true, message.metadata?.tier, groesseresLimit,
             );
             break;
           }
@@ -2056,7 +2075,7 @@ export class MessagePipeline {
           response = await this.abortToolLoop(
             messages, response, conversation.id, system,
             `change_aendern an Change ${changeHalt.change} ist ${changeHalt.versuche}x hintereinander nicht gespeichert worden (letzter Prüffehler: "${changeHalt.letzterFehler.slice(0, 300)}"). Korrektur angehalten — versuche es NICHT erneut. Sage dem User knapp, was die Prüfung bemängelt und welcher Hinweis fehlt.`,
-            true, message.metadata?.tier,
+            true, message.metadata?.tier, groesseresLimit,
           );
           break;
         }
@@ -2091,6 +2110,7 @@ export class MessagePipeline {
         }
       }
       if (!responseText) { responseText = leereAntwortText(accumulatedToolCalls, amAusgabelimit); if (responseText !== '(no response)') this.logger.warn({ amAusgabelimit, werkzeuge: accumulatedToolCalls.length }, 'v1985 leere Schlussantwort — Ersatztext mit gelaufenen Werkzeugen'); }
+      if (schleifenAbbruch) responseText = responseText && responseText !== '(no response)' ? `${schleifenAbbruch}\n\n${responseText}` : schleifenAbbruch; // v2014
       if (changeHalt) { const z = changeKorrekturHaltText(changeHalt); responseText = responseText === '(no response)' ? z : `${responseText}\n\n${z}`; } // v1986
       // v1449 — geplante Aufgaben: längere Textblöcke früherer Runden mitliefern (Realfall 14.10. 19:30: Bericht in Runde 1 neben
       // einem Werkzeugaufruf, Schluss nur „Notiz gespeichert“ — geliefert wurde nur der Schluss)
@@ -2344,6 +2364,7 @@ export class MessagePipeline {
     reason: string,
     assistantAlreadyPushed = false,
     tier?: import('@alfred/types').ModelTier,
+    maxTokens?: number,
   ): Promise<LLMResponse> {
     if (!assistantAlreadyPushed) {
       const assistantContent: LLMContentBlock[] = [];
@@ -2391,7 +2412,7 @@ export class MessagePipeline {
         content: `[System: ${reason} Fasse dem User kurz zusammen was du bisher geschafft hast und was noch offen ist.]`,
       });
     }
-    return await this.llm.complete({ messages, system, tier });
+    return await this.llm.complete({ messages, system, tier, ...(maxTokens ? { maxTokens } : {}) });
   }
 
   /**

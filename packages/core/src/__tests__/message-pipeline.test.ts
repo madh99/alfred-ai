@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { MessagePipeline, leereAntwortText, ChangeKorrekturZaehler, changeKorrekturHaltText } from '../message-pipeline.js';
+import { MessagePipeline, leereAntwortText, ChangeKorrekturZaehler, changeKorrekturHaltText, werkzeugZeitlimitMs } from '../message-pipeline.js';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -246,6 +246,53 @@ describe('MessagePipeline', () => {
     // Aufruf 0 Werkzeug, 1 leer, 2 vergrößerte Wiederholung, danach die Fortsetzungen — alle mit dem größeren Limit
     expect(aufrufe.length).toBeGreaterThanOrEqual(4);
     expect(aufrufe.slice(2).every((x: unknown) => typeof x === 'number' && x === aufrufe[2])).toBe(true);
+  });
+
+  // ---- v2014: Realfall 23.12. — Stufe ultra: großes Limit ab der ersten Runde, längeres Zeitlimit, Abbruch nie als Ergebnis lesbar ----
+  const mitWerkzeug = () => {
+    const skill = { metadata: { name: 'calculator', description: 'Calculator', riskLevel: 'read' as const, version: '1.0.0', inputSchema: { type: 'object', properties: {} } }, execute: vi.fn() };
+    const sandbox = { execute: vi.fn().mockResolvedValue({ success: true, data: 4, display: '4' }) };
+    return new MessagePipeline({
+      llm: mockLLM as any, conversationManager: mockConversationManager as any, users: mockUsers as any, logger: mockLogger as any,
+      skillRegistry: { get: vi.fn(() => skill), getAll: vi.fn(() => [skill]), has: vi.fn(), toToolDefinitions: vi.fn() } as any,
+      skillSandbox: sandbox as any,
+    });
+  };
+  const werkzeugRunde = (id: string) => ({ content: '', toolCalls: [{ id, name: 'calculator', input: { expression: id } }], usage: { inputTokens: 1, outputTokens: 1 }, stopReason: 'tool_use' });
+
+  it('v2014 ultra: jede Runde beginnt mit dem großen Limit, kein zweiter Aufruf je Runde', async () => {
+    mockLLM.complete.mockReset();
+    mockLLM.complete.mockResolvedValueOnce(werkzeugRunde('1+1')).mockResolvedValueOnce(werkzeugRunde('2+2'))
+      .mockResolvedValueOnce({ content: 'Fertig.', usage: { inputTokens: 1, outputTokens: 1 }, stopReason: 'end_turn' });
+    const r = await mitWerkzeug().process(makeMessage({ metadata: { tier: 'ultra' } }));
+    expect(r.text).toContain('Fertig.');
+    expect(mockLLM.complete.mock.calls.map((c: any[]) => c[0].maxTokens)).toEqual([4096, 4096, 4096]); // Modellgrenze des Mocks
+  });
+
+  it('v2014 andere Stufen: erst ohne Vorgabe, nach dem ersten Bedarf bleibt das große Limit für die folgenden Runden', async () => {
+    mockLLM.complete.mockReset();
+    mockLLM.complete.mockResolvedValueOnce({ content: '', usage: { inputTokens: 1, outputTokens: 4096 }, stopReason: 'max_tokens' })
+      .mockResolvedValueOnce(werkzeugRunde('1+1')).mockResolvedValueOnce({ content: 'Fertig.', usage: { inputTokens: 1, outputTokens: 1 }, stopReason: 'end_turn' });
+    await mitWerkzeug().process(makeMessage());
+    expect(mockLLM.complete.mock.calls.map((c: any[]) => c[0].maxTokens)).toEqual([undefined, 4096, 4096]);
+  });
+
+  it('v2014 Zeitlimit: ultra 45 min, sonst 15; der Abbruch steht fest im Text, auch wenn das Modell nur ankündigt', async () => {
+    expect(werkzeugZeitlimitMs('ultra')).toBe(45 * 60_000);
+    expect(werkzeugZeitlimitMs('strong')).toBe(15 * 60_000);
+    expect(werkzeugZeitlimitMs(undefined)).toBe(15 * 60_000);
+    const echt = Date.now; let versatz = 0;
+    const uhr = vi.spyOn(Date, 'now').mockImplementation(() => echt() + versatz);
+    try {
+      for (const [tier, minuten, abbruch] of [['strong', 20, true], ['ultra', 20, false], ['ultra', 50, true]] as const) {
+        versatz = 0; mockLLM.complete.mockReset();
+        mockLLM.complete.mockImplementationOnce(async () => { versatz = minuten * 60_000; return werkzeugRunde('1+1'); });
+        mockLLM.complete.mockResolvedValue({ content: 'Ich kläre zuerst lesend.', usage: { inputTokens: 1, outputTokens: 1 }, stopReason: 'end_turn' });
+        const r = await mitWerkzeug().process(makeMessage({ metadata: { tier } }));
+        expect(r.text.includes('Der Auftrag ist NICHT fertig')).toBe(abbruch);
+        if (abbruch) expect(r.text).toContain('1 geplante Werkzeugaufrufe wurden nicht ausgeführt');
+      }
+    } finally { uhr.mockRestore(); mockLLM.complete.mockReset(); }
   });
 
   it('v1985 leereAntwortText: ohne Werkzeuge und ohne Limit bleibt „(no response)“', () => {

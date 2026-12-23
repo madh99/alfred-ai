@@ -7784,7 +7784,18 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
           const ewRepo = new EinwandRepository(adapter); const vrEw = new VorhabenRepoEw(adapter);
           this.einwandDienst = new EinwandDienst({
             repo: { anlegen: (o, e) => ewRepo.anlegen(o, e), liste: (o, a, i) => ewRepo.liste(o, a, i), beantworte: (o, i, a, t) => ewRepo.beantworte(o, i, a, t), erledige: (o, ids) => ewRepo.erledige(o, ids) },
-            sperreChange: (o, id) => itsmI3.sperreDurchEinwand(o, id),
+            sperreChange: async (o, id) => {
+              const status = await itsmI3.sperreDurchEinwand(o, id);
+              // v2014 — Realfall 23.12. (e22ddf28): nach dem Einwand stand die alte, wirkungslose Freigabe-Frage weiter in Telegram und App
+              const chatId = this.config.security?.ownerUserId ?? '';
+              if (status === 'draft' && chatId && this.confirmationQueue) {
+                const c = await itsmI3.getChangeRequestById(o, id).catch(() => null);
+                const weg = c ? await this.confirmationQueue.zurueckziehenWenn(chatId, this.config.telegram?.enabled ? 'telegram' : 'api', p => p.skillName === 'infrastruktur' && (p.skillParams as { action?: string })?.action === 'freigeben'
+                  && ((p.skillParams as { changes?: Array<{ id?: string }> }).changes ?? []).some(x => x.id === c.id), 'Einwand — Change zurück im Entwurf').catch(() => 0) : 0;
+                if (weg) this.logger.info({ change: c!.id, zurueckgezogen: weg }, 'v2014 Freigabe-Fragen nach Einwand zurückgezogen');
+              }
+              return status;
+            },
             sperreVorhaben: async (o, id) => { const v = await vrEw.hole(o, id); if (!v) throw new Error('Vorhaben nicht gefunden'); if (v.status !== 'verworfen') await vrEw.setzeStatus(o, id, 'entwurf'); return 'entwurf'; },
             protokoll: (msg, daten) => this.logger.info(daten, msg),
           });
