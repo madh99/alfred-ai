@@ -46,17 +46,26 @@ export function istGuthabenLeerMail(m: { from: string; subject: string; body: st
     && /kein (?:nutzungs)?guthaben mehr|(?:out of|no (?:more |remaining )?|run out of )\s*(?:usage |api )?credits/i.test(mailText(m.body));
 }
 
-/** Erkennt eine Guthaben-Ladung (keine Abo-Rechnung) und liefert den Guthabenbetrag in USD ohne Steuer */
+/**
+ * Erkennt eine Guthaben-Ladung (keine Abo-Rechnung) und liefert den Guthabenbetrag in USD ohne Steuer.
+ * v2017 — Datum und Betrag werden hier für alle Anbieter geprüft; Unplausibles ändert den Stand nie.
+ */
 export function leseLadung(m: { id: string; from: string; subject: string; body: string; date: string }, mwstOpenai = OPENAI_MWST): Ladung | undefined {
+  if (!zeitPlausibel(m.date)) return undefined;
+  const l = ladungAusMail({ ...m, subject: mailText(m.subject), body: mailText(m.body) }, mwstOpenai);
+  return l && Number.isFinite(l.guthaben) && l.guthaben > 0 && l.guthaben <= MAX_LADUNG_USD ? l : undefined;
+}
+
+function ladungAusMail(m: { id: string; from: string; subject: string; body: string; date: string }, mwstOpenai: number): Ladung | undefined {
   const von = m.from; // v2016 — geprüft wird immer die Adresse, nie der Anzeigename
   if (vonDomain(von, 'tm.openai.com') && /openai api account has been funded/i.test(m.subject)) {
-    const t = /we charged \$\s?([\d.,]+)/i.exec(m.body);
+    const t = /we charged \$\s?(\d[\d.,]{0,14})/i.exec(m.body);
     if (!t) return undefined;
     return { anbieter: 'openai', guthaben: Math.round((betrag(t[1]!) / (1 + mwstOpenai)) * 100) / 100, zeit: m.date, mailId: m.id };
   }
   // v1728 — Gratis-Guthaben (z. B. 9 $ nach Verknüpfung von ChatGPT-Konto und API-Organisation): voller Betrag, keine MwSt.
   if (vonDomain(von, 'tm.openai.com') && /api credits are ready/i.test(m.subject)) {
-    const t = /you received \$\s?([\d.,]+) in api credits/i.exec(m.body.replace(/\s+/g, ' '));
+    const t = /you received \$\s?(\d[\d.,]{0,14}) in api credits/i.exec(m.body);
     if (!t) return undefined;
     return { anbieter: 'openai', guthaben: betrag(t[1]!), zeit: m.date, mailId: m.id };
   }
@@ -68,20 +77,62 @@ export function leseLadung(m: { id: string; from: string; subject: string; body:
     ];
     // nur eine gebuchte Ladung zählt, kein Angebot
     const gebucht = /hinzugefügt|gutgeschrieben|erhalten|added|received|credited/i;
-    if (!zeitPlausibel(m.date)) return undefined;
-    for (const text of [mailText(m.subject), mailText(m.body)]) {
+    for (const text of [m.subject, m.body]) {
       if (!gebucht.test(text)) continue;
-      for (const re of muster) { const t = re.exec(text); if (t) { const b = betragFrei(t[1]!); if (b > 0 && b <= MAX_LADUNG_USD) return { anbieter: 'anthropic', guthaben: b, zeit: m.date, mailId: m.id }; } }
+      for (const re of muster) { const t = re.exec(text); if (t) return { anbieter: 'anthropic', guthaben: betragFrei(t[1]!), zeit: m.date, mailId: m.id }; }
     }
     return undefined;
   }
   if (/receipt from anthropic/i.test(m.subject) && (vonDomain(von, 'stripe.com') || istAnthropic(von))) {
     // nur Einmal-Guthaben; Abo-Rechnungen (Max plan, Team …) sind keine API-Ladung
-    const t = /one-time credit purchase[^\n$€]*?\$\s?([\d.,]+)/i.exec(m.body.replace(/\s+/g, ' '));
+    const t = /one-time credit purchase[^\n$€]{0,500}?\$\s?(\d[\d.,]{0,14})/i.exec(m.body);
     if (!t) return undefined;
     return { anbieter: 'anthropic', guthaben: betrag(t[1]!), zeit: m.date, mailId: m.id };
   }
   return undefined;
+}
+
+/** v2017 — Betreff und echte Absenderadresse sprechen für eine Guthaben-Mail; nur solche werden gelesen */
+export function betrifftGuthaben(m: { from: string; subject: string }): boolean {
+  if (vonDomain(m.from, 'tm.openai.com')) return /account has been funded|api credits are ready/i.test(m.subject);
+  if (/receipt from anthropic/i.test(m.subject)) return vonDomain(m.from, 'stripe.com') || istAnthropic(m.from);
+  return istAnthropic(m.from) && /\bapi\b/i.test(m.subject);
+}
+
+export interface GuthabenMail { id: string; from: string; subject: string; date: string }
+export interface MailAuswertung { neu: Ladung[]; leer: string[]; unklar: GuthabenMail[]; lesefehler: number }
+/** So oft wird eine nicht lesbare Mail erneut versucht (Takt 30 min), danach gilt sie als unklar */
+export const MAX_LESEVERSUCHE = 6;
+
+/**
+ * v2017 — Guthaben-Mails auswerten (Owner 23.12.: „offensichtlich gibt es hier eine Lücke“). Eine Mail gilt erst nach erfolgreichem
+ * Lesen als gesehen; vorher ging eine Ladung bei einem Lesefehler still verloren. Guthaben-Mails ohne erkannten Betrag kommen als
+ * „unklar“ zurück. Dieselbe Ladung zählt nur einmal, auch wenn die Mail verschoben wurde (neue Mail-ID).
+ * Ändert gesehen, versuche und ladungen; merke() sichert vor dem Auswerten.
+ */
+export async function werteMailsAus(mails: GuthabenMail[], z: { gesehen: Set<string>; versuche: Record<string, number>; ladungen: Ladung[] }, lese: (id: string) => Promise<string | undefined>, merke: () => Promise<void>, jetzt = Date.now()): Promise<MailAuswertung> {
+  const e: MailAuswertung = { neu: [], leer: [], unklar: [], lesefehler: 0 };
+  for (const m of mails) {
+    if (z.gesehen.has(m.id) || !betrifftGuthaben(m)) continue;
+    const body = await lese(m.id).catch(() => undefined);
+    const frisch = jetzt - Date.parse(m.date) < 3 * 86_400_000;
+    if (!body) {
+      e.lesefehler++;
+      z.versuche[m.id] = (z.versuche[m.id] ?? 0) + 1;
+      if (z.versuche[m.id]! >= MAX_LESEVERSUCHE) { z.gesehen.add(m.id); delete z.versuche[m.id]; if (frisch) e.unklar.push(m); }
+      await merke();
+      continue;
+    }
+    z.gesehen.add(m.id); delete z.versuche[m.id];
+    await merke(); // vor dem Auswerten, damit eine fehlerhafte Mail nicht endlos wiederkehrt (v2016)
+    if (istGuthabenLeerMail({ ...m, body })) { e.leer.push(m.date); continue; }
+    const l = leseLadung({ ...m, body });
+    if (l) {
+      if (z.ladungen.some(x => x.anbieter === l.anbieter && x.guthaben === l.guthaben && Date.parse(x.zeit) === Date.parse(l.zeit))) continue;
+      z.ladungen.push(l); e.neu.push(l);
+    } else if (frisch && !/receipt from anthropic/i.test(m.subject) && /guthaben|credits?|funded/i.test(m.subject)) e.unklar.push(m); // Abo-Belege sind keine Ladung
+  }
+  return e;
 }
 
 export const anbieterVonModell = (modell: string): GuthabenAnbieter | undefined =>

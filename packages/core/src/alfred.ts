@@ -7111,40 +7111,51 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
         const emailSkill = skillRegistry.get('email');
         const ownerChat = this.config.security?.ownerUserId;
         if (!owner || !emailSkill || !ownerChat) return { ladungen: 0 };
-        const { leseLadung, istGuthabenLeerMail, schaetze, warnen, warnText } = await import('./lebenszeichen/guthaben-schaetzung.js');
+        const { werteMailsAus, schaetze, warnen, warnText } = await import('./lebenszeichen/guthaben-schaetzung.js');
         const ladungen = await gsLies<import('./lebenszeichen/guthaben-schaetzung.js').Ladung[]>(owner, 'ladungen', []);
         const gesehen = new Set(await gsLies<string[]>(owner, 'gesehen', []));
         const { context } = await baueKontext(userRepo, { userId: ownerChat, platform: (this.config.telegram?.enabled ? 'telegram' : 'api') as import('@alfred/types').Platform, chatId: ownerChat });
-        let neu = 0;
-        // Erstlauf (noch keine Ladung bekannt): Suche im Postfach, sonst die 50 neuesten Mails des Posteingangs
-        const erstlauf = ladungen.length === 0;
+        const versuche = await gsLies<Record<string, number>>(owner, 'leseversuche', {});
+        let neu = 0, abruffehler = 0, lesefehler = 0;
+        // Alle 30 min die 50 neuesten Mails des Posteingangs; v2017: beim Erstlauf und einmal je Tag zusätzlich die Suche im ganzen
+        // Postfach, damit nach Ausfall, vielen Mails oder Verschieben keine Ladung fehlt
+        const heuteMail = new Date().toISOString().slice(0, 10);
+        const suchen = ladungen.length === 0 || (await gsLies<string>(owner, 'mailsuche', '')) !== heuteMail;
         for (const filter of [{ from: 'tm.openai.com', subject: 'account has been funded', query: 'OpenAI API account has been funded' }, { from: 'tm.openai.com', subject: 'API credits are ready', query: 'Your API credits are ready' }, { subject: 'receipt from anthropic', query: 'receipt from Anthropic' }, { from: 'mail.anthropic.com', subject: 'api', query: 'Anthropic API Guthaben' }]) {
-          const r = erstlauf
-            ? await skillSandbox.execute(emailSkill, { action: 'search', query: filter.query, count: 20 }, context)
-            : await skillSandbox.execute(emailSkill, { action: 'new_messages', ...(filter.from ? { from: filter.from } : {}), subject: filter.subject, count: 50 }, context);
-          const daten = r.data as { messages?: Array<{ id: string; from: string; subject: string; date: string }>; results?: Array<{ id: string; from: string; subject: string; date: string | Date }> } | undefined;
-          const mails = r.success ? (daten?.messages ?? (daten?.results ?? []).map(x => ({ ...x, date: new Date(x.date).toISOString() }))) : [];
-          for (const m of mails) {
-            if (gesehen.has(m.id)) continue;
-            gesehen.add(m.id);
-            await gsSetze(owner, 'gesehen', [...gesehen].slice(-300)); // v2016 — vor dem Auswerten, damit eine fehlerhafte Mail nicht endlos wiederkehrt
-            const d = await skillSandbox.execute(emailSkill, { action: 'read', messageId: m.id }, context);
-            const body = d.success ? String((d.data as { body?: string })?.body ?? '') : '';
-            const l = body ? leseLadung({ id: m.id, from: m.from, subject: m.subject, body, date: m.date }) : undefined;
+          const abrufe: Array<Record<string, unknown>> = [{ action: 'new_messages', ...(filter.from ? { from: filter.from } : {}), subject: filter.subject, count: 50 }];
+          if (suchen) abrufe.push({ action: 'search', query: filter.query, count: 20 });
+          for (const abruf of abrufe) {
+            const r = await skillSandbox.execute(emailSkill, abruf, context);
+            if (!r.success) { abruffehler++; this.logger.warn({ aktion: abruf.action, grund: r.error }, 'v2017 Guthaben-Mails nicht abrufbar'); continue; }
+            type Kopf = { id: string; from: string; subject: string; date: string | Date };
+            const daten = r.data as { messages?: Kopf[]; results?: Kopf[] } | undefined;
+            const mails = (daten?.messages ?? daten?.results ?? []).map(x => ({ id: x.id, from: x.from, subject: x.subject, date: new Date(x.date).toISOString() }));
+            const e = await werteMailsAus(mails, { gesehen, versuche, ladungen }, async id => {
+              const d = await skillSandbox.execute(emailSkill, { action: 'read', messageId: id }, context);
+              return d.success ? String((d.data as { body?: string })?.body ?? '') : undefined;
+            }, async () => { await gsSetze(owner, 'gesehen', [...gesehen].slice(-300)); await gsSetze(owner, 'leseversuche', versuche); });
+            if (e.neu.length) await gsSetze(owner, 'ladungen', ladungen.slice(-100));
+            for (const l of e.neu) this.logger.info({ anbieter: l.anbieter, guthaben: l.guthaben, zeit: l.zeit }, 'v1726 Guthaben-Ladung erkannt');
             // v2015 — Abschalt-Mail: Stand 0 ab ihrem Eingang, sofern kein neuerer Stand bekannt ist
-            if (body && istGuthabenLeerMail({ from: m.from, subject: m.subject, body, date: m.date })) {
+            for (const zeit of e.leer) {
               const alt = await gsAnker(owner, 'anthropic');
-              if (!alt || Date.parse(alt.zeit) < Date.parse(m.date)) await gsSetze(owner, 'anker:anthropic', { art: 'leer', betrag: 0, zeit: m.date });
-              this.logger.info({ zeit: m.date }, 'v2015 Abschalt-Mail von Anthropic: Guthaben leer');
+              if (!alt || Date.parse(alt.zeit) < Date.parse(zeit)) await gsSetze(owner, 'anker:anthropic', { art: 'leer', betrag: 0, zeit });
+              this.logger.info({ zeit }, 'v2015 Abschalt-Mail von Anthropic: Guthaben leer');
             }
-            if (l) { ladungen.push(l); neu++; this.logger.info({ anbieter: l.anbieter, guthaben: l.guthaben, zeit: l.zeit }, 'v1726 Guthaben-Ladung erkannt'); }
+            for (const m of e.unklar) {
+              this.logger.warn({ betreff: m.subject.slice(0, 160), zeit: m.date }, 'v2017 Guthaben-Mail ohne erkannten Betrag');
+              const name = /openai/i.test(m.from) ? 'OpenAI' : 'Anthropic';
+              await this.meldeOhneModell(`💳 Eine Guthaben-Mail von ${name} konnte ich nicht auswerten: „${m.subject.slice(0, 160)}“. Falls du aufgeladen hast, nenne mir bitte den aktuellen Stand, z. B. „${name} Guthaben 12,34“.`).catch(() => undefined);
+            }
+            neu += e.neu.length; lesefehler += e.lesefehler;
           }
         }
+        if (suchen && abruffehler === 0) await gsSetze(owner, 'mailsuche', heuteMail);
         await gsSetze(owner, 'gesehen', [...gesehen].slice(-300));
         await gsSetze(owner, 'ladungen', ladungen.slice(-100));
         const kurs = await gsKurs(owner);
         const gemeldet = await gsLies<Record<string, string>>(owner, 'gewarnt', {});
-        const zaehler: Record<string, number> = { ladungen: ladungen.length, neu };
+        const zaehler: Record<string, number> = { ladungen: ladungen.length, neu, ...(abruffehler ? { abruffehler } : {}), ...(lesefehler ? { lesefehler } : {}) };
         for (const a of ['openai', 'anthropic'] as const) {
           const anker = await gsAnker(owner, a);
           const faktor = await gsLies<number>(owner, `faktor:${a}`, 1);

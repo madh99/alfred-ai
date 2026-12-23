@@ -5,6 +5,14 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Keine Guthaben-Mail geht mehr still verloren (v2017)
+
+- **Lesefehler werden wiederholt:** Eine Mail gilt erst nach erfolgreichem Lesen als gesehen. Vorher war eine Aufladung nach einem einzigen Fehler dauerhaft verloren. Nach sechs Versuchen kommt eine Meldung.
+- **Unbekannter Wortlaut wird gemeldet:** Enthält eine Guthaben-Mail keinen erkennbaren Betrag, fragt Alfred nach dem aktuellen Stand, statt still weiterzurechnen.
+- **Tägliche Suche im ganzen Postfach:** Bisher zählten nur die 50 neuesten Mails im Posteingang; nach einem Ausfall oder dem Verschieben einer Mail konnte eine Aufladung fehlen. Doppelt gefundene Ladungen zählen einmal.
+- **Abruffehler sind sichtbar:** Fehlgeschlagene Abrufe stehen im Log und in den Zählern des Jobs.
+- **Gleiche Grenzen für alle Anbieter:** Höchstbetrag, gültige Zahl und plausibles Datum gelten jetzt auch für die Belege von OpenAI und Stripe.
+
 ### Security — Guthaben-Mails nur von der echten Absenderadresse (v2016)
 
 - **Der Anzeigename zählt nicht:** Belege und Abschalt-Mails gelten nur, wenn die tatsächliche Adresse zu Anthropic, Stripe oder OpenAI gehört. Vorher genügte die Domain irgendwo im Absenderfeld.

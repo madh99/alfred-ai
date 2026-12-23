@@ -1,10 +1,43 @@
 import { describe, expect, it } from 'vitest';
-import { leseLadung, schaetze, warnen, warnText, anbieterVonModell, neuerFaktor, guthabenEingabe, leseEzbKurs, bruttoEur, istGuthabenLeerMail, type Schaetzung } from './guthaben-schaetzung.js';
+import { leseLadung, schaetze, warnen, warnText, anbieterVonModell, neuerFaktor, guthabenEingabe, leseEzbKurs, bruttoEur, istGuthabenLeerMail, werteMailsAus, MAX_LESEVERSUCHE, type Schaetzung, type Ladung } from './guthaben-schaetzung.js';
 
 const openaiMail = { id: 'm1', from: 'OpenAI <noreply@tm.openai.com>', subject: 'Your OpenAI API account has been funded', body: 'Hi, We charged $24.00 to your credit card ending in 1234 to fund your OpenAI API credit balance.', date: '2026-10-31T08:20:10Z' };
 const anthropicMail = { id: 'm2', from: 'invoice+statements+acct_1REyrSBNUnCSzfs9@stripe.com', subject: 'Your receipt from Anthropic Ireland, Limited #2795-4841-5882', body: 'One-time credit purchase\n Qty 1\n $20.00\nVAT - Austria (20%) $4.00\nAmount paid $24.00', date: '2026-10-30T10:44:27Z' };
 const maxAbo = { id: 'm3', from: 'invoice+statements@mail.anthropic.com', subject: 'Your receipt from Anthropic, PBC #2552-0722-0291', body: 'Max plan - 20x Qty 1 €180.00 VAT - Austria (20%) €36.00 Amount paid €216.00', date: '2026-10-28T00:48:54Z' };
 const s = (x: Partial<Schaetzung>): Schaetzung => ({ anbieter: 'openai', rest: 10, geladen: 20, verbraucht: 10, seit: 'x', grundlage: 'leer-ereignis', start: 0, faktor: 1, ...x });
+
+describe('v2017 — keine Guthaben-Mail geht still verloren (Realfall 23.12.)', () => {
+  const jetzt = Date.parse('2026-12-23T10:00:00Z');
+  const kopf = { id: 'a', from: 'Anthropic <no-reply@mail.anthropic.com>', subject: '$200 USD an API-Guthaben wurde hinzugefügt', date: '2026-12-23T07:35:06Z' };
+  const zustand = () => ({ gesehen: new Set<string>(), versuche: {} as Record<string, number>, ladungen: [] as Ladung[] });
+  const merke = async () => undefined;
+  it('versucht es nach einem Lesefehler erneut und meldet nach mehreren Versuchen', async () => {
+    const z = zustand();
+    expect(await werteMailsAus([kopf], z, async () => undefined, merke, jetzt)).toMatchObject({ lesefehler: 1, unklar: [] });
+    expect(z.gesehen.size).toBe(0);
+    expect((await werteMailsAus([kopf], z, async () => 'Text', merke, jetzt)).neu[0]?.guthaben).toBe(200);
+    const y = zustand(); let letzte;
+    for (let i = 0; i < MAX_LESEVERSUCHE; i++) letzte = await werteMailsAus([kopf], y, async () => { throw new Error('x'); }, merke, jetzt);
+    expect(letzte?.unklar).toHaveLength(1); expect(y.gesehen.has('a')).toBe(true);
+  });
+  it('zählt dieselbe Ladung nach dem Verschieben der Mail nur einmal', async () => {
+    const z = zustand();
+    await werteMailsAus([kopf, { ...kopf, id: 'b' }], z, async () => 'Text', merke, jetzt);
+    expect(z.ladungen).toHaveLength(1);
+  });
+  it('meldet unbekannten Wortlaut, aber weder Abo-Belege noch alte oder fremde Mails', async () => {
+    const m = { ...kopf, subject: 'Your API credits have changed' };
+    const lauf = async (x: typeof kopf, body = 'neuer Wortlaut') => (await werteMailsAus([x], zustand(), async () => body, merke, jetzt)).unklar.length;
+    expect(await lauf(m)).toBe(1);
+    expect(await lauf({ ...m, date: '2026-12-01T00:00:00Z' })).toBe(0);
+    expect(await lauf({ ...m, from: '"a@mail.anthropic.com" <x@evil.example>' })).toBe(0);
+    expect(await lauf(maxAbo, maxAbo.body)).toBe(0);
+  });
+  it('erkennt die Abschalt-Mail', async () => {
+    const m = { ...kopf, subject: 'Dein Claude API Zugang ist deaktiviert' };
+    expect((await werteMailsAus([m], zustand(), async () => 'Org hat kein Nutzungsguthaben mehr', merke, jetzt)).leer).toEqual([m.date]);
+  });
+});
 
 describe('v2015 — Anthropic-Guthaben aus dem Abo und Abschalt-Mail (Realfall 23.12.)', () => {
   const von = 'Anthropic <no-reply-RH5rx34cxpgm@mail.anthropic.com>'; const date = '2026-12-23T07:35:06Z';
@@ -32,6 +65,16 @@ describe('v2015 — Anthropic-Guthaben aus dem Abo und Abschalt-Mail (Realfall 2
   it('v2016 gilt auch für Stripe- und OpenAI-Belege', () => {
     expect(leseLadung({ ...anthropicMail, from: '"billing@stripe.com" <x@evil.example>' })).toBeUndefined();
     expect(leseLadung({ ...openaiMail, from: 'noreply@tm.openai.com <x@evil.example>' })).toBeUndefined();
+  });
+  it('v2017 Grenzen für Betrag und Datum gelten für alle Anbieter', () => {
+    const bereit = { ...openaiMail, subject: 'Your API credits are ready', body: 'You received $9 in API credits' };
+    const faelle: Array<[typeof openaiMail, string]> = [[openaiMail, '24.00'], [bereit, '9'], [anthropicMail, '20.00']];
+    for (const [m, betrag] of faelle) {
+      expect(leseLadung(m)?.guthaben).toBeGreaterThan(0);
+      expect(leseLadung({ ...m, date: new Date(Date.now() + 86_400_000).toISOString() })).toBeUndefined();
+      expect(leseLadung({ ...m, date: 'kein Datum' })).toBeUndefined();
+      for (const b of ['999,999,999', '.', ',,,', '0']) expect(leseLadung({ ...m, body: m.body.replace(`$${betrag}`, () => `$${b}`) })).toBeUndefined();
+    }
   });
   it('v2016 lange Ziffernfolgen bleiben schnell', () => {
     const t = performance.now();
