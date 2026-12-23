@@ -19,6 +19,25 @@ describe('v2015 — Anthropic-Guthaben aus dem Abo und Abschalt-Mail (Realfall 2
     expect(leseLadung({ ...mail('$200 USD an API-Guthaben wurde hinzugefügt'), from: 'x@anthropic.com.example.org' })).toBeUndefined();
     expect(leseLadung(mail('[Handlung erforderlich] Dein Claude API Zugang ist deaktiviert', 'kein Nutzungsguthaben mehr hat'))).toBeUndefined();
   });
+  it('v2016 zählt die Adresse, nie der Anzeigename; unplausible Angaben ändern nichts', () => {
+    const s0 = '$200 USD an API-Guthaben wurde hinzugefügt';
+    for (const from of ['"no-reply@mail.anthropic.com" <x@evil.example>', 'no-reply@mail.anthropic.com <x@evil.example>', '<a@anthropic.com> <x@evil.example>', 'x@notanthropic.com', 'anthropic.com']) {
+      expect(leseLadung({ ...mail(s0), from })).toBeUndefined();
+      expect(istGuthabenLeerMail({ from, subject: 'Dein Claude API Zugang ist deaktiviert', body: 'kein Nutzungsguthaben mehr' })).toBe(false);
+    }
+    expect(leseLadung({ ...mail(s0), from: 'no-reply@mail.anthropic.com' })?.guthaben).toBe(200);
+    expect(leseLadung(mail('$999,999,999 USD an API-Guthaben wurde hinzugefügt'))).toBeUndefined();
+    expect(leseLadung({ ...mail(s0), date: new Date(Date.now() + 86_400_000).toISOString() })).toBeUndefined();
+  });
+  it('v2016 gilt auch für Stripe- und OpenAI-Belege', () => {
+    expect(leseLadung({ ...anthropicMail, from: '"billing@stripe.com" <x@evil.example>' })).toBeUndefined();
+    expect(leseLadung({ ...openaiMail, from: 'noreply@tm.openai.com <x@evil.example>' })).toBeUndefined();
+  });
+  it('v2016 lange Ziffernfolgen bleiben schnell', () => {
+    const t = performance.now();
+    leseLadung(mail('API credits added', '1'.repeat(500_000))); leseLadung(mail('API credits added', `$${'1,'.repeat(250_000)}`));
+    expect(performance.now() - t).toBeLessThan(500);
+  });
   it('Abschalt-Mail setzt den Stand auf 0', () => {
     expect(istGuthabenLeerMail(mail('[Handlung erforderlich] Dein Claude API Zugang ist deaktiviert', 'weil deine Organisation „X“ kein Nutzungsguthaben mehr hat.'))).toBe(true);
     expect(istGuthabenLeerMail(mail('Dein API Schlüssel wurde deaktiviert', 'Der Schlüssel wurde 90 Tage nicht benutzt.'))).toBe(false);

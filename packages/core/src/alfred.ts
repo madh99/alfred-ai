@@ -7127,11 +7127,12 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
           for (const m of mails) {
             if (gesehen.has(m.id)) continue;
             gesehen.add(m.id);
+            await gsSetze(owner, 'gesehen', [...gesehen].slice(-300)); // v2016 — vor dem Auswerten, damit eine fehlerhafte Mail nicht endlos wiederkehrt
             const d = await skillSandbox.execute(emailSkill, { action: 'read', messageId: m.id }, context);
             const body = d.success ? String((d.data as { body?: string })?.body ?? '') : '';
             const l = body ? leseLadung({ id: m.id, from: m.from, subject: m.subject, body, date: m.date }) : undefined;
             // v2015 — Abschalt-Mail: Stand 0 ab ihrem Eingang, sofern kein neuerer Stand bekannt ist
-            if (body && istGuthabenLeerMail({ from: m.from, subject: m.subject, body })) {
+            if (body && istGuthabenLeerMail({ from: m.from, subject: m.subject, body, date: m.date })) {
               const alt = await gsAnker(owner, 'anthropic');
               if (!alt || Date.parse(alt.zeit) < Date.parse(m.date)) await gsSetze(owner, 'anker:anthropic', { art: 'leer', betrag: 0, zeit: m.date });
               this.logger.info({ zeit: m.date }, 'v2015 Abschalt-Mail von Anthropic: Guthaben leer');

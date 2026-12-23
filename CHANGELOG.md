@@ -5,6 +5,12 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Security — Guthaben-Mails nur von der echten Absenderadresse (v2016)
+
+- **Der Anzeigename zählt nicht:** Belege und Abschalt-Mails gelten nur, wenn die tatsächliche Adresse zu Anthropic, Stripe oder OpenAI gehört. Vorher genügte die Domain irgendwo im Absenderfeld.
+- **Unplausible Angaben ändern nichts:** Gutschriften über 10.000 $ und Mails mit einem Datum in der Zukunft werden bei den neuen Anthropic-Mails verworfen.
+- **Auswertung begrenzt:** Textlänge und Ziffernfolgen sind gedeckelt. Eine Mail gilt vor dem Auswerten als gesehen und wird nach einem Fehler nicht endlos wiederholt.
+
 ### Fixed — Anthropic-Guthaben vollständig und zeitrichtig geschätzt (v2015)
 
 - **Die laufende Stunde zählt mit:** Die Stundenwerte liegen in lokaler Zeit vor, die Schätzung las sie als UTC und ließ dadurch immer die jüngste Stunde aus. Realfall 23.12.: 15,89 $ Verbrauch fehlten, angezeigt wurden 17,38 $ statt rund 1,50 $, die Vorwarnung blieb aus.

@@ -25,24 +25,37 @@ const betragFrei = (s: string): number => {
   const t = /[.,]\d{1,2}$/.exec(s);
   return t ? Number.parseFloat(`${s.slice(0, t.index).replace(/[.,]/g, '')}.${t[0].slice(1)}`) : Number.parseFloat(s.replace(/[.,]/g, ''));
 };
-const istAnthropic = (von: string): boolean => /@(?:[\w-]+\.)*anthropic\.com(?![\w.-])/i.test(von);
+/** Tatsächliche Adresse aus „Name <adresse>“ — der Anzeigename ist frei wählbar und zählt nie (v2016) */
+const adresseAus = (von: string): string => { const a = von.lastIndexOf('<'); return (a < 0 ? von : von.slice(a + 1).replace(/>\s*$/, '')).trim().toLowerCase(); };
+/** Gehört die tatsächliche Adresse zur Domain (oder einer Unterdomain)? */
+const vonDomain = (von: string, domain: string): boolean => {
+  const a = adresseAus(von); const at = a.lastIndexOf('@');
+  if (at < 1 || /[\s<>"]/.test(a)) return false;
+  const d = a.slice(at + 1); return d === domain || d.endsWith(`.${domain}`);
+};
+const istAnthropic = (von: string): boolean => vonDomain(von, 'anthropic.com');
+/** v2016 — nur plausible Angaben ändern den Stand: Mail nicht aus der Zukunft, Betrag höchstens 10.000 $ */
+const MAX_LADUNG_USD = 10_000;
+const zeitPlausibel = (iso: string, jetzt = Date.now()): boolean => { const t = Date.parse(iso); return Number.isFinite(t) && t <= jetzt + 10 * 60_000; };
+/** Für die Muster: Leerraum zusammengefasst, begrenzte Länge */
+const mailText = (s: string): string => s.slice(0, 20_000).replace(/\s+/g, ' ');
 
 /** v2015 — „Dein Claude API Zugang ist deaktiviert … kein Nutzungsguthaben mehr“: Stand 0 zu diesem Zeitpunkt, auch ohne eigenen Fehlaufruf */
-export function istGuthabenLeerMail(m: { from: string; subject: string; body: string }): boolean {
-  return istAnthropic(m.from) && /api/i.test(m.subject) && /deaktiviert|disabled|deactivated/i.test(m.subject)
-    && /kein (?:nutzungs)?guthaben mehr|(?:out of|no (?:more |remaining )?|run out of )\s*(?:usage |api )?credits/i.test(m.body.replace(/\s+/g, ' '));
+export function istGuthabenLeerMail(m: { from: string; subject: string; body: string; date?: string }): boolean {
+  return istAnthropic(m.from) && (m.date === undefined || zeitPlausibel(m.date)) && /api/i.test(m.subject) && /deaktiviert|disabled|deactivated/i.test(m.subject)
+    && /kein (?:nutzungs)?guthaben mehr|(?:out of|no (?:more |remaining )?|run out of )\s*(?:usage |api )?credits/i.test(mailText(m.body));
 }
 
 /** Erkennt eine Guthaben-Ladung (keine Abo-Rechnung) und liefert den Guthabenbetrag in USD ohne Steuer */
 export function leseLadung(m: { id: string; from: string; subject: string; body: string; date: string }, mwstOpenai = OPENAI_MWST): Ladung | undefined {
-  const von = m.from.toLowerCase();
-  if (von.includes('@tm.openai.com') && /openai api account has been funded/i.test(m.subject)) {
+  const von = m.from; // v2016 — geprüft wird immer die Adresse, nie der Anzeigename
+  if (vonDomain(von, 'tm.openai.com') && /openai api account has been funded/i.test(m.subject)) {
     const t = /we charged \$\s?([\d.,]+)/i.exec(m.body);
     if (!t) return undefined;
     return { anbieter: 'openai', guthaben: Math.round((betrag(t[1]!) / (1 + mwstOpenai)) * 100) / 100, zeit: m.date, mailId: m.id };
   }
   // v1728 — Gratis-Guthaben (z. B. 9 $ nach Verknüpfung von ChatGPT-Konto und API-Organisation): voller Betrag, keine MwSt.
-  if (von.includes('@tm.openai.com') && /api credits are ready/i.test(m.subject)) {
+  if (vonDomain(von, 'tm.openai.com') && /api credits are ready/i.test(m.subject)) {
     const t = /you received \$\s?([\d.,]+) in api credits/i.exec(m.body.replace(/\s+/g, ' '));
     if (!t) return undefined;
     return { anbieter: 'openai', guthaben: betrag(t[1]!), zeit: m.date, mailId: m.id };
@@ -50,18 +63,19 @@ export function leseLadung(m: { id: string; from: string; subject: string; body:
   // v2015 — Realfall 23.12.: Guthaben aus dem Claude-Abo kommt ohne Stripe-Beleg („$200 USD an API-Guthaben wurde hinzugefügt“)
   if (istAnthropic(von) && /api[- ]?(guthaben|credits?)/i.test(m.subject) && !istGuthabenLeerMail(m)) {
     const muster = [
-      /(?:US)?\$\s?([\d.,]*\d)\s*(?:USD)?\s+(?:an|in|of)\s+api[- ]?(?:guthaben|credits?)\b/i,
-      /([\d.,]*\d)\s?(?:\$|USD|US-Dollar)\s+(?:an|in|of)\s+api[- ]?(?:guthaben|credits?)\b/i,
+      /(?:US)?\$\s?(\d[\d.,]{0,14})\s?(?:USD)?\s(?:an|in|of)\s+api[- ]?(?:guthaben|credits?)\b/i,
+      /(?<![\d.,])(\d[\d.,]{0,14})\s?(?:\$|USD|US-Dollar)\s(?:an|in|of)\s+api[- ]?(?:guthaben|credits?)\b/i,
     ];
     // nur eine gebuchte Ladung zählt, kein Angebot
     const gebucht = /hinzugefügt|gutgeschrieben|erhalten|added|received|credited/i;
-    for (const text of [m.subject, m.body.replace(/\s+/g, ' ')]) {
+    if (!zeitPlausibel(m.date)) return undefined;
+    for (const text of [mailText(m.subject), mailText(m.body)]) {
       if (!gebucht.test(text)) continue;
-      for (const re of muster) { const t = re.exec(text); if (t) { const b = betragFrei(t[1]!); if (b > 0) return { anbieter: 'anthropic', guthaben: b, zeit: m.date, mailId: m.id }; } }
+      for (const re of muster) { const t = re.exec(text); if (t) { const b = betragFrei(t[1]!); if (b > 0 && b <= MAX_LADUNG_USD) return { anbieter: 'anthropic', guthaben: b, zeit: m.date, mailId: m.id }; } }
     }
     return undefined;
   }
-  if (/receipt from anthropic/i.test(m.subject) && (von.includes('stripe.com') || von.includes('anthropic.com'))) {
+  if (/receipt from anthropic/i.test(m.subject) && (vonDomain(von, 'stripe.com') || istAnthropic(von))) {
     // nur Einmal-Guthaben; Abo-Rechnungen (Max plan, Team …) sind keine API-Ladung
     const t = /one-time credit purchase[^\n$€]*?\$\s?([\d.,]+)/i.exec(m.body.replace(/\s+/g, ' '));
     if (!t) return undefined;
