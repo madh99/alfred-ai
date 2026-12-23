@@ -52,6 +52,9 @@ export function stufe(prozent: number): 'kritisch' | 'warnung' | undefined {
 
 const groesse = (b: Belegung): string => b.belegt && b.groesse ? ` (${b.belegt} von ${b.groesse})` : '';
 
+/** v2012 — Titel mit aktuellem Wert (Realfall 23.12.: „authProxy / 93 %“ bei 86 %, „pve2 /backup/store 87 %“ bei 98 %); der Anfang bleibt fest */
+export const speicherTitel = (b: Belegung): string => `${speicherTitelAnfang(b.host, b.mount)}${b.prozent} % belegt${groesse(b)}`;
+
 /** Alert-Text wie die übrigen Monitor-Alerts (source „speicher“) */
 export function speicherMeldung(b: Belegung): string {
   return `${b.host} ${b.mount} ${b.prozent} % belegt${groesse(b)}${stufe(b.prozent) === 'kritisch' ? ' — kritisch' : ''}`;
@@ -75,7 +78,7 @@ export interface SpeicherAbgleich {
   /** neu anlegen */
   neu: Array<{ b: Belegung; titel: string; schwere: 'critical' | 'medium'; text: string }>;
   /** offenen Incident fortschreiben (Wert geändert oder Stufe gestiegen) */
-  fortschreiben: Array<{ id: string; b: Belegung; text: string; hochgestuft: boolean }>;
+  fortschreiben: Array<{ id: string; b: Belegung; titel: string; text: string; hochgestuft: boolean }>;
   /** offenen Incident erledigen (Wert unter SPEICHER_ERLEDIGT) */
   erledigen: Array<{ id: string; text: string }>;
 }
@@ -96,8 +99,8 @@ export function speicherAbgleich(belegungen: Belegung[], offen: SpeicherIncident
     const s = stufe(b.prozent);
     if (s) {
       const text = `${speicherMeldung(b)}\n\n${bereinigungsVorschlag(b)}`;
-      if (!inc) out.neu.push({ b, titel: `${speicherTitelAnfang(b.host, b.mount)}${b.prozent} % belegt${groesse(b)}`, schwere: s === 'kritisch' ? 'critical' : 'medium', text });
-      else if (letzte.get(key) !== b.prozent) out.fortschreiben.push({ id: inc.id, b, text: speicherMeldung(b), hochgestuft: s === 'kritisch' && (letzte.get(key) ?? 0) < SPEICHER_KRITISCH });
+      if (!inc) out.neu.push({ b, titel: speicherTitel(b), schwere: s === 'kritisch' ? 'critical' : 'medium', text });
+      else if (letzte.get(key) !== b.prozent) out.fortschreiben.push({ id: inc.id, b, titel: speicherTitel(b), text: speicherMeldung(b), hochgestuft: s === 'kritisch' && (letzte.get(key) ?? 0) < SPEICHER_KRITISCH });
     } else if (inc && b.prozent < SPEICHER_ERLEDIGT) {
       out.erledigen.push({ id: inc.id, text: `${b.host} ${b.mount} wieder bei ${b.prozent} % — erledigt (unter ${SPEICHER_ERLEDIGT} %).` });
     }

@@ -41,9 +41,12 @@ export function ramMeldung(b: RamBelegung): string {
   return `${b.host} RAM ${b.prozent} % belegt (${gib(b.belegt)} von ${gib(b.gesamt)}, im Gast gemessen, ohne Dateicache)${ramStufe(b.prozent) === 'kritisch' ? ' — kritisch' : ''}`;
 }
 
+/** v2012 — Titel mit aktuellem Wert, fester Anfang */
+export const ramTitel = (b: RamBelegung): string => `${ramTitelAnfang(b.host)}RAM ${b.prozent} % belegt`;
+
 export interface RamAbgleich {
   neu: Array<{ b: RamBelegung; titel: string; schwere: 'critical' | 'medium'; text: string }>;
-  fortschreiben: Array<{ id: string; b: RamBelegung; text: string; hochgestuft: boolean }>;
+  fortschreiben: Array<{ id: string; b: RamBelegung; titel: string; text: string; hochgestuft: boolean }>;
   erledigen: Array<{ id: string; text: string }>;
 }
 
@@ -59,10 +62,10 @@ export function ramAbgleich(belegungen: RamBelegung[], offen: Array<{ id: string
     const s = ramStufe(b.prozent);
     if (s) {
       if (!inc) {
-        out.neu.push({ b, titel: `${ramTitelAnfang(b.host)}RAM ${b.prozent} % belegt`, schwere: s === 'kritisch' ? 'critical' : 'medium',
+        out.neu.push({ b, titel: ramTitel(b), schwere: s === 'kritisch' ? 'critical' : 'medium',
           text: `${ramMeldung(b)}\n\nZuerst lesend ermitteln, welche Prozesse oder Container den Speicher belegen; danach begrenzen oder RAM der VM erhöhen (eigener Change).` });
       } else if (letzte.get(key) !== b.prozent) {
-        out.fortschreiben.push({ id: inc.id, b, text: ramMeldung(b), hochgestuft: s === 'kritisch' && (letzte.get(key) ?? 0) < RAM_KRITISCH });
+        out.fortschreiben.push({ id: inc.id, b, titel: ramTitel(b), text: ramMeldung(b), hochgestuft: s === 'kritisch' && (letzte.get(key) ?? 0) < RAM_KRITISCH });
       }
     } else if (inc && b.prozent < RAM_ERLEDIGT) {
       out.erledigen.push({ id: inc.id, text: `${b.host} RAM wieder bei ${b.prozent} % — erledigt (unter ${RAM_ERLEDIGT} %).` });

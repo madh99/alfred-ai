@@ -443,7 +443,42 @@ export const DIENST_START = /\b(docker(\s+compose)?(\s+-\S+(\s+\S+)?)*\s+(start|
  * zur Laufzeit: nie-Befehle, mehrzeilige Befehle und Geheimnis-Pfade (außer reinen Metadaten) bleiben abgewiesen.
  */
 // Am Anfang eines Befehls (auch nach ;, &&, ||, |, sudo): Werkzeuge, die schreiben, löschen, Dienste steuern oder Pakete ändern; dazu Umleitungen
-const VERAENDERND = /(^|[;&|]\s*|\bsudo\s+(-\S+\s+)*)(rm|rmdir|mv|cp|tee|touch|truncate|mkdir|ln|install|chmod|chown|chgrp|dd|kill|pkill|killall|reboot|shutdown|halt|poweroff|useradd|userdel|usermod|passwd|apt|apt-get|dnf|yum|pip|npm|systemctl\s+(?!(status|is-active|is-enabled|is-failed|show|cat|list-\S+)\b)\S+|service|docker\s+(?!(ps|logs|inspect|images|image\s+(ls|inspect)|network\s+(ls|inspect)|volume\s+(ls|inspect)|version|info|stats|top|port|compose\s+(ls|ps|version|images))\b)\S+|sed\s+(-\S+\s+)*-i|crontab|mount|umount|psql|mysql|redis-cli)\b|>\s*[^&]|>>/;
+const VERAENDERND = /(^|[;&|]\s*|\bsudo\s+(-\S+\s+)*)(rm|rmdir|mv|cp|tee|touch|truncate|mkdir|ln|install|chmod|chown|chgrp|dd|kill|pkill|killall|reboot|shutdown|halt|poweroff|useradd|userdel|usermod|passwd|apt|apt-get|dnf|yum|pip|npm|systemctl\s+(?!(status|is-active|is-enabled|is-failed|show|cat|list-\S+)\b)\S+|service|docker\s+(?!(ps|logs|inspect|images|image\s+(ls|inspect)|network\s+(ls|inspect)|volume\s+(ls|inspect)|version|info|stats|top|port|compose\s+(ls|ps|version|images))\b)\S+|sed\s+(-\S+\s+)*-i|crontab|mount|umount|psql|mysql|redis-cli)\b/;
+/**
+ * v2012 — Realfall 23.12. (e22ddf28, Portainer): die Platzprüfung „python3 -c '… sys.exit(0 if frei >= bedarf else 1)'“ wurde dreimal als
+ * „verändert etwas“ abgewiesen, weil jedes „>“ als Umleitung galt — auch der Vergleich in Anführungszeichen. Eine Umleitung ist nur ein
+ * „>“ AUSSERHALB von Anführungszeichen, das weder auf /dev/null noch auf einen Dateideskriptor (2>&1) zeigt. Wo der Text in
+ * Anführungszeichen selbst Shell ist (sh -c, eval, xargs, $(…) in "…") oder awk hineinschreibt (print > "datei"), zählt er mit;
+ * unausgeglichene Anführungszeichen → jedes „>“ zählt (fail-closed). Zur Laufzeit ist das Dateisystem im Lese-Käfig ohnehin schreibgeschützt.
+ */
+const SHELL_IM_TEXT = /\b(sh|bash|dash|zsh|ksh|ash)\b[^;&|]*\s-[a-zA-Z]*c\b|\beval\b|\bxargs\b/;
+const HARMLOSES_ZIEL = /^>{1,2}\s*(&\s*(\d+|-)|\/dev\/null)(?=$|[\s;&|)<>"'`])/;
+export function schreibUmleitung(befehl: string): string | undefined {
+  const jede = (t: string): string | undefined => {
+    for (let i = t.indexOf('>'); i >= 0; i = t.indexOf('>', i + 1)) {
+      if (HARMLOSES_ZIEL.test(t.slice(i))) { if (t[i + 1] === '>') i++; continue; }
+      return t.slice(i, i + 40);
+    }
+    return undefined;
+  };
+  if (SHELL_IM_TEXT.test(befehl)) return jede(befehl);
+  const awk = /\b[gmn]?awk\b/.test(befehl);
+  let offen = ''; // Text außerhalb von Anführungszeichen, quotierte Stücke durch Q ersetzt
+  for (let i = 0; i < befehl.length; i++) {
+    const c = befehl[i]!;
+    if (c === '\\') { offen += 'Q'; i++; continue; }
+    if (c !== "'" && c !== '"') { offen += c; continue; }
+    let z = i + 1;
+    while (z < befehl.length && befehl[z] !== c) z += c === '"' && befehl[z] === '\\' ? 2 : 1;
+    if (z >= befehl.length) return jede(befehl);
+    const inhalt = befehl.slice(i + 1, z);
+    if (c === '"' && /\$\(|`/.test(inhalt)) { const u = jede(inhalt); if (u) return u; }
+    if (awk && /\bprintf?\b[^;}]*>/.test(inhalt)) return inhalt.slice(inhalt.search(/\bprintf?\b[^;}]*>/)).slice(0, 40);
+    // Ziel in Anführungszeichen (> "/tmp/x") bleibt eine Umleitung; "/dev/null" bleibt harmlos
+    offen += inhalt === '/dev/null' ? '/dev/null' : 'Q'; i = z;
+  }
+  return jede(offen);
+}
 /**
  * v1782 — Realfall 09.11. (I8c C fec4e344 Schritt 5): „powershell -NoProfile -Command "if(@(Get-ADReplicationFailure …)…"“ bestand die
  * Planprüfung (sie kannte nur Linux-Regeln) und wartete 30 min im Windows-Lese-Käfig, der den Befehl nie annehmen kann. Prüfbefehle
@@ -563,7 +598,11 @@ export function pruefbefehlFehler(befehl: string): string | undefined {
   if (k === 'nie') return 'ist nie erlaubt';
   if (k === 'lesen' || nurMetadaten(befehl)) return undefined;
   if (/[\r\n]/.test(befehl.trim())) return 'ist mehrzeilig — Prüfbefehle einzeilig';
-  if (VERAENDERND.test(ohneSuchmuster(befehl))) return 'ist kein reiner Lesebefehl (verändert etwas)';
+  const ohneMuster = ohneSuchmuster(befehl);
+  const v = VERAENDERND.exec(ohneMuster);
+  if (v) return `ist kein reiner Lesebefehl (verändert etwas): „${v[0].replace(/^[;&|\s]+/, '').trim()}“`;
+  const u = schreibUmleitung(ohneMuster);
+  if (u) return `ist kein reiner Lesebefehl (verändert etwas): Umleitung in eine Datei „${u}“ — erlaubt sind 2>/dev/null und 2>&1; Vergleiche mit > nur in Anführungszeichen (python3 -c '…') oder mit test -gt`;
   const g = geheimnisGrund(befehl);
   if (g) return `berührt ${g} — als Prüfung nicht zulässig`;
   return kaefigGrenze(befehl); // läuft im Lese-Käfig
@@ -577,12 +616,14 @@ const lesebefehle = (p: Record<string, unknown> | undefined): string[] => [p?.be
  * bestehen kann — /dev/disk/by-id unsichtbar, zpool/zfs ohne /dev/zfs, proxmox-backup-manager/pvesm über den Dienst-Socket
  * („Address family not supported“). Gilt nur für Befehle, die NICHT auf der Leseliste stehen (die laufen als root).
  */
+/** v2012 — Docker als Aufruf oder Socket, nicht als Verzeichnis (/var/lib/docker, /etc/docker/daemon.json): dessen Platz und Dateien sind im Käfig lesbar */
+const DOCKER_AUFRUF = /(?<![\w/.-])docker\b(?!\/)|bin\/docker\b|docker\.sock\b/;
 export function kaefigGrenze(roh: string): string | undefined {
   if (befehlsklasse(roh) === 'lesen' || nurMetadaten(roh)) return undefined;
   const befehl = ohneSuchmuster(roh); // v2001 — grep-Suchtexte sind Daten
   // v1755 — auch für lesende Schritte (Realfall 02.11. 89f3cc36 Schritt 2: systemctl in Python im Käfig). v1678 — Review 26.10. (Matrix F3/I13/J27, J8): im Lese-Käfig gibt es kein Netz, keine Unix-Sockets und kein D-Bus — Netzproben per
   // python-socket/curl/wget und systemctl außer status/is-active/is-failed scheitern dort immer
-  if (/\b(socket|urllib|requests|http\.client|ssl\.|wget|openssl\s+s_client|telnet)\b|\bcurl\b|\bnc\b|\bdocker\b|\bsystemctl\b/.test(befehl)) return 'läuft im Lese-Käfig ohne Netz, Docker-Socket und D-Bus und kann so nie bestehen — Netzprobe mit „nc -z -w 5 <host> <port>“ oder „curl … http://localhost…“ (Leseliste), Dienste mit „systemctl is-active <dienst>“, Container mit „docker ps …“/„docker inspect --format …“; alles andere als eigenen ausfuehren-Schritt mit Marker-Ausgabe';
+  if (/\b(socket|urllib|requests|http\.client|ssl\.|wget|openssl\s+s_client|telnet)\b|\bcurl\b|\bnc\b|\bsystemctl\b/.test(befehl) || DOCKER_AUFRUF.test(befehl)) return 'läuft im Lese-Käfig ohne Netz, Docker-Socket und D-Bus und kann so nie bestehen — Netzprobe mit „nc -z -w 5 <host> <port>“ oder „curl … http://localhost…“ (Leseliste), Dienste mit „systemctl is-active <dienst>“, Container mit „docker ps …“/„docker inspect --format …“; alles andere als eigenen ausfuehren-Schritt mit Marker-Ausgabe';
   // Realfall 28.11. (22b399c8 Schritt 6): „timedatectl show … | grep -x yes“ → „Failed to connect to bus“ — die *ctl-Werkzeuge von systemd
   // sprechen D-Bus; die Aktion war erfolgreich, die Prüfung scheiterte und der Rückweg nahm die funktionierende Lösung wieder zurück
   if (/\b(timedatectl|hostnamectl|loginctl|busctl|resolvectl|networkctl|localectl)\b/.test(befehl)) return 'braucht D-Bus — im Lese-Käfig gesperrt; stattdessen den Zustand aus Dateien lesen (Zeit synchron: „ls /run/systemd/timesync/synchronized“, Rechnername: „cat /etc/hostname“) oder die Abfrage in den ausfuehren-Schritt legen und dort mit Marker-Ausgabe prüfen';

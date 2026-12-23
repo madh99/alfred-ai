@@ -3999,7 +3999,7 @@ export class Alfred {
             this.logger.info({ incidentId: inc.id, host: n.b.host, mount: n.b.mount, prozent: n.b.prozent }, 'v2002 Speicher-Incident angelegt');
           }
           for (const f of ab.fortschreiben) {
-            await itsmRepo.updateIncident(userId, f.id, { symptoms: f.text, ...(f.hochgestuft ? { severity: 'critical' as const } : {}) });
+            await itsmRepo.updateIncident(userId, f.id, { title: f.titel, symptoms: f.text, ...(f.hochgestuft ? { severity: 'critical' as const } : {}) });
           }
           for (const e of ab.erledigen) {
             await itsmRepo.updateIncident(userId, e.id, { status: 'resolved', resolution: `🔄 ${e.text}` });
@@ -4032,7 +4032,7 @@ export class Alfred {
             this.logger.info({ incidentId: inc.id, host: n.b.host, prozent: n.b.prozent }, 'v2011 RAM-Incident angelegt');
           }
           for (const f of ab.fortschreiben) {
-            await itsmRepo.updateIncident(userId, f.id, { symptoms: f.text, ...(f.hochgestuft ? { severity: 'critical' as const } : {}) });
+            await itsmRepo.updateIncident(userId, f.id, { title: f.titel, symptoms: f.text, ...(f.hochgestuft ? { severity: 'critical' as const } : {}) });
           }
           for (const e of ab.erledigen) {
             await itsmRepo.updateIncident(userId, e.id, { status: 'resolved', resolution: `🔄 ${e.text}` });

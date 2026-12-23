@@ -33,7 +33,9 @@ describe('v2011 Arbeitsspeicher aus dem Gast', () => {
     const offen = [{ id: 'i1', title: neu.titel }];
     const letzte = new Map([['docker-ops-01', 92]]);
     expect(ramAbgleich([host(92)], offen, letzte)).toEqual({ neu: [], fortschreiben: [], erledigen: [] });
-    expect(ramAbgleich([host(98)], offen, letzte).fortschreiben[0]!.hochgestuft).toBe(true);
+    const hoch = ramAbgleich([host(98)], offen, letzte).fortschreiben[0]!;
+    expect(hoch.hochgestuft).toBe(true);
+    expect(hoch.titel).toMatch(/RAM 98 % belegt$/);
     expect(ramAbgleich([host(87)], offen, letzte)).toEqual({ neu: [], fortschreiben: [], erledigen: [] });
     expect(ramAbgleich([host(84)], offen, letzte).erledigen.map(e => e.id)).toEqual(['i1']);
     expect(ramAbgleich([], offen, letzte).erledigen).toEqual([]);

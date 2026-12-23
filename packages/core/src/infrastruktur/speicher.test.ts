@@ -46,6 +46,7 @@ describe('v2002 Speicher je Host und Dateisystem', () => {
     expect(speicherAbgleich([AUTHPROXY], offen, letzte).fortschreiben).toEqual([]); // gleicher Wert → kein Eintrag
     const hoch = speicherAbgleich([{ ...AUTHPROXY, prozent: 96 }], offen, letzte).fortschreiben[0]!;
     expect(hoch.hochgestuft).toBe(true);
+    expect(hoch.titel).toMatch(/^speicher: authProxy \/ 96 % belegt/); // v2012 — Titel nennt den aktuellen Wert
     expect(speicherAbgleich([{ ...AUTHPROXY, prozent: 82 }], offen, letzte)).toEqual({ neu: [], fortschreiben: [], erledigen: [] });
     expect(speicherAbgleich([{ ...AUTHPROXY, prozent: 79 }], offen, letzte).erledigen).toEqual([{ id: 'i1', text: 'authProxy / wieder bei 79 % — erledigt (unter 80 %).' }]);
     // Host ohne aktuellen Bestand → keine Aussage, nichts erledigt

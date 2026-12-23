@@ -1058,3 +1058,30 @@ describe('v2006 befehlNurLesend (Rückweg ohne Wirkung)', () => {
       expect(befehlNurLesend(b), b).toBe(false);
   });
 });
+
+// v2012 — Realfall 23.12. (e22ddf28): Platzprüfung mit Vergleich „>=“ galt als Umleitung; der Auslöser wurde nicht genannt
+describe('v2012 Umleitung nur außerhalb von Anführungszeichen', () => {
+  it('Vergleiche in Python/awk/test und harmlose Umleitungen sind zulässig', async () => {
+    const { pruefbefehlFehler } = await import('./change-schritte.js');
+    for (const ok of [
+      `python3 -c 'import os,sys; s=os.statvfs("/"); frei=s.f_bavail*s.f_frsize; print("PLATZ_OK",frei) if frei >= 1500000000 else sys.exit("PLATZ_FEHLT")'`,
+      `python3 -c "import os; s=os.statvfs('/'); assert s.f_bavail*s.f_frsize > 1500000000; print('PLATZ_OK')"`,
+      `df -Pk / | awk 'NR==2 && $4 > 1500000 {print "PLATZ_OK"}'`,
+      'du -sb /var/lib/docker/volumes/x/_data 2>/dev/null', 'du -sb /srv 2>&1', 'du -sb /srv >/dev/null 2>&1', 'echo "a\\" > /etc/y"',
+      `python3 -c 'import os; s=os.statvfs("/var/lib/docker"); assert s.f_bavail*s.f_frsize >= 1500000000; print("PLATZ_OK")'`]) {
+      expect(pruefbefehlFehler(ok), ok).toBeUndefined();
+    }
+  });
+  it('echte Umleitungen bleiben in allen Schreibformen abgewiesen und werden benannt', async () => {
+    const { pruefbefehlFehler, schreibUmleitung } = await import('./change-schritte.js');
+    for (const nein of ['echo x > /etc/y', 'echo x >> /etc/y', 'echo x >/etc/y', 'echo x >| /etc/y', 'echo x &> /etc/y', 'echo x >& /etc/y', 'echo x > "/etc/y"', "echo x > '/etc/y'",
+      'du -s /srv 2>/tmp/f', 'echo x > /dev/nullx', 'echo x >/dev/null >/etc/y', `sh -c 'echo x > /etc/y'`, `bash -lc "echo x > /etc/y"`, `eval 'echo x > /etc/y'`,
+      `echo "$(echo x > /etc/y)"`, 'echo "`echo x > /etc/y`"', `awk '{print $1 > "/etc/y"}' /etc/hosts`, `echo 'a > /etc/y`]) {
+      expect(schreibUmleitung(nein), nein).toBeDefined();
+      expect(pruefbefehlFehler(nein), nein).toBeDefined();
+    }
+    for (const d of ['/usr/bin/docker top x | head', `python3 -c 'import subprocess; subprocess.run(["docker","ps"])'`, 'ls -l /run/docker.sock | wc -c | xargs echo']) expect(pruefbefehlFehler(d), d).toMatch(/Docker-Socket/);
+    expect(pruefbefehlFehler('head -n1 /etc/hosts > /etc/y')).toMatch(/Umleitung in eine Datei „> \/etc\/y“/);
+    expect(pruefbefehlFehler('head -n1 /etc/hosts | tee /etc/y')).toMatch(/verändert etwas\): „tee“/);
+  });
+});

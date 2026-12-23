@@ -5,6 +5,13 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Platzprüfungen in Changes und veraltete Werte in Incident-Titeln (v2012)
+
+- **Vergleiche gelten nicht mehr als Umleitung:** Die Planprüfung hielt jedes „>“ für das Schreiben in eine Datei, auch `frei >= bedarf` in einem Python- oder awk-Einzeiler. Realfall 23.12. (e22ddf28, Portainer): Eine Platzprüfung, die bei zu wenig Platz anhält, ließ sich nicht speichern. Es zählen nur noch Umleitungen außerhalb von Anführungszeichen; `2>/dev/null` und `2>&1` sind erlaubt. Text für `sh -c`, `eval`, `xargs` und `$(…)` wird weiterhin vollständig geprüft.
+- **Docker-Verzeichnisse sind kein Docker-Aufruf:** Prüfbefehle auf Pfade wie `/var/lib/docker` wurden als Zugriff auf den Docker-Socket abgewiesen.
+- **Ablehnungen nennen den Auslöser:** Statt nur „verändert etwas“ steht das betroffene Werkzeug oder die Umleitung in der Meldung.
+- **Incident-Titel zeigen den aktuellen Wert:** Speicher- und RAM-Incidents behielten den Prozentwert vom Tag der Anlage (authProxy „93 %“ bei 86 %, pve2 „87 %“ bei 98 %).
+
 ### Fixed — Arbeitsspeicher-Fehlalarme und Incidents, die nie zugingen (v2011)
 
 - **RAM wird im Gast gemessen statt in Proxmox:** Bei QEMU-VMs kennt Proxmox nur den vom Host zugeteilten Speicher, der Dateicache des Gasts zählt dort als belegt. Realfall 23.12.: docker-host 98,7 % (im Gast 22 %), dc01 95,1 % (40 %), authProxy 92,4 % (22 %). Der Monitor wertet diesen Wert nur noch bei Containern aus. Für Hosts mit Fernzugriff zählt die Messung der Bestandsaufnahme (Warnung ab 90 %, kritisch ab 97 %, erledigt unter 85 %), für den eigenen Host der aktuelle Wert. VMs ohne Fernzugriff bekommen keine RAM-Aussage mehr.
