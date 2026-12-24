@@ -400,7 +400,7 @@ export class OpenAIProvider extends LLMProvider {
     id?: string; status?: string;
     incomplete_details?: { reason?: string } | null;
     output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }>; call_id?: string; name?: string; arguments?: string }>;
-    usage?: { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number } };
+    usage?: { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } };
   }): LLMResponse {
     let content = '';
     const toolCalls: ToolCall[] = [];
@@ -421,6 +421,7 @@ export class OpenAIProvider extends LLMProvider {
         inputTokens: r.usage?.input_tokens ?? 0,
         outputTokens: r.usage?.output_tokens ?? 0,
         cacheReadTokens: r.usage?.input_tokens_details?.cached_tokens ?? 0,
+        ...(r.usage?.input_tokens_details?.cache_write_tokens ? { cacheCreationTokens: r.usage.input_tokens_details.cache_write_tokens } : {}), // v2029
       },
       // v1650 — abgeschnitten geht vor tool_use: ein Werkzeugaufruf am Limit hat unvollständige Argumente
       stopReason: r.status === 'incomplete' && r.incomplete_details?.reason === 'max_output_tokens' ? 'max_tokens'

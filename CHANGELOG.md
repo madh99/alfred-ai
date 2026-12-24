@@ -5,6 +5,14 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — Weniger verschenkte Eingabekosten, sicherere Changes (v2029)
+
+- **Wiederholungen bleiben im Zwischenspeicher:** Endet eine Antwort am Ausgabelimit, geht jetzt dieselbe Anfrage mit größerem Limit hinaus. Vorher fehlten Gesprächsschlüssel und Antwortkette: Der ganze Prompt wurde neu berechnet, und ab GPT-6.2 kostete der Systemtext danach in jeder Folgerunde den vollen Preis (Messung 14.–24.12.: rund 15 $).
+- **Werkzeugliste bleibt stabil:** Die Reihenfolge je Gespräch übersteht einen Neustart. Muss eine Liste wachsen, die schon mindestens ein Drittel aller zulässigen Werkzeuge enthält, kommen alle übrigen in einem Zug dazu statt einzeln; jede Erweiterung verwarf bisher den Zwischenspeicher.
+- **Kostenrechnung berichtigt:** Geschriebene Cache-Tokens von OpenAI werden erfasst und mit dem 1,25-Fachen gerechnet. Bei Anthropic wurde der frische Eingabeanteil zu niedrig angesetzt, sobald aus dem Cache gelesen wurde; die angezeigten Kosten steigen dadurch etwas, die Rechnung des Anbieters nicht.
+- **Frist für Owner-Schritte:** Ein bewusst gesetztes `zeitlimitS` gilt jetzt auch bei Owner-Schritten: Die Frage nennt die Uhrzeit, nach Ablauf hält der Change an oder nimmt seine Änderungen zurück, je nach Plan und auch nach einem Neustart. Der Standardwert (600 s) bedeutet weiterhin „wartet ohne Frist“. Eine Antwort, die noch während der Zustellung der Frage kommt, setzt den Change jetzt zuverlässig fort.
+- **Planprüfung lehnt drei Fallen ab:** `ssh` ohne `-n` in Skripten, die von der Standardeingabe gelesen werden, sowie in `while read`-Schleifen (Realfall 09d0d993: Rest des Skripts verschluckt, trotzdem Exit 0); Direktstart von Dateien unter `/run` (noexec); Rückwege ohne Wirkung wie `echo`, `true` oder `exit 0`. Gegen 412 gespeicherte Pläne mit 1.645 Befehlen geprüft.
+
 ### Changed — Stufe ultra nur nach Zustimmung (v2028)
 
 - **Kein automatischer Wechsel mehr:** Nach zwei abgelehnten Planentwürfen, einem Einwand oder bei der Korrektur eines angehaltenen Changes nennt Alfred unter der Antwort einmal den Grund und die Kosten der letzten Läufe. Erst „ultra ja“ schaltet um, „ohne ultra“ beendet die Stufe; sonst geht es mit dem normalen Modell weiter. Realfall 23./24.12.: Drei automatische Läufe kosteten zusammen 62 $.

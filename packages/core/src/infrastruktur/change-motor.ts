@@ -14,7 +14,7 @@ import { leseDocker, LINUX_BEFEHLE } from './sammler.js';
 import { unaufgeloesterVerweis, vorgaengerWertMangel, datenWerte, geheimNamen, kuerzeDaten, laufBericht, loeseAuf, merkeVerlauf, restWirkung, rueckwegSchritte, rueckwegUnabhaengig, genannteVms, laufendeAus, geplantAus, startGefahr, textErfuellt, wirkt, MAX_AUSGABE, type ChangeLauf, type LaufVm, type SchrittErgebnis } from './change-lauf.js';
 import { ohneGeheimnisse } from './tresor.js';
 import { randomBytes } from 'node:crypto';
-import { aktionsArt, ZEITLIMIT_STANDARD_S, type ChangeSchritt, type Pruefung } from './change-schritte.js';
+import { aktionsArt, ZEITLIMIT_STANDARD_S, ownerFristS, type ChangeSchritt, type Pruefung } from './change-schritte.js';
 
 export interface MotorDeps {
   owner: () => string | undefined;
@@ -250,6 +250,7 @@ export class ChangeMotor {
       // Owner hat im Web/Chat abgebrochen, während der Change angehalten war → Bericht nachtragen
       if (c.status === 'cancelled' && l && l.phase !== 'fertig') { await this.beende(o, c, l, 'cancelled', 'vom Owner abgebrochen'); continue; }
       if (c.status === 'in_progress' && l && (l.phase === 'laeuft' || l.phase === 'rueckweg')) { await this.nachNeustart(o, c, l); continue; }
+      if (c.status === 'in_progress' && l?.phase === 'wartet_owner' && l.frage?.frist && Date.parse(l.frage.frist) <= this.jetzt() && await this.ownerFristPruefen(o, c.id)) continue; // v2029
       // v1661 — korrigierter angehaltener Change: nach der Freigabe des neuen Plans am Haltepunkt weiter
       if (c.status === 'in_progress' && l?.phase === 'angehalten' && l.korrektur && c.freigabeFingerabdruck && c.freigabeFingerabdruck === c.fingerabdruck) {
         this.log('I4 Korrigierter Change läuft weiter', { id: c.id, abSchritt: l.korrektur.abSchritt });
@@ -815,12 +816,46 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
   private async frageOwner(o: string, c: CmdbChangeRequest, lauf: ChangeLauf, s: ChangeSchritt): Promise<void> {
     const nonce = randomUUID();
     lauf.phase = 'wartet_owner';
-    lauf.frage = { art: 'owner_schritt', hash: hash(nonce), schritt: s.nr, bis: new Date(this.jetzt() + FRAGE_GUELTIG_MS).toISOString() };
+    // v2029 — Realfall 15.12. (30bd670c Schritt 7): das Zeitlimit eines Owner-Schritts galt nie. Der Standardwert (600 s) heißt „keine Frist“:
+    // er steht in jedem Schritt, und ein Rückweg nach zehn Minuten ohne Antwort wäre nie gemeint gewesen.
+    const fristS = ownerFristS(s);
+    const danach = s.beiFehler === 'rueckweg' ? 'nimmt der Change seine Änderungen zurück' : 'hält der Change an';
+    const frist = fristS ? new Date(this.jetzt() + fristS * 1000) : undefined;
+    const fristText = frist ? `\n⏳ Frist: bis ${frist.toLocaleTimeString('de-AT', { timeZone: 'Europe/Vienna', hour: '2-digit', minute: '2-digit', second: '2-digit' })} Uhr — danach ${danach}.` : '';
+    lauf.frage = { art: 'owner_schritt', hash: hash(nonce), schritt: s.nr, bis: new Date(this.jetzt() + FRAGE_GUELTIG_MS).toISOString(), ...(frist ? { frist: frist.toISOString() } : {}) };
     await this.d.itsm.motorSetze(o, c.id, { lauf });
     await this.d.fragenAufraeumen?.().catch(() => undefined); // v1688 — frühere Fragen dieses Changes (andere Nonce) verschwinden
-    const ok = await this.d.frage?.(`🧑‍🔧 Change ${c.title} (${c.id.slice(0, 8)}), Schritt ${s.nr}: ${s.titel}\n${s.frage}\n\nErledigt? Nach deinem Ja geht es weiter.`, { action: 'owner_schritt_erledigt', change: c.id, schritt: s.nr, freigabe: nonce }).catch(() => false);
+    const ok = await this.d.frage?.(`🧑‍🔧 Change ${c.title} (${c.id.slice(0, 8)}), Schritt ${s.nr}: ${s.titel}\n${s.frage}${fristText}\n\nErledigt? Nach deinem Ja geht es weiter.`, { action: 'owner_schritt_erledigt', change: c.id, schritt: s.nr, freigabe: nonce }).catch(() => false);
     this.log('I4 wartet auf Owner-Schritt', { id: c.id, nr: s.nr, frage: ok });
-    await this.d.melde?.(`🧑‍🔧 Change ${c.title}: Schritt ${s.nr} braucht dich — ${s.frage}`, true);
+    await this.d.melde?.(`🧑‍🔧 Change ${c.title}: Schritt ${s.nr} braucht dich — ${s.frage}${fristText}`, true);
+    if (fristS) (setTimeout(() => { void this.ownerFristPruefen(o, c.id).catch(err => this.log('I4 Motorfehler', { id: c.id, fehler: (err as Error).message })); }, fristS * 1000 + 500) as { unref?: () => void }).unref?.();
+  }
+
+  /** v2029 — Antwort des Owners bzw. Fristablauf in Arbeit: schließen einander aus */
+  private readonly antwortet = new Set<string>();
+  private readonly fristLaeuft = new Set<string>();
+  /**
+   * v2029 — Frist eines Owner-Schritts abgelaufen: beiFehler des freigegebenen Plans gilt (rueckweg oder anhalten; „weiter“ hält an, eine
+   * unbeantwortete Frage ist keine Zustimmung). Ausgelöst vom Zeitgeber und, nach einem Neustart, vom Takt des Motors.
+   */
+  private async ownerFristPruefen(o: string, id: string): Promise<boolean> {
+    // synchron belegen (vor dem ersten await): Antwort und Fristablauf schließen sich aus, wer zuerst da ist, gilt
+    if (this.belegt(id) || this.antwortet.has(id)) return false;
+    this.laufend.add(id); this.fristLaeuft.add(id);
+    try {
+      const c = await this.d.itsm.hole(o, id);
+      const l = c?.lauf as ChangeLauf | undefined;
+      if (!c || c.status !== 'in_progress' || l?.phase !== 'wartet_owner' || !l.frage?.frist || Date.parse(l.frage.frist) > this.jetzt()) return false;
+      const s = ((c.schritte ?? []) as ChangeSchritt[]).find(x => x.nr === l.frage!.schritt);
+      if (!s) return false;
+      delete l.frage; // gespeichert mit der neuen Phase in rueckweg/halte — ein Absturz dazwischen lässt Frage und Frist stehen
+      const grund = `Schritt ${s.nr} „${s.titel}“: keine Antwort innerhalb der Frist von ${s.zeitlimitS} s`;
+      this.log('v2029 Frist des Owner-Schritts abgelaufen', { id, nr: s.nr, beiFehler: s.beiFehler });
+      if (s.beiFehler === 'rueckweg') await this.rueckweg(o, c, l, grund);
+      else await this.halte(o, c, l, grund);
+    } finally { this.laufend.delete(id); this.fristLaeuft.delete(id); }
+    await this.d.fragenAufraeumen?.().catch(() => undefined);
+    return true;
   }
 
   /** Antwort auf eine Owner-Frage prüfen und verbrauchen (Hash, Gültigkeit, Art, Schritt). */
@@ -838,12 +873,19 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
 
   /** Owner-Ja zu einem Owner-Schritt → Schritt erledigt, weiter. */
   async ownerSchrittErledigt(o: string, id: string, schritt: number, nonce: unknown): Promise<string> {
+    if (this.fristLaeuft.has(id)) return 'Die Frist für diesen Schritt ist gerade abgelaufen — deine Antwort wurde nicht übernommen.'; // v2029
+    this.antwortet.add(id);
+    try { return await this.ownerAntwortUebernehmen(o, id, schritt, nonce); } finally { this.antwortet.delete(id); }
+  }
+  private async ownerAntwortUebernehmen(o: string, id: string, schritt: number, nonce: unknown): Promise<string> {
     const v = await this.verbrauche(o, id, 'owner_schritt', nonce, schritt);
     if (typeof v === 'string') return v;
     v.lauf.ergebnisse = [...v.lauf.ergebnisse.filter(e => e.nr !== schritt), { nr: schritt, ok: true, start: this.iso(), ende: this.iso(), ausgabe: 'vom Owner bestätigt' }];
     v.lauf.schritt = schritt + 1; v.lauf.phase = 'laeuft';
     await this.d.itsm.motorSetze(o, v.c.id, { lauf: v.lauf });
-    void this.weiter(o, v.c, v.lauf).catch(err => this.log('I4 Motorfehler', { id, fehler: (err as Error).message }));
+    // v2029 — Antwort noch während die Frage zugestellt wird: der alte Durchlauf belegt den Change noch kurz; danach weiter statt still liegen bleiben
+    const weiter = async (): Promise<void> => { for (let i = 0; this.belegt(id) && i < 600; i++) await new Promise(r => setTimeout(r, 100)); await this.weiter(o, v.c, v.lauf); };
+    void weiter().catch(err => this.log('I4 Motorfehler', { id, fehler: (err as Error).message }));
     return `Schritt ${schritt} als erledigt vermerkt — der Change läuft weiter.`;
   }
 

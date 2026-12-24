@@ -149,6 +149,8 @@ export interface LLMUsage {
   outputTokens: number;
   cacheCreationTokens?: number;
   cacheReadTokens?: number;
+  /** v2029 — Anthropic: inputTokens zählt Cache-Lesen und -Schreiben NICHT mit (OpenAI, Google: mitgezählt) */
+  inputOhneCache?: boolean;
 }
 
 export interface LLMStreamEvent {

@@ -642,8 +642,24 @@ export class MessagePipeline {
 
   /** v1724 K1b — je Gespräch die bisherige Werkzeugreihenfolge; nach WERKZEUG_RUHE_MS ohne Nachricht beginnt sie neu (Cache ist dann ohnehin abgelaufen) */
   private werkzeugReihen = new Map<string, { namen: string[]; zuletzt: number }>();
-  private stabileWerkzeugliste<T extends { name: string }>(chatId: string, gewaehlt: T[], zulaessig: T[]): T[] {
+  /** v2029 — Reihen überleben einen Neustart (sonst beginnt der Faden mit einer anderen Liste und der ganze Prompt wird neu bezahlt) */
+  private werkzeugReihenSpeicher?: { lade: (userId: string, chatId: string) => Promise<string | undefined>; speichere: (userId: string, chatId: string, wert: string) => Promise<void> };
+  private readonly werkzeugReihenGespeichert = new Map<string, { namen: string; zeit: number }>();
+  setWerkzeugReihenSpeicher(s: NonNullable<MessagePipeline['werkzeugReihenSpeicher']>): void { this.werkzeugReihenSpeicher = s; }
+  private async stabileWerkzeugliste<T extends { name: string }>(chatId: string, userId: string, gewaehlt: T[], zulaessig: T[]): Promise<T[]> {
+    if (this.werkzeugReihenSpeicher && !this.werkzeugReihen.has(chatId)) {
+      const alt = werkzeugReiheAusText(await this.werkzeugReihenSpeicher.lade(userId, chatId).catch(() => undefined));
+      if (alt && !this.werkzeugReihen.has(chatId)) this.werkzeugReihen.set(chatId, alt);
+    }
     const r = stabileReihe(this.werkzeugReihen.get(chatId), gewaehlt, zulaessig, Date.now());
+    if (this.werkzeugReihenSpeicher) {
+      const namen = r.map(m => m.name); const text = namen.join(','); const g = this.werkzeugReihenGespeichert.get(chatId);
+      if (!g || g.namen !== text || Date.now() - g.zeit > 5 * 60_000) {
+        this.werkzeugReihenGespeichert.delete(chatId); this.werkzeugReihenGespeichert.set(chatId, { namen: text, zeit: Date.now() });
+        if (this.werkzeugReihenGespeichert.size > 500) this.werkzeugReihenGespeichert.delete(this.werkzeugReihenGespeichert.keys().next().value!);
+        void this.werkzeugReihenSpeicher.speichere(userId, chatId, JSON.stringify({ namen, zuletzt: Date.now() })).catch(err => this.logger.debug({ err: (err as Error).message }, 'v2029 Werkzeugreihe nicht gespeichert'));
+      }
+    }
     this.werkzeugReihen.set(chatId, { namen: r.map(m => m.name), zuletzt: Date.now() });
     if (this.werkzeugReihen.size > 500) { const alt = [...this.werkzeugReihen.entries()].sort((a, b) => a[1].zuletzt - b[1].zuletzt).slice(0, 100); for (const [k] of alt) this.werkzeugReihen.delete(k); }
     return r;
@@ -1379,7 +1395,7 @@ export class MessagePipeline {
       if (skillMetas && allSkillMetas && werkzeugwahl !== 'erlaubt' && !hasAudioAttachment) {
         const zulaessig = allSkillMetas.filter(s => (!rollenErlaubt || rollenErlaubt.has(s.name)) && (!isProjectChat || PROJECT_CHAT_WHITELIST.has(s.name)));
         const vorher = skillMetas.length;
-        skillMetas = this.stabileWerkzeugliste(message.chatId, skillMetas, zulaessig);
+        skillMetas = await this.stabileWerkzeugliste(message.chatId, masterUserId, skillMetas, zulaessig);
         if (skillMetas.length !== vorher) tracePhase('werkzeuge_stabil', { gewaehlt: vorher, gesamt: skillMetas.length });
       }
 
@@ -1846,8 +1862,12 @@ export class MessagePipeline {
           this.compressToolLoop(messages, system, toolTokens);
         }
 
+        // v2029 — Messung 24.12. (10 Tage): Wiederholungen am Ausgabelimit gingen ohne Kette und ohne Gesprächsschlüssel hinaus. Der ganze
+        // Prompt (~180k Tokens) wurde neu bezahlt, und ab GPT-6.2 hängt OpenAI `instructions` hinter den Input und berechnet sie in JEDER
+        // Folgerunde voll (~55k Tokens je Runde, rund 11 $). Die Wiederholung ist jetzt dieselbe Anfrage mit größerem Limit.
+        let anfrage: Parameters<LLMProvider['complete']>[0] | undefined;
         try {
-          const anfrage = {
+          anfrage = {
             messages,
             system,
             tools: tools && tools.length > 0 ? tools : undefined,
@@ -1894,7 +1914,7 @@ export class MessagePipeline {
           this.logger.warn({ groesser, outputTokens: response.usage?.outputTokens }, 'v1674 leere Antwort am Ausgabelimit — Wiederholung mit größerem Limit');
           onProgress?.({ kind: 'status', text: 'Antwort am Ausgabelimit – Wiederholung mit größerem Limit (kann Minuten dauern)' }); // v1975
           try {
-            const zweiter = await this.llm.complete({ messages, system, tools: tools && tools.length > 0 ? tools : undefined, tier: message.metadata?.tier, maxTokens: groesser });
+            const zweiter = await this.llm.complete({ ...anfrage!, maxTokens: groesser }); // v2029 — dieselbe Anfrage, Kette und Cache bleiben
             totalInputTokens += zweiter.usage?.inputTokens ?? 0;
             totalOutputTokens += zweiter.usage?.outputTokens ?? 0;
             verbuche(zweiter);
@@ -1915,7 +1935,7 @@ export class MessagePipeline {
           this.logger.warn({ toolCallCount: response.toolCalls.length, groesser }, 'v1650 Werkzeugaufruf am Ausgabelimit abgeschnitten — Wiederholung mit größerem Limit');
           onProgress?.({ kind: 'status', text: 'Werkzeugaufruf am Ausgabelimit abgeschnitten – Wiederholung mit größerem Limit' }); // v1975
           try {
-            const zweiter = await this.llm.complete({ messages, system, tools: tools && tools.length > 0 ? tools : undefined, tier: message.metadata?.tier, maxTokens: groesser });
+            const zweiter = await this.llm.complete({ ...anfrage!, maxTokens: groesser }); // v2029 — dieselbe Anfrage, Kette und Cache bleiben
             totalInputTokens += zweiter.usage?.inputTokens ?? 0;
             totalOutputTokens += zweiter.usage?.outputTokens ?? 0;
             verbuche(zweiter);
@@ -1958,6 +1978,7 @@ export class MessagePipeline {
                   system,
                   tools: tools && tools.length > 0 ? tools : undefined,
                   tier: message.metadata?.tier,
+                  gespraech: message.chatId, // v2029 — sonst ohne Haltepunkte und Folgerunden mit instructions
                   // v1985 — blieb schon die vergrößerte Wiederholung leer (Denken verbraucht das Limit), scheitert jede Fortsetzung
                   // mit dem Standardlimit sicher; ohne bisherigen Text deshalb mit dem größeren Limit
                   ...(!fullText && groesseresLimit ? { maxTokens: groesseresLimit } : {}),
@@ -3449,12 +3470,28 @@ export function ultraAnzeige(metadata: Record<string, unknown> | undefined): { g
 
 /** v1724 K1b — Werkzeugreihe eines Gesprächs: bisherige (noch zulässige) in alter Reihenfolge, neue gewählte hinten angehängt */
 export const WERKZEUG_RUHE_MS = 2 * 3_600_000;
+/** v2029 — gespeicherte Reihe lesen; Unlesbares zählt als keine */
+export function werkzeugReiheAusText(t: string | undefined): { namen: string[]; zuletzt: number } | undefined {
+  if (!t) return undefined;
+  try {
+    const j = JSON.parse(t) as { namen?: unknown; zuletzt?: unknown };
+    if (!Array.isArray(j.namen) || !j.namen.every(n => typeof n === 'string') || typeof j.zuletzt !== 'number') return undefined;
+    return { namen: j.namen as string[], zuletzt: j.zuletzt };
+  } catch { return undefined; }
+}
+/**
+ * v2029 — ab diesem Anteil aller zulässigen Werkzeuge holt eine Erweiterung gleich alle übrigen dazu. Messung 24.12.: der Infra-Faden wuchs
+ * nach jeder Pause in Einzelschritten (43, 52, 57, 59, 60, 63 … 100 Werkzeuge); jede Erweiterung verwarf den ganzen Cache (~0,35 $).
+ */
+export const WERKZEUG_VOLL_AB = 1 / 3;
 export function stabileReihe<T extends { name: string }>(vorher: { namen: string[]; zuletzt: number } | undefined, gewaehlt: T[], zulaessig: T[], jetzt: number): T[] {
   if (!vorher || jetzt - vorher.zuletzt > WERKZEUG_RUHE_MS) return gewaehlt;
   const nachName = new Map(zulaessig.map(m => [m.name, m] as const));
   for (const m of gewaehlt) if (!nachName.has(m.name)) nachName.set(m.name, m);
   const aus: T[] = []; const drin = new Set<string>();
   for (const n of vorher.namen) { const m = nachName.get(n); if (m && !drin.has(n)) { aus.push(m); drin.add(n); } }
+  const bisher = aus.length;
   for (const m of gewaehlt) if (!drin.has(m.name)) { aus.push(m); drin.add(m.name); }
+  if (aus.length > bisher && bisher >= zulaessig.length * WERKZEUG_VOLL_AB) for (const m of zulaessig) if (!drin.has(m.name)) { aus.push(m); drin.add(m.name); }
   return aus;
 }

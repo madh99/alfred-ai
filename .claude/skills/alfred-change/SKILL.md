@@ -30,7 +30,7 @@ Nur mit ausdrücklichem OK. Weg: Bestätigung per `conf-ok.cjs <id>` (siehe alfr
 - Fortschritt: `select status, lauf::text from cmdb_change_requests …` bzw. je Schritt:
   `select e->>'nr', e->>'ok', left(coalesce(e->>'ausgabe',''),160) from cmdb_change_requests c, jsonb_array_elements(c.lauf::jsonb->'ergebnisse') e where c.id::text like '<kurz>%';`
 - **Jeden Halt sofort melden** (Schritt, Fehlertext, Rückweg-Zustand).
-- Owner-Schritte warten unbegrenzt (zeitlimitS wird bei Owner-Schritten nicht durchgesetzt) — keine Fristen behaupten.
+- Owner-Schritte: ab v2029 gilt ein vom Standard (600) abweichendes zeitlimitS als Frist (danach beiFehler: Rückweg oder Halt); mit 600 wartet der Change unbegrenzt. Vor v2029 galt nie eine Frist.
 - Abschluss erst mit `status = completed` und eigener Nachprüfung von außen (curl, Port, Version, Hash) melden.
 
 ## 5. Nachsorge

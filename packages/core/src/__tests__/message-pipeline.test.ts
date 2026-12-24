@@ -198,6 +198,10 @@ describe('MessagePipeline', () => {
       const result = await pipeline.process(makeMessage());
       expect(result.text).toBe('Fertig.');
       expect(mockLLM.complete.mock.calls[1][0].maxTokens).toBe(4096);
+      // v2029 — dieselbe Anfrage: Gesprächsschlüssel, Kette, System und Werkzeuge bleiben, nur das Limit wächst
+      const { maxTokens: _l1, messages: _m1, ...erste } = mockLLM.complete.mock.calls[0][0]; const { maxTokens: _l2, messages: _m2, ...zweite } = mockLLM.complete.mock.calls[1][0];
+      expect(zweite).toEqual(erste);
+      expect(zweite.gespraech).toBeTruthy();
       const schleife = sandbox.execute.mock.calls.filter((c: any[]) => !(c[1] as Record<string, unknown>)?.action); // ohne Kontext-Vorladung
       expect(schleife).toHaveLength(fall.erwarteteAusfuehrungen);
       expect(schleife.every((c: any[]) => Object.keys(c[1] as object).length > 0)).toBe(true);

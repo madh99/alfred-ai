@@ -403,6 +403,7 @@ export class AnthropicProvider extends LLMProvider {
         outputTokens: response.usage.output_tokens,
         cacheCreationTokens: (response.usage as any).cache_creation_input_tokens ?? 0,
         cacheReadTokens: (response.usage as any).cache_read_input_tokens ?? 0,
+        inputOhneCache: true, // v2029
       },
       stopReason: response.stop_reason as LLMResponse['stopReason'],
     };

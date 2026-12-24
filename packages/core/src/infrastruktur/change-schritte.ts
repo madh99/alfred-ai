@@ -163,6 +163,10 @@ export function taskStatusEndtimeFehler(schritt: unknown): string | undefined {
 
 export const PRUEF_TYPEN: readonly PruefTyp[] =['http', 'port', 'dns', 'ping', 'container_healthy', 'datei', 'befehl', 'skill'];
 export const ZEITLIMIT_STANDARD_S = 600;
+/** v2029 — Frist eines Owner-Schritts: nur ein vom Standard abweichendes zeitlimitS gilt; der Standardwert heißt „wartet ohne Frist“ */
+export function ownerFristS(s: Pick<ChangeSchritt, 'art' | 'zeitlimitS'>): number | undefined {
+  return s.art === 'owner' && Number.isFinite(s.zeitlimitS) && s.zeitlimitS !== ZEITLIMIT_STANDARD_S ? s.zeitlimitS : undefined;
+}
 export const ZEITLIMIT_MAX_S = 4 * 3600;
 
 const LESE_MUSTER = /^(list|get|show|status|info|search|logs?$|ps$|inspect|describe|check|ping|traceroute|torch|query|read|lesen|pruefen|discover|wait_ready|agent_status|backups_vm|cluster_status|node_stats|vm_status|task_status|interfaces|traffic|resources|dhcp_leases|arp|routes|dns_cache|connections|neighbors|wireless|firewall_rules|nat_rules|stats|containers|images|grundlage|bestand|vorhaben_liste|vorhaben_zeigen|impact|topology|dashboard|api_pruefen|trunk_path|windows_lizenz$)/;
@@ -584,9 +588,12 @@ const PLATZ_PRUEFUNG = /(?:^|[\s;&|(`'"/=])(df|findmnt)(?=$|[\s;&|)`'"])|(?:^|[\
  * Lesewerkzeug, ohne Umleitung in eine Datei und ohne find -delete/-exec. Ergänzt die Leseliste des Fernzugriffs, die z. B.
  * „ls -ld /var/backups/…“ nicht führt (Realfall cb941499: genau dieser Rückweg).
  */
-const NUR_LESEWERKZEUG = new Set(['ls', 'stat', 'test', '[', 'cat', 'echo', 'printf', 'find', 'du', 'df', 'head', 'tail', 'wc', 'true', 'file', 'readlink', 'realpath', 'getfacl', 'id', 'pwd', 'date', 'hostname', 'sha256sum', 'md5sum']);
+const NUR_LESEWERKZEUG = new Set(['ls', 'stat', 'test', '[', 'cat', 'echo', 'printf', 'find', 'du', 'df', 'head', 'tail', 'wc', 'true', 'file', 'readlink', 'realpath', 'getfacl', 'id', 'pwd', 'date', 'hostname', 'sha256sum', 'md5sum',
+  ':', 'false', 'exit', 'sleep', 'logger', 'wait']); // v2029 — Scheinrückwege, die gar nichts tun
 export function befehlNurLesend(befehl: string): boolean {
-  const b = befehl.trim();
+  // v2029 — harmlose Umleitungen und Shell-Hüllen verdecken den Inhalt nicht: „echo ok >/dev/null 2>&1“, „sh -c 'true'“
+  let b = befehl.replace(/^\s*#.*$/gm, '').replace(/\s*(?:\d|&)?>{1,2}\s*\/dev\/(?:null|stdout|stderr)\b/g, '').replace(/\s*\d?>&\s*\d\b/g, '').replace(/^\s*set\s+[-+][\w -]*$/gm, '').trim();
+  const huelle = /^(?:sudo\s+)?(?:\/(?:usr\/)?bin\/)?(?:ba|da)?sh\s+-[a-z]*c\s+(['"])([^'"]*)\1$/.exec(b); if (huelle) b = huelle[2]!.trim();
   if (!b || />/.test(b) || /\bfind\b[^;&|\n]*\s-(delete|exec|execdir|ok|okdir|fprint\S*|fls)\b/.test(b) || /[`]|\$\(/.test(b)) return false;
   return b.split(/[;&|\n]+/).map(s => s.trim()).filter(Boolean).every(seg => {
     const w = seg.split(/\s+/); let k = 0;
@@ -608,6 +615,101 @@ export function vmSteuerungRoh(roh: string): string | undefined {
     ?? /\bpvesh (?:create|set) \S*\/(?:status\/(?:shutdown|stop|reboot|reset|suspend)|rollback)\b/.exec(b)
     ?? /\bzfs rollback\b[^;&|\n]*\b(?:vm|subvol)-\d+-/.exec(b);
   return m ? `„${m[0].trim()}“ im eigenen Befehl — VMs und Container in Changes nur über die Bausteine proxmox.shutdown_vm / stop_vm / reboot_vm / rollback_snapshot steuern (warten auf den echten Zustand, auch unter Proxmox-HA; rollback_snapshot startet die VM danach wieder). Als Rückweg einer VM-Änderung genau proxmox.rollback_snapshot` : undefined;
+}
+
+/**
+ * v2029 — Realfall 24.12. (09d0d993, erster Lauf): „ssh“ ohne -n in einem Skript, das die Shell von der Standardeingabe las, verschluckte den
+ * Rest des Skripts; der Schritt endete still mit Exit 0. Die ForceCommand-Datei lag in /run, das noexec eingehängt ist, und startete nie.
+ */
+export function skriptFallen(roh: string): string[] {
+  const aus: string[] = [];
+  const s = sshSchlucktSkript(roh); if (s) aus.push(s);
+  const r = startAusRun(roh); if (r) aus.push(r);
+  return aus;
+}
+
+const HEREDOC = /<<-?\s*(["']?)([A-Za-z_]\w*)\1/;
+/** Heredocs eines Texts: Zeile mit <<, Inhalt; rest = Text ohne die Inhalte */
+function heredocs(text: string): { rest: string; teile: Array<{ kopf: string; nach: string; inhalt: string }> } {
+  const z = text.replace(/\\\r?\n/g, ' ').split(/\r?\n/); const rest: string[] = []; const teile: Array<{ kopf: string; nach: string; inhalt: string }> = [];
+  for (let i = 0; i < z.length; i++) {
+    const m = HEREDOC.exec(z[i]!.replace(/<<</g, '   '));
+    rest.push(z[i]!);
+    if (!m) continue;
+    const inhalt: string[] = []; let j = i + 1;
+    while (j < z.length && z[j]!.trim() !== m[2]) inhalt.push(z[j++]!);
+    if (j >= z.length) continue; // kein Ende: kein Heredoc
+    teile.push({ kopf: z[i]!.slice(0, m.index), nach: z[i]!.slice(m.index + m[0].length), inhalt: inhalt.join('\n') });
+    i = j;
+  }
+  return { rest: rest.join('\n'), teile };
+}
+const SHELL_STDIN = /(?:^|[\s'"/(])(?:ba|da|k|z)?sh(?:\s+-[a-zA-Z]+|\s+-o\s+\w+|\s+--)*\s*['"]?\s*$/; // Shell nur mit Optionen: das Skript kommt von stdin
+const SHELL_S = /(?:^|[\s'"/(])(?:ba|da|k|z)?sh\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*s\b/; // sh -s [Argumente]
+const SSH_NUR_ZIEL = /(?:^|[\s;&|(])ssh(?:\s+-[bcDEeFIiJLlmOopQRSWw]\s+(?:"[^"]*"|'[^']*'|\S+)|\s+-\S+)*\s+[^\s-]\S*\s*$/; // ssh <host> ohne Befehl: Anmelde-Shell liest stdin
+const liestSkript = (aufruf: string): boolean => { const a = aufruf.split(/&&|\|\||[;|]/).pop() ?? ''; return SHELL_STDIN.test(a) || SHELL_S.test(a) || SSH_NUR_ZIEL.test(a); };
+
+/** Anführungszeichen-Inhalte ausblenden (Trennzeichen darin zählen nicht); "$(…)" bleibt sichtbar */
+function ohneZitate(t: string): string {
+  return t.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, q => (q[0] === '"' && /\$\(|`/.test(q) ? ` ${q.slice(1, -1)} ` : 'Q'));
+}
+/** erster ssh-Aufruf, der die Standardeingabe der umgebenden Shell mitliest */
+function sshMitStdin(skript: string): string | undefined {
+  const t = heredocs(skript).rest.replace(/^\s*#.*$/gm, '');
+  const namen = ['ssh', ...[...t.matchAll(/(?:^|[\s;&])(\w+)=(["'])(?:\/usr\/bin\/)?(?:sshpass\s[^"']*\s)?ssh\s([^"']*)\2/g)].filter(m => !stdinZu(m[3]!)).map(m => `\\$\\{?${m[1]}\\}?`)];
+  const aufruf = new RegExp(`(?:^|[\\s;&|(\`/!])(?:${namen.join('|')})(?=\\s)`);
+  // Python/Perl-Liste im Einzeiler: subprocess.run(['ssh', …]) erbt die Standardeingabe ebenso
+  for (const zeile of t.split('\n')) if (/\(\s*\[\s*(['"])(?:\/usr\/bin\/)?ssh\1\s*,/.test(zeile) && !/stdin\s*=|['"]-n['"]|\binput\s*=|<\s*\/dev\/null/.test(zeile)) return zeile.trim();
+  for (const teil of ohneZitate(t).split(/&&|\|\||[;\n]/)) {
+    const m = aufruf.exec(teil); if (!m) continue;
+    const vor = teil.slice(0, m.index); const ab = teil.slice(m.index);
+    if (/\|/.test(vor.replace(/^.*\$\(/s, '')) || m[0].startsWith('|')) continue; // stdin kommt aus einer Pipe
+    if (/<(?!\()/.test(ab) || stdinZu(ab) || /^\W*ssh\s+-(V|G|O|Q)\b/.test(ab)) continue;
+    return teil.trim();
+  }
+  return undefined;
+}
+const stdinZu = (t: string): boolean => /(?:^|\s)-[46AaCfgKkMNnqsTtVvXxYy]*[nf][46AaCfgKkMNnqsTtVvXxYy]*(?=\s|$)/.test(t) || /StdinNull[=\s]+yes/i.test(t);
+
+export function sshSchlucktSkript(roh: string): string | undefined {
+  const text = (z: string, wo: string) => `„${z.slice(0, 100)}“ liest ${wo} mit — alles danach läuft nie und der Schritt endet trotzdem mit Exit 0. ssh -n verwenden oder </dev/null anhängen`;
+  const pruefe = (t: string, tiefe: number): string | undefined => {
+    if (tiefe > 4) return undefined;
+    const h = heredocs(t);
+    for (const d of h.teile) {
+      const rohr = /\|(?!\|)(.*)$/.exec(d.nach);
+      if (liestSkript(d.kopf) || (rohr && liestSkript(rohr[1]!))) { const s = sshMitStdin(d.inhalt); if (s) return text(s, 'den Rest des Skripts'); }
+      const innen = pruefe(d.inhalt, tiefe + 1); if (innen) return innen; // auch Skriptdateien, die ihrerseits so etwas enthalten
+    }
+    // while read …; do ssh …; done < liste: ssh verschluckt die übrigen Zeilen
+    for (const m of h.rest.matchAll(/\bwhile\b([^\n;]*\bread\b[^\n;]*)[;\n]\s*do\b([\s\S]*?)\bdone\b/g)) {
+      if (/-u\s*\d|<&\s*\d/.test(m[1]!)) continue;
+      const s = sshMitStdin(m[2]!); if (s) return text(s, 'die übrigen Zeilen der Schleife');
+    }
+    return undefined;
+  };
+  return pruefe(roh, 0);
+}
+
+/** Direktstart einer Datei unter /run (noexec) — über einen Interpreter (bash /run/…) ist er erlaubt */
+export function startAusRun(roh: string): string | undefined {
+  let t = roh.replace(/\\\r?\n/g, ' ').replace(/^\s*#(?!!).*$/gm, '');
+  // Variablen mit /run-Pfad einsetzen (Shell und Python), zwei Runden für D=/run/x; S=$D/y
+  for (let n = 0; n < 2; n++) for (const m of [...t.matchAll(/(?:^|[\s;&])(?:export\s+)?([A-Za-z_]\w*)\s*=\s*f?(["']?)(\/(?:var\/)?run\/[^\s"';&|)]*)\2/g)]) {
+    t = t.replace(new RegExp(`\\$\\{${m[1]}\\}|\\$${m[1]}(?!\\w)`, 'g'), () => m[3]!);
+    t = t.replace(new RegExp(`((?:run|call|check_call|check_output|Popen)\\(\\s*\\[\\s*)${m[1]}(?=\\s*[,\\]])`, 'g'), (_x, v: string) => `${v}'${m[3]}'`);
+  }
+  t = t.replace(/"(\/(?:var\/)?run\/[^"\s]*)"(?=\/)/g, '$1'); // "$D"/a.sh
+  const PFAD = '(\\/(?:var\\/)?run\\/[^\\s"\';&|)<>,\\]]+)';
+  const P = `(["']?)${PFAD}\\1`;
+  const VOR = '(?!-)(?:(?:if|then|else|elif|do|while|until|!(?![ \\t]+-)|\\{|sudo|nohup|setsid|exec|command|time|env|nice|ionice|-\\S+|(?!Exec|command=)[A-Za-z_]\\w*=[^\\s($`]*|timeout(?:[ \\t]+-\\S+)*[ \\t]+[\\d.]+[smhd]?)[ \\t]+)*';
+  // Befehlsanfang: Zeilenanfang, Trennzeichen, $( oder eine Subshell-Klammer — nicht die Klammer von open('/run/…') oder einem Feld a=(…)
+  const treffer = new RegExp('(?:^|[;&|\\n]|\\$\\(|(?<![\\w=$])\\(|(?<!\\w)`)[ \\t]*' + VOR + P + '(?=$|[\\s;&|)`])').exec(t)?.[2]
+    ?? new RegExp(`(?:^|[\\s/])(?:ba|da)?sh[ \\t]+-[a-z]*c[ \\t]+["']${PFAD}`).exec(t)?.[1]
+    ?? new RegExp(`\\bsystemd-run[ \\t]+(?:(?:--?[\\w-]+=(?:"[^"]*"|'[^']*'|\\S+)|-[pEtu][ \\t]+\\S+|--unit[ \\t]+\\S+|--?[\\w-]+)[ \\t]+)*${P}`).exec(t)?.[2]
+    ?? new RegExp(`\\b(?:Exec(?:Start|StartPre|StartPost|Stop|StopPost|Reload|Condition)[ \\t]*=[ \\t]*[-+!@:]*|ForceCommand[ \\t]+|command=\\\\?)["']?${PFAD}`).exec(t)?.[1]
+    ?? new RegExp(`(?:\\b(?:run|call|check_call|check_output|Popen)|\\bexec[lv]\\w*|\\bos\\.system)\\([ \\t]*\\[?[ \\t]*f?["']${PFAD}`).exec(t)?.[1];
+  return treffer ? `„${treffer}“ wird direkt gestartet, /run ist aber noexec eingehängt („Permission denied“) — über den Interpreter starten (bash ${treffer} bzw. python3 …) oder die Datei nach /usr/local/sbin oder /srv/<vorhaben> legen` : undefined;
 }
 
 export function dumpOhnePlatzpruefung(roh: string): string | undefined {
@@ -1067,7 +1169,7 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
       schritt.einordnung = einordnung;
       if (schritt.skill === 'fernzugriff' && schritt.aktion === 'ausfuehren' && befehlsklasse(String(schritt.parameter.befehl ?? '')) === 'nie') f.push(`${wo}: Befehl steht auf der Nie-Liste des Fernzugriffs`);
       if (schritt.skill === 'fernzugriff' && schritt.aktion === 'ausfuehren') shFehler(schritt.parameter, wo, f, ctx);
-      if (schritt.skill === 'fernzugriff' && schritt.aktion === 'ausfuehren') { const d = dumpOhnePlatzpruefung(String(schritt.parameter.befehl ?? '')); if (d) f.push(`${wo}: ${d}`); const v = vmSteuerungRoh(String(schritt.parameter.befehl ?? '')); if (v) f.push(`${wo}: ${v}`); }
+      if (schritt.skill === 'fernzugriff' && schritt.aktion === 'ausfuehren') { const d = dumpOhnePlatzpruefung(String(schritt.parameter.befehl ?? '')); if (d) f.push(`${wo}: ${d}`); const v = vmSteuerungRoh(String(schritt.parameter.befehl ?? '')); if (v) f.push(`${wo}: ${v}`); for (const x of skriptFallen(String(schritt.parameter.befehl ?? ''))) f.push(`${wo}: ${x}`); }
       // v1684 — Fernzugriff-Schritte nur mit vorhandenen Zugängen (Verweise {{…}} und neu angelegte Zugänge ausgenommen)
       if (schritt.skill === 'fernzugriff' && schritt.aktion !== 'anlegen' && ctx.zugaenge) {
         for (const k of ['name', 'quelle', 'ziel'] as const) {
@@ -1147,7 +1249,7 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
             // v1677 — Realfall 26.10. (Matrix I): Rückwege mit fernzugriff.kopieren haben keinen Befehl; der leere Befehl galt als „nie“
             if (rueck.skill === 'fernzugriff' && rueck.aktion === 'ausfuehren' && befehlsklasse(String(rueck.parameter!.befehl ?? '')) === 'nie') f.push(`${wo} (Rückweg): Befehl steht auf der Nie-Liste`);
             if (rueck.skill === 'fernzugriff' && rueck.aktion === 'ausfuehren') shFehler(rueck.parameter!, `${wo} (Rückweg)`, f, ctx);
-            if (rueck.skill === 'fernzugriff' && rueck.aktion === 'ausfuehren') { const v = vmSteuerungRoh(String(rueck.parameter!.befehl ?? '')); if (v) f.push(`${wo} (Rückweg): ${v}`); }
+            if (rueck.skill === 'fernzugriff' && rueck.aktion === 'ausfuehren') { const v = vmSteuerungRoh(String(rueck.parameter!.befehl ?? '')); if (v) f.push(`${wo} (Rückweg): ${v}`); for (const x of skriptFallen(String(rueck.parameter!.befehl ?? ''))) f.push(`${wo} (Rückweg): ${x}`); }
             // v1678 — Review 26.10. (Matrix I4–I7): Rückweg kopierte mit loeschen:true vom Ziel zurück auf den ORIGINALPFAD der Quelle. Bricht
             // die Hin-Kopie mittendrin ab, schneidet der Rückweg das Original auf den unvollständigen Zielstand zurück. Rückkopien gehören
             // in ein eigenes Verzeichnis (Staging) oder ohne loeschen.
@@ -1178,6 +1280,9 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
     } else if (art === 'owner') {
       schritt.frage = txt(s.frage);
       if (schritt.frage.length < 5) f.push(`${wo}: owner-Schritt braucht frage (was der Owner tun oder entscheiden soll)`);
+      const fr = ownerFristS(schritt); // v2029
+      if (fr !== undefined && fr < 120) f.push(`${wo}: Frist von ${fr} s für einen owner-Schritt ist zu kurz — mindestens 120, oder zeitlimitS weglassen (dann wartet der Change ohne Frist)`);
+      else if (fr !== undefined) h.push(`Schritt ${nr} wartet höchstens ${fr} s auf deine Antwort, danach ${schritt.beiFehler === 'rueckweg' ? 'nimmt der Change seine Änderungen zurück' : 'hält er an'}`);
     } else f.push(`${wo}: art muss aktion, pruefung, warten oder owner sein`);
     plan.schritte.push(schritt);
   }
@@ -1227,7 +1332,7 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
     }
   }
   if (plan.schritte.length && !plan.schritte.some(s => s.art === 'pruefung' || (s.art === 'warten' && s.pruefung))) h.push('Keine Abschlussprüfung als eigener Schritt — nur die Prüfungen der Aktionen');
-  if (plan.schritte.some(s => s.art === 'owner')) h.push('Enthält Owner-Schritte — der Ablauf wartet dort auf dich');
+  if (plan.schritte.some(s => s.art === 'owner' && ownerFristS(s) === undefined)) h.push('Enthält Owner-Schritte — der Ablauf wartet dort auf dich');
   if (/\{\{geheim(datei)?:/.test(JSON.stringify(roheSchritte))) h.push('Verwendet Tresor-Einträge — Werte setzt erst der Motor ein, das Modell sieht sie nie');
   if (plan.zweck === 'stilllegung') h.push('Stilllegung: frühestens 7 Tage nach erfolgreicher Migration (Owner 22.10.)');
   if (plan.typ === 'notfall') h.push('Notfall-Change: nachträgliche Prüfung (PIR) Pflicht');

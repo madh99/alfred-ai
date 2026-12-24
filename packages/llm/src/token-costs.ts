@@ -257,7 +257,10 @@ export function calculateCost(model: string, usage: LLMUsage): number {
   // Cache read tokens are charged at cacheRead rate instead of input rate
   const cacheRead = usage.cacheReadTokens ?? 0;
   const cacheWrite = usage.cacheCreationTokens ?? 0;
-  const regularInput = Math.max(0, usage.inputTokens - cacheRead);
+  // v2029 — zwei Zählweisen: Anthropic meldet input_tokens ohne Cache-Anteile (abziehen rechnete den frischen Teil auf 0), OpenAI mit
+  // gelesenen UND geschriebenen Tokens (geschriebene kosten ab GPT-5.6 das 1,25-Fache des Inputs, nicht zusätzlich zum Input)
+  const openai = /^(gpt|o\d|chatgpt)/.test(modellKern(model));
+  const regularInput = usage.inputOhneCache ? usage.inputTokens : Math.max(0, usage.inputTokens - cacheRead - (openai ? cacheWrite : 0));
 
   cost += (regularInput / m) * pricing.input * mult.input;
   cost += (usage.outputTokens / m) * pricing.output * mult.output;
@@ -265,8 +268,9 @@ export function calculateCost(model: string, usage: LLMUsage): number {
   if (cacheRead > 0 && pricing.cacheRead) {
     cost += (cacheRead / m) * pricing.cacheRead * mult.input;
   }
-  if (cacheWrite > 0 && pricing.cacheWrite) {
-    cost += (cacheWrite / m) * pricing.cacheWrite * mult.input;
+  const schreibpreis = pricing.cacheWrite ?? (openai ? pricing.input * 1.25 : undefined); // v2029
+  if (cacheWrite > 0 && schreibpreis) {
+    cost += (cacheWrite / m) * schreibpreis * mult.input;
   }
 
   return cost;

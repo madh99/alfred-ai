@@ -8313,6 +8313,10 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
         // Spec Stufe ultra U2.3 — Eskalations-Register je Faden: Skill meldet Auslöser, die Pipeline wechselt die nächste Antwort auf ultra
         const { UltraEskalation, laufKosten } = await import('./ultra-eskalation.js');
         const ultraEsk = new UltraEskalation();
+        this.pipeline.setWerkzeugReihenSpeicher({ // v2029
+          lade: (u, chat) => skillStateRepo.get(u, 'werkzeugreihe', chat),
+          speichere: (u, chat, wert) => skillStateRepo.set(u, 'werkzeugreihe', chat, wert, 120),
+        });
         this.pipeline.setUltraEskalation({
           register: ultraEsk,
           kosten: async () => laufKosten(await (this.usageRepo?.ultraAufrufe('eskalation:', new Date(Date.now() - 90 * 86_400_000)) ?? Promise.resolve([]))), // v2028

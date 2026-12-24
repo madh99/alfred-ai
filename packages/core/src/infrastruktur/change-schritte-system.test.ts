@@ -121,7 +121,7 @@ describe('I8e Systemprüfung: Vollständigkeit und Plan-Zugänge', () => {
 describe('sh-Prüfung für fernzugriff.ausfuehren', () => {
   const bash = 'set -euo pipefail\necho ok';
   it('Linux-Zugang: Schritt und Rückweg werden gemeldet', () => {
-    const r = pruefeChangePlan(plan([aktion('fernzugriff', 'ausfuehren', { name: 'sqllnx01', befehl: bash }, { rueckweg: { skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'sqllnx01', befehl: bash } } })]), ctx());
+    const r = pruefeChangePlan(plan([aktion('fernzugriff', 'ausfuehren', { name: 'sqllnx01', befehl: bash }, { rueckweg: { skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'sqllnx01', befehl: 'set -euo pipefail\nrm -f -- /srv/x' } } })]), ctx());
     const sh = r.fehler.filter(x => x.includes('bash-Syntax'));
     expect(sh).toHaveLength(2);
     expect(sh.some(x => x.includes('(Rückweg)'))).toBe(true);

@@ -664,6 +664,60 @@ describe('I4 Ausführungsmotor', () => {
     expect(await belegt.motor.anstossen()).toEqual([]);
   });
 
+  it('v2029 Realfall 15.12. (30bd670c): Frist eines Owner-Schritts gilt — anhalten bzw. Rückweg; Standardwert ohne Frist', async () => {
+    const lauf = async (x: Partial<ChangeSchritt>, vorMs: number) => {
+      const w = welt([{ ...probe()[1]!, nr: 1 }, S({ nr: 2, art: 'owner', frage: 'Login prüfen', ...x })]);
+      let jetzt = Date.now(); w.deps.jetzt = () => jetzt;
+      await w.motor.anstossen(); await warte(w.motor);
+      expect((w.c.lauf as ChangeLauf).phase).toBe('wartet_owner');
+      jetzt += vorMs; await w.motor.anstossen(); await warte(w.motor);
+      return w;
+    };
+    const vorher = await lauf({ zeitlimitS: 300 }, 299_000);
+    expect((vorher.c.lauf as ChangeLauf).phase).toBe('wartet_owner');
+    expect(vorher.fragen[0]!.d).toContain('Frist: bis');
+    const halt = await lauf({ zeitlimitS: 300 }, 301_000);
+    expect((halt.c.lauf as ChangeLauf).phase).toBe('angehalten');
+    expect((halt.c.lauf as ChangeLauf).grund).toContain('Frist von 300 s');
+    expect(await halt.motor.ownerSchrittErledigt('o', 'chg-1', 2, halt.fragen[0]!.p.freigabe)).toContain('Keine offene Frage');
+    const weiter = await lauf({ zeitlimitS: 300, beiFehler: 'weiter' }, 301_000);
+    expect((weiter.c.lauf as ChangeLauf).phase).toBe('angehalten'); // keine Antwort ist keine Zustimmung
+    const zurueck = await lauf({ zeitlimitS: 300, beiFehler: 'rueckweg' }, 301_000);
+    expect(zurueck.c.status).toBe('rolled_back');
+    const ohne = await lauf({ zeitlimitS: 600, beiFehler: 'rueckweg' }, 20 * 3_600_000);
+    expect((ohne.c.lauf as ChangeLauf).phase).toBe('wartet_owner');
+    expect(ohne.fragen[0]!.d).not.toContain('Frist');
+  });
+
+  it('v2029 Antwort und Fristablauf gleichzeitig: genau eines gilt', async () => {
+    const w = welt([{ ...probe()[1]!, nr: 1 }, S({ nr: 2, art: 'owner', frage: 'Login prüfen', zeitlimitS: 300, beiFehler: 'rueckweg' })]);
+    let jetzt = Date.now(); w.deps.jetzt = () => jetzt;
+    await w.motor.anstossen(); await warte(w.motor); jetzt += 301_000;
+    const [antwort] = await Promise.all([w.motor.ownerSchrittErledigt('o', 'chg-1', 2, w.fragen[0]!.p.freigabe), w.motor.anstossen()]);
+    await warte(w.motor);
+    expect(antwort).toContain('läuft weiter');
+    expect(w.c.status).toBe('completed');
+  });
+
+  it('v2029 Fristablauf zuerst, Antwort danach: Rückweg läuft, die Antwort wird mit Grund abgewiesen', async () => {
+    const w = welt([{ ...probe()[1]!, nr: 1 }, S({ nr: 2, art: 'owner', frage: 'Login prüfen', zeitlimitS: 300, beiFehler: 'rueckweg' })]);
+    let jetzt = Date.now(); w.deps.jetzt = () => jetzt;
+    await w.motor.anstossen(); await warte(w.motor); jetzt += 301_000;
+    const frist = (w.motor as unknown as { ownerFristPruefen: (o: string, id: string) => Promise<boolean> }).ownerFristPruefen('o', 'chg-1');
+    expect(await w.motor.ownerSchrittErledigt('o', 'chg-1', 2, w.fragen[0]!.p.freigabe)).toContain('gerade abgelaufen');
+    expect(await frist).toBe(true); await warte(w.motor);
+    expect(w.c.status).toBe('rolled_back');
+  });
+
+  it('v2029 schnelle Antwort, während die Meldung noch zugestellt wird, zählt', async () => {
+    const w = welt([S({ nr: 1, art: 'owner', frage: 'VLAN anlegen' }), S({ nr: 2, art: 'pruefung', pruefung: { typ: 'ping', ziel: 'x' } })]);
+    let antwort = '';
+    w.deps.melde = async () => { if (!antwort) antwort = 'läuft'; if (antwort === 'läuft' && w.fragen[0]) antwort = await w.motor.ownerSchrittErledigt('o', 'chg-1', 1, w.fragen[0].p.freigabe); };
+    await w.motor.anstossen(); await warte(w.motor); await new Promise(r => setTimeout(r, 150)); await warte(w.motor);
+    expect(antwort).toContain('läuft weiter');
+    expect(w.c.status).toBe('completed');
+  });
+
   it('v1688 Realfall 26.10.: Owner-Frage gilt nur, solange der Change genau dort wartet; Aufräumen nach Frage und Steuerung', async () => {
     const plan: ChangeSchritt[] = [S({ nr: 1, art: 'owner', frage: 'Token eintragen' }), S({ nr: 2, art: 'pruefung', pruefung: { typ: 'ping', ziel: 'x' } })];
     const w = welt(plan);

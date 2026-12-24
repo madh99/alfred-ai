@@ -1,6 +1,6 @@
 # Kosten der Infrastruktur-Planung senken, ohne Qualitätsverlust
 
-Stand 27.10.2026. Zusammenhängender Vorschlag, **nicht freigegeben**. Nicht enthalten sind nach Owner-Entscheidung 27.10.:
+Stand 27.10.2026. Zusammenhängender Vorschlag. **Stand 24.12.2026: K1–K5 umgesetzt** (K3–K5 mit v1695, 27.10.); Nachmessung 14.–24.12. und weitere Cache-Lecks mit v2029 behoben, Wirkung nach dem Deploy zu messen. Nicht enthalten sind nach Owner-Entscheidung 27.10.:
 - A: Fallback-Kette nach Kosten ordnen;
 - E: Updates ohne Modell auslösen.
 

@@ -45,7 +45,7 @@ export interface ChangeLauf {
   grund?: string;
   incidentId?: string;
   /** Offene Owner-Frage (Owner-Schritt, Rückweg, Rückweg nach Störung): nur Hash der Einmal-Freigabe */
-  frage?: { art: 'owner_schritt' | 'rueckweg' | 'rueckweg_nach_stoerung'; hash: string; schritt: number; bis: string };
+  frage?: { art: 'owner_schritt' | 'rueckweg' | 'rueckweg_nach_stoerung'; hash: string; schritt: number; bis: string; /** v2029 — Frist aus zeitlimitS (nur wenn im Plan bewusst gesetzt) */ frist?: string };
   /** I4b Teil 2 — Störungen nach Abschluss, die möglicherweise der Change verursacht hat */
   stoerungen?: Array<{ incidentId: string; titel: string; schwere: string; zeit: string }>;
   /** Wiederholen nach gelungener Aktion mit gescheiterter Prüfung: nur die Prüfung neu (Aktion nicht doppelt — z. B. Download „gibt es schon“) */
