@@ -102,6 +102,10 @@ const FRAGE_GUELTIG_MS = 24 * 3_600_000;
 const ZURUECKSETZEN_MS = 1_500_000;
 /** v2020 — so lange wartet der Wiederanlauf auf eine Sperre bzw. auf den Zustand „läuft“ */
 const WIEDERANLAUF_MS = 240_000;
+/** v2023 — so lange wartet der Wiederanlauf auf das Ende eines laufenden Herunterfahrens (langsame Gäste, Windows-Updates) */
+const HERUNTERFAHREN_MS = 600_000;
+/** v2023 — „läuft“ gilt erst nach so vielen ruhigen Blicken im Abstand wartenAbstandMs: der HA-Manager übernimmt einen Stopp-Auftrag erst nach Sekunden */
+const RUHIGE_BLICKE = 4;
 /**
  * PDF, DOCX und Kopie auf pve2 dauern Sekunden. beende() hält bis dahin abhängige Changes (nächstes Serien-Glied), den Takt nach einem
  * Abbruch und die Chat-Antwort auf „abbrechen“ auf — darum knapp; was länger dauert, folgt als eigene Meldung.
@@ -691,11 +695,29 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
     }
   }
 
-  private async vmZustand(v: LaufVm): Promise<{ status?: string; lock?: string }> {
+  private async vmZustand(v: LaufVm): Promise<{ status?: string; lock?: string; faehrtHerunter?: boolean }> {
     // ohne Knoten: der Change kann die VM verschoben haben
     const r = await this.d.fuehreAus('proxmox', { action: 'vm_status', vmid: v.vmid }, 30_000).catch(() => undefined);
-    const d = (r?.success ? r.data : undefined) as { status?: unknown; lock?: unknown } | undefined;
-    return { ...(typeof d?.status === 'string' ? { status: d.status } : {}), ...(typeof d?.lock === 'string' && d.lock ? { lock: d.lock } : {}) };
+    const d = (r?.success ? r.data : undefined) as { status?: unknown; lock?: unknown; faehrt_herunter?: unknown } | undefined;
+    return { ...(typeof d?.status === 'string' ? { status: d.status } : {}), ...(typeof d?.lock === 'string' && d.lock ? { lock: d.lock } : {}), ...(d?.status === 'running' && d.faehrt_herunter === true ? { faehrtHerunter: true } : {}) };
+  }
+
+  /**
+   * v2023 — Endzustand statt Momentaufnahme (Realfall 24.12. fa1a92bb): der Rückweg brach ab, während die VM noch herunterfuhr. Ein einzelner
+   * Blick sieht dann „running“, nichts wird gestartet, Sekunden später ist sie aus. Darum: ein laufendes Herunterfahren abwarten, eine
+   * Sperre abwarten, und „läuft“ erst nach mehreren ruhigen Blicken glauben.
+   */
+  private async vmEndzustand(v: LaufVm): Promise<{ status?: string; lock?: string; faehrtHerunter?: boolean }> {
+    const abstand = Math.max(1_000, this.takt.wartenAbstandMs);
+    let ruhig = 0; let gesperrt = 0; let z = await this.vmZustand(v);
+    for (let i = 0; i < Math.ceil(HERUNTERFAHREN_MS / abstand); i++) {
+      if (z.status === 'running') { ruhig = z.faehrtHerunter ? 0 : ruhig + 1; if (ruhig >= RUHIGE_BLICKE) return z; }
+      else if (z.lock && gesperrt++ < Math.ceil(WIEDERANLAUF_MS / abstand)) ruhig = 0; // Zurücksetzen oder Sicherung läuft noch
+      else return z;
+      await this.schlafe(this.takt.wartenAbstandMs);
+      z = await this.vmZustand(v);
+    }
+    return z;
   }
 
   private async warteVmZustand(v: LaufVm, soll: 'running' | 'stopped', ms: number): Promise<string | undefined> {
@@ -719,16 +741,14 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
     const eintraege: NonNullable<ChangeLauf['wiederanlauf']> = [];
     const gefahr = startGefahr((c.schritte ?? []) as ChangeSchritt[], lauf.ergebnisse, lauf.schritt);
     const gewollt = c.status !== 'cancelled' && lauf.phase !== 'angehalten' && !starten ? geplantAus((c.schritte ?? []) as ChangeSchritt[]) : new Set<number>();
-    for (const v of lauf.liefVorher ?? []) {
-      if (gewollt.has(v.vmid)) continue;
+    // gleichzeitig: jede VM braucht für den Endzustand mindestens einige ruhige Blicke, eine langsame darf die anderen nicht aufhalten
+    await Promise.all((lauf.liefVorher ?? []).filter(v => !gewollt.has(v.vmid)).map(async v => {
       try {
-        let z = await this.vmZustand(v);
-        // eine noch laufende Aufgabe (Zurücksetzen, Sicherung) hält eine Sperre — kurz abwarten
-        for (let i = 0; starten && z.status !== 'running' && z.lock && i < Math.ceil(WIEDERANLAUF_MS / Math.max(1_000, this.takt.wartenAbstandMs)); i++) { await this.schlafe(this.takt.wartenAbstandMs); z = await this.vmZustand(v); }
-        if (z.status === 'running') continue;
+        const z = starten ? await this.vmEndzustand(v) : await this.vmZustand(v);
+        if (z.status === 'running' && !z.faehrtHerunter) return;
         let ok = false; let text: string;
         if (!z.status) text = 'Zustand nicht lesbar — bitte prüfen';
-        else if (!starten) text = 'ist AUS (lief vor dem Change), nicht automatisch gestartet';
+        else if (!starten) text = `${z.faehrtHerunter ? 'fährt gerade HERUNTER' : 'ist AUS'} (lief vor dem Change), nicht automatisch gestartet`;
         else if (v.nurAlarm) text = 'ist AUS (lief vor dem Change) — nicht gestartet, weil der Plan sie nicht eindeutig nennt';
         else if (z.lock) text = `ist AUS und gesperrt (${z.lock}) — nicht gestartet`;
         else if (gefahr) text = `ist AUS — nicht gestartet, weil ${gefahr} ihre Platten berührt haben kann`;
@@ -738,14 +758,14 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
           for (let n = 0; n < 3 && !ok; n++) {
             if (n) await this.schlafe(this.takt.wartenAbstandMs);
             r = await this.aktion('proxmox', 'start_vm', { vmid: v.vmid }, WIEDERANLAUF_MS).catch(err => ({ ok: false, fehler: (err as Error).message }));
-            ok = (await this.vmZustand(v)).status === 'running';
+            const nach = await this.vmZustand(v); ok = nach.status === 'running' && !nach.faehrtHerunter;
           }
           text = ok ? 'war aus und wurde automatisch wieder gestartet' : `ist AUS, Start gescheitert: ${String(r.fehler ?? 'läuft nicht').slice(0, 200)}`;
         }
         if (!ok) alleOben = false;
         eintraege.push({ vmid: v.vmid, name: v.name, ok, text, zeit: this.iso() });
       } catch (err) { alleOben = false; eintraege.push({ vmid: v.vmid, name: v.name, ok: false, text: `Prüfung gescheitert: ${(err as Error).message.slice(0, 150)}`, zeit: this.iso() }); }
-    }
+    }));
     if (!eintraege.length) return true;
     lauf.wiederanlauf = eintraege;
     this.log('v2020 Wiederanlauf', { id: c.id, starten, vms: eintraege.map(e => ({ vmid: e.vmid, ok: e.ok, text: e.text })) });

@@ -92,6 +92,25 @@ describe('Wiederanlauf-Garantie', () => {
       expect(r.l.rueckweg?.find(x => x.zuSchritt === 1)).toMatchObject({ ok: false });
     }
   });
+  // v2023 — Realfall 24.12.: der Rückweg brach ab, während die VM noch herunterfuhr; ein einzelner Blick sah „running“
+  const langsam = async (sicht: (n: number) => Record<string, unknown>) => {
+    const w = welt(plan({ skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'pve1', befehl: 'RUECK' } })); let blicke = 0; let starts = 0; let gestartet = false;
+    w.deps.fernAusfuehren = async (_n, b) => ({ code: /^(?:UPDATE|RUECK)/.test(b) ? 1 : 0, stdout: '', stderr: '' });
+    w.deps.fuehreAus = async (_s, i) => i.action === 'list_vms' ? { success: true, data: [{ vmid: 142, name: 'authProxy', node: 'pve1', status: 'running' }] }
+      : i.action === 'vm_status' ? { success: true, data: gestartet ? { status: 'running' } : sicht(++blicke) }
+        : i.action === 'start_vm' ? (starts++, gestartet = true, { success: true, data: { vmid: 142 } }) : { success: true, data: {} };
+    await new ChangeMotor(w.deps).anstossen(); for (let i = 0; i < 40; i++) await new Promise(r => setTimeout(r, 5));
+    return { starts, l: w.c.lauf as ChangeLauf };
+  };
+  it('v2023 VM fährt beim ersten Blick noch herunter: abwarten, dann starten', async () => {
+    const r = await langsam(n => n <= 12 ? { status: 'running', faehrt_herunter: true } : { status: 'stopped' });
+    expect(r.starts).toBe(1); expect(r.l.wiederanlauf?.[0]).toMatchObject({ vmid: 142, ok: true });
+  });
+  it('v2023 Stopp-Auftrag noch nicht sichtbar: erst nach mehreren ruhigen Blicken gilt „läuft“', async () => {
+    expect((await langsam(n => ({ status: n <= 2 ? 'running' : 'stopped' }))).starts).toBe(1);
+    const stabil = await langsam(() => ({ status: 'running' }));
+    expect(stabil.starts).toBe(0); expect(stabil.l.wiederanlauf).toBeUndefined();
+  });
   it('Anhalten: nur Alarm, kein Start (die VM kann absichtlich stehen)', async () => {
     const r = await lauf(plan({ keiner: 'Test' }, { beiFehler: 'anhalten' }));
     expect(r.starts()).toBe(0); expect(r.l.phase).toBe('angehalten');

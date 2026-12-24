@@ -914,11 +914,20 @@ export class ProxmoxSkill extends Skill {
       `/nodes/${resolved.node}/${resolved.type}/${vmid}/status/current`,
     );
 
+    // v2023 — „running“ sagt nichts über ein laufendes Herunterfahren: HA-Zustand (request_stop) und aktive Aufgabe der VM dazu
+    if (data.status === 'running') {
+      const ha = (data.ha as { managed?: number; state?: string } | undefined) ?? {};
+      const aktiv = await this.get<Array<{ type?: string; id?: string; endtime?: number }>>(`/nodes/${resolved.node}/tasks?source=active&vmid=${vmid}`).catch(() => []);
+      data.faehrt_herunter = (!!ha.managed && /^(?:request_stop|stopped)$/.test(ha.state ?? ''))
+        || (Array.isArray(aktiv) && aktiv.some(t => !t.endtime && String(t.id ?? vmid) === String(vmid) && /^(?:qm|vz)(?:shutdown|stop)$|^hastop$/.test(t.type ?? '')));
+    }
+
     const lines = [
       `## VM ${vmid} (${resolved.type}) on ${resolved.node}`,
       '',
       `**Name:** ${(data.name as string) ?? '-'}`,
       `**Status:** ${data.status}`,
+      ...(data.faehrt_herunter ? ['**Achtung:** fährt gerade herunter'] : []),
       `**CPU:** ${pct(data.cpu as number | undefined)} (${data.cpus ?? '-'} cores)`,
       `**RAM:** ${bytes(data.mem as number | undefined)} / ${bytes(data.maxmem as number | undefined)}`,
       ...(resolved.type === 'qemu' ? [RAM_HOST_SICHT] : []),
@@ -1354,7 +1363,8 @@ export class ProxmoxSkill extends Skill {
       try {
         // Snapshot mit RAM: Proxmox startet selbst; sonst hier
         const s = await this.get<{ status?: string }>(`${basis}/status/current`).catch(() => undefined);
-        if (s?.status !== 'running') await this.aufgabeOderFehler(await this.post<string>(`${basis}/status/start`), 120_000, 'Starten', true);
+        // v2023 — nach einem Fehler kann der Stopp-Auftrag im HA-Manager noch offen sein: Sollzustand „started“ immer neu setzen
+        if (s?.status !== 'running' || (fehler && vorher.ha?.managed)) await this.aufgabeOderFehler(await this.post<string>(`${basis}/status/start`), 120_000, 'Starten', true);
         laeuft = await this.warteZustand(node, type, vmid, 'running', 180_000);
         if (!laeuft) fehler = `${fehler ? `${fehler}; ` : ''}VM läuft nach dem Start nicht`;
       } catch (err) { fehler = `${fehler ? `${fehler}; ` : ''}${(err as Error).message}`; }

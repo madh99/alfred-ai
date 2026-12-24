@@ -5,6 +5,12 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Wiederanlauf auch bei langsamem Herunterfahren (v2023)
+
+- **Endzustand statt Momentaufnahme:** Scheiterte ein Rückweg, während die VM noch herunterfuhr, sah der Wiederanlauf „läuft“, startete nichts, und Sekunden später war sie aus. Er wartet ein laufendes Herunterfahren jetzt ab (bis 10 Minuten) und glaubt „läuft“ erst nach mehreren ruhigen Blicken. Gefunden bei der Vorbereitung der Generalprobe zum Ausfall vom 24.12.
+- **`vm_status` zeigt ein laufendes Herunterfahren an**, erkannt am HA-Zustand oder an der aktiven Aufgabe der VM.
+- **Offener Stopp-Auftrag im HA-Manager:** Bricht das Zurücksetzen auf einen Snapshot ab, setzt der Baustein den Sollzustand wieder auf „started“, auch wenn die VM in diesem Moment noch läuft.
+
 ### Fixed — Generalprobe-Pflicht ohne Schlupflöcher (v2022)
 
 - **Auch ausgeschaltete VMs zählen:** Zwischen Freigabe und Start können Stunden liegen. Die Pflicht gilt deshalb für jede bestehende VM, nicht nur für gerade laufende.
