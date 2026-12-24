@@ -5,6 +5,17 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Generalprobe-Pflicht und Webseiten-Wächter (v2021)
+
+- **Generalprobe vor der Freigabe:** Ein Change, der eine laufende VM ausschalten kann, lässt sich erst freigeben, wenn Zurücksetzen und Wiederanlauf an einer Test-VM unter Proxmox-HA bewiesen sind. Der Beweis gilt 180 Tage. Realfall 24.12.: Der Rückweg von authProxy war nie unter HA gelaufen. Notfall-Changes bleiben möglich, mit deutlichem Hinweis.
+- **Webseiten-Wächter:** Alfred ruft jede Minute alle veröffentlichten Domains über ihre öffentliche Adresse auf, unabhängig von Changes. Fallen mehrere gleichzeitig aus, kommt der Alarm nach zwei Fehlversuchen, bei einer einzelnen nach fünf. Bei einem größeren Ausfall folgt alle 30 Minuten eine Erinnerung, am Ende eine Entwarnung mit Dauer. Ein laufender Change wird genannt.
+- **Keine Fehlalarme:** Dauerhaft defekte Einträge und ein Ausfall des eigenen Internetzugangs lösen keinen Alarm aus. Ein abgelaufenes Zertifikat zählt als nicht erreichbar.
+
+### Fixed — Wiederanlauf startet nur eindeutig gemeinte VMs (v2021)
+
+- **Klarer Bezug nötig:** Eine bloße Zahl im Plan, etwa ein Port, führt nur noch zu einer Meldung und nie zu einem Start.
+- **Rückweg nach Abschluss:** Maßstab ist, was unmittelbar vor dem Rückweg läuft. Eine inzwischen absichtlich ausgeschaltete VM bleibt aus.
+
 ### Fixed — Eine VM bleibt nach einem gescheiterten Change nicht mehr aus (v2020)
 
 - **Wiederanlauf-Garantie:** Beim Start merkt sich der Change-Motor, welche der im Plan genannten VMs und Container laufen. Nach einem Rückweg, ob gelungen oder gescheitert, startet er jede davon wieder, die aus ist, und wiederholt den Start bei Fehlern. Realfall 24.12.: Der Rückweg eines Docker-Updates fuhr authProxy herunter und brach dann ab, alle Webseiten waren 1 Stunde 45 Minuten weg.

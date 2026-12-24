@@ -50,6 +50,8 @@ interface VmEntry {
   uptime?: number;
   netin?: number;
   netout?: number;
+  /** v2021 — Zustand unter Proxmox-Hochverfügbarkeit (fehlt, wenn nicht verwaltet) */
+  hastate?: string;
 }
 
 /**
@@ -725,6 +727,10 @@ export class ProxmoxSkill extends Skill {
       for (const vm of qemuList) entries.push({ ...vm, node: n.node, type: 'qemu' });
       for (const ct of lxcList) entries.push({ ...ct, node: n.node, type: 'lxc' });
     }
+
+    // v2021 — HA-Zustand gibt es nur in der Cluster-Sicht; ohne sie fehlt nur dieses Feld
+    const ha = await this.get<Array<{ vmid?: number; hastate?: string }>>('/cluster/resources?type=vm').catch(() => []);
+    if (Array.isArray(ha)) for (const h of ha) { const e = h.hastate ? entries.find(x => x.vmid === h.vmid) : undefined; if (e) e.hastate = h.hastate; }
 
     this.vmCache = { entries, ts: now };
     return entries;

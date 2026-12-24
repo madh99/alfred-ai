@@ -11,7 +11,7 @@ import type { CmdbChangeRequest, SkillResultAttachment } from '@alfred/types';
 import { befehlsklasse } from '../fernzugriff/regeln.js';
 import { schwaerze } from '../fernzugriff/kaefig.js';
 import { leseDocker, LINUX_BEFEHLE } from './sammler.js';
-import { unaufgeloesterVerweis, vorgaengerWertMangel, datenWerte, geheimNamen, kuerzeDaten, laufBericht, loeseAuf, merkeVerlauf, restWirkung, rueckwegSchritte, rueckwegUnabhaengig, genannteVms, geplantAus, startGefahr, textErfuellt, wirkt, MAX_AUSGABE, type ChangeLauf, type LaufVm, type SchrittErgebnis } from './change-lauf.js';
+import { unaufgeloesterVerweis, vorgaengerWertMangel, datenWerte, geheimNamen, kuerzeDaten, laufBericht, loeseAuf, merkeVerlauf, restWirkung, rueckwegSchritte, rueckwegUnabhaengig, genannteVms, laufendeAus, geplantAus, startGefahr, textErfuellt, wirkt, MAX_AUSGABE, type ChangeLauf, type LaufVm, type SchrittErgebnis } from './change-lauf.js';
 import { ohneGeheimnisse } from './tresor.js';
 import { randomBytes } from 'node:crypto';
 import { aktionsArt, ZEITLIMIT_STANDARD_S, type ChangeSchritt, type Pruefung } from './change-schritte.js';
@@ -681,8 +681,7 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
     try {
       const r = await this.d.fuehreAus('proxmox', { action: 'list_vms' }, 60_000);
       if (!r.success || !Array.isArray(r.data)) throw new Error(String(r.error ?? 'keine Liste'));
-      const alle = (r.data as Array<{ vmid?: unknown; name?: unknown; node?: unknown; status?: unknown }>)
-        .filter(v => v.status === 'running' && Number.isInteger(Number(v.vmid))).map(v => ({ vmid: Number(v.vmid), name: String(v.name ?? v.vmid), ...(v.node ? { node: String(v.node) } : {}) }));
+      const alle = laufendeAus(r.data);
       const vms = genannteVms((c.schritte ?? []) as ChangeSchritt[], c.title, alle);
       if (vms.length) this.log('v2020 laufende VMs vor dem Change', { id: c.id, vms: vms.map(v => v.vmid) });
       return vms;
@@ -730,6 +729,7 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
         let ok = false; let text: string;
         if (!z.status) text = 'Zustand nicht lesbar — bitte prüfen';
         else if (!starten) text = 'ist AUS (lief vor dem Change), nicht automatisch gestartet';
+        else if (v.nurAlarm) text = 'ist AUS (lief vor dem Change) — nicht gestartet, weil der Plan sie nicht eindeutig nennt';
         else if (z.lock) text = `ist AUS und gesperrt (${z.lock}) — nicht gestartet`;
         else if (gefahr) text = `ist AUS — nicht gestartet, weil ${gefahr} ihre Platten berührt haben kann`;
         else {
@@ -944,7 +944,12 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
   private async rueckweg(o: string, c: CmdbChangeRequest, lauf: ChangeLauf, grund: string): Promise<void> {
     this.laufend.add(c.id);
     try {
+      const ersterVersuch = lauf.rueckweg === undefined;
       lauf.phase = 'rueckweg'; lauf.grund = grund; lauf.rueckweg = lauf.rueckweg ?? [];
+      // v2021 — Rückweg eines schon abgeschlossenen Changes (Störung danach): der Stand vom Start ist veraltet, eine inzwischen absichtlich
+      // ausgeschaltete VM darf nicht anspringen. Maßstab ist, was unmittelbar vor diesem Rückweg läuft. Nur beim ersten Versuch: nach einem
+      // unterbrochenen Rückweg ist die VM vielleicht schon aus und muss trotzdem wieder starten.
+      if (c.status === 'completed' && ersterVersuch) { lauf.liefVorher = await this.laufendeVms(c); delete lauf.wiederanlauf; }
       await this.d.itsm.motorSetze(o, c.id, { lauf });
       const rw = rueckwegSchritte((c.schritte ?? []) as ChangeSchritt[], lauf.ergebnisse).filter(s => !lauf.rueckweg!.some(r => r.zuSchritt === s.nr && r.ok));
       let allesOk = true;

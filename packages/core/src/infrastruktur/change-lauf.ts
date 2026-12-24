@@ -19,7 +19,13 @@ export interface SchrittErgebnis {
   pruefung?: { ok: boolean; text: string; versuche: number; ausgabe?: string };
 }
 export interface RueckwegErgebnis { zuSchritt: number; ok: boolean; text: string; zeit: string }
-export interface LaufVm { vmid: number; name: string; node?: string }
+/** nurAlarm: der Plan enthält nur die Zahl ohne VM-Bezug (z. B. ein Port) — nie automatisch starten, nur melden */
+export interface LaufVm { vmid: number; name: string; node?: string; nurAlarm?: boolean; /** v2021 — steht unter Proxmox-Hochverfügbarkeit */ ha?: boolean }
+/** v2021 — laufende VMs/Container aus der Antwort von proxmox.list_vms */
+export function laufendeAus(daten: unknown): LaufVm[] {
+  return (daten as Array<{ vmid?: unknown; name?: unknown; node?: unknown; status?: unknown; hastate?: unknown }>).filter(v => v.status === 'running' && Number.isInteger(Number(v.vmid)))
+    .map(v => ({ vmid: Number(v.vmid), name: String(v.name ?? v.vmid), ...(v.node ? { node: String(v.node) } : {}), ...(v.hastate === 'started' ? { ha: true } : {}) }));
+}
 export interface ChangeLauf {
   phase: LaufPhase;
   /** Nummer des Schritts, der gerade läuft bzw. an dem angehalten wurde */
@@ -344,14 +350,19 @@ export function rueckwegSchritte(schritte: ChangeSchritt[], ergebnisse: SchrittE
 }
 
 /**
- * v2020 — VMs, die der Plan irgendwo nennt: als eigenständige Zahl (qm …, vmid, VM=122, vm-122-disk, ['qm','start','122']) oder mit
- * Namen. Absichtlich weit gefasst: eine zu viel gemerkte VM hat keine Folgen, solange sie weiterläuft.
+ * v2020 — VMs, die der Plan nennt. v2021 — automatisch gestartet wird nur bei klarem VM-Bezug: vmid-Parameter, VM/CT/vmid vor der Zahl
+ * (VM 122, VM=122, vm:122, vm-122-disk), qm/pct/pvesr/ha-manager … 122 (auch als Python-Liste), /qemu/122, /lxc/122 oder der Name. Eine
+ * Zahl ohne Bezug (Port 110) führt höchstens zu einer Meldung.
  */
 export function genannteVms(schritte: ChangeSchritt[], titel: string, vms: LaufVm[]): LaufVm[] {
   const text = `${titel}\n${JSON.stringify(schritte)}`;
   const zahlen = new Set(text.match(/\d+/g) ?? []);
   const klein = text.toLowerCase();
-  return vms.filter(v => zahlen.has(String(v.vmid)) || (v.name.length >= 3 && klein.includes(v.name.toLowerCase())));
+  // Anführungszeichen, Kommas, Klammern und Escapes wie Leerzeichen — alle Schreibformen eines Befehls
+  const flach = klein.replace(/\\+[nrt"']?|["'`,[\](){}]/g, ' ').replace(/\s+/g, ' ');
+  const bezug = (id: number) => new RegExp(`(?:\\b(?:\\w*(?:vm|ct|vmid|ctid|container|subvol|vms)|vm-?id)[ :=#/_-]{1,3}|/(?:qemu|lxc)/|\\b(?:qm|pct|pvesr|ha-manager|vzdump|qmrestore)\\b[^;&|]{0,60}?[ :])${id}(?![\\d.])`).test(flach);
+  const imNamen = (n: string) => n.length >= 3 && new RegExp(`(?<![\\w-])${n.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(klein);
+  return vms.flatMap(v => bezug(v.vmid) || imNamen(v.name) ? [v] : zahlen.has(String(v.vmid)) ? [{ ...v, nurAlarm: true }] : []);
 }
 
 /**

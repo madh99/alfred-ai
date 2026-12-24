@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { CmdbChangeRequest } from '@alfred/types';
 import { ChangeMotor, ownerFrageVeraltet, ueberspringbar, type MotorDeps } from './change-motor.js';
-import { geplantAus, loeseAuf, merkeVerlauf, pfadWert, restWirkung, rueckwegSchritte, textErfuellt, unaufgeloesterVerweis, kuerzeDaten, MAX_DATEN, BASE64_DATEN_MAX, BASE64_DATEN_SUMME, type ChangeLauf } from './change-lauf.js';
+import { geplantAus, genannteVms, loeseAuf, merkeVerlauf, pfadWert, restWirkung, rueckwegSchritte, textErfuellt, unaufgeloesterVerweis, kuerzeDaten, MAX_DATEN, BASE64_DATEN_MAX, BASE64_DATEN_SUMME, type ChangeLauf } from './change-lauf.js';
 import type { ChangeSchritt } from './change-schritte.js';
 
 // I4 — Ausführungsmotor gegen Attrappen (kein echter Host)
@@ -108,6 +108,28 @@ describe('Wiederanlauf-Garantie', () => {
         : i.action === 'vm_status' ? { success: true, data: { status: ++abfragen > 5 ? 'stopped' : 'running' } } : { success: true, data: [] };
     await new ChangeMotor(w.deps).anstossen(); for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 5));
     expect(abfragen).toBe(6); expect(w.c.status).toBe('completed');
+  });
+  it('v2021 klarer VM-Bezug startet, eine bloße Zahl alarmiert nur', () => {
+    const vm = (vmid: number, name = 'x' + vmid) => ({ vmid, name });
+    const b = (befehl: string, vms = [vm(122)]) => genannteVms([S({ nr: 1, skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'pve1', befehl } })], 'T', vms);
+    for (const t of ['qm guest exec 122 -- true', 'VM=122; x', 'vmid: 122', 'pvesr disable 122-0', "run(['qm','guest','exec','122'])", 'zfs list tank/vm-122-disk-0', 'ha-manager status vm:122', 'curl /nodes/pve1/qemu/122/config', 'set -e\nqm config 122'])
+      expect(b(t), t).toEqual([vm(122)]);
+    expect(genannteVms([S({ nr: 1, skill: 'proxmox', aktion: 'create_snapshot', parameter: { vmid: 122 } })], 'T', [vm(122)])).toEqual([vm(122)]);
+    expect(b('nc -z host 110', [vm(110)])).toEqual([{ ...vm(110), nurAlarm: true }]);
+    expect(b('ping 192.168.1.122')).toEqual([{ ...vm(122), nurAlarm: true }]);
+    expect(b('systemctl restart authProxy', [vm(9, 'authProxy')])).toEqual([vm(9, 'authProxy')]);
+    expect(b('echo nichts')).toEqual([]);
+  });
+  it('v2021 Rückweg eines abgeschlossenen Changes: eine inzwischen ausgeschaltete VM bleibt aus', async () => {
+    const w = welt([S({ nr: 1, skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'pve1', befehl: 'x vm=142' }, einordnung: 'aendern', rueckweg: { skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'pve1', befehl: 'zurueck' } } })]);
+    let an = true; let starts = 0;
+    w.deps.fuehreAus = async (_s, i) => i.action === 'list_vms' ? { success: true, data: [{ vmid: 142, name: 'authProxy', status: an ? 'running' : 'stopped' }] }
+      : i.action === 'vm_status' ? { success: true, data: { status: an ? 'running' : 'stopped' } } : (i.action === 'start_vm' && starts++, { success: true, data: {} });
+    const m = new ChangeMotor(w.deps); await m.anstossen(); await warte(m);
+    expect(w.c.status).toBe('completed');
+    an = false; const l = w.c.lauf as ChangeLauf; l.stoerungen = [{ incidentId: 'i', titel: 't', schwere: 'high', zeit: 'x' }];
+    expect(await m.steuern('o', 'chg-1', 'rueckweg')).toContain('Rückweg läuft'); await warte(m);
+    expect(starts).toBe(0); expect(w.c.status).toBe('rolled_back');
   });
   it('geplantes Ausschalten meldet nach erfolgreichem Ende nichts', () => {
     const s = (nr: number, aktion: string) => S({ nr, skill: 'proxmox', aktion, parameter: { vmid: 142 } });

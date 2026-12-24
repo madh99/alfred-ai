@@ -603,7 +603,7 @@ export function befehlNurLesend(befehl: string): boolean {
 export function vmSteuerungRoh(roh: string): string | undefined {
   const b = ohneSuchmuster(roh).replace(/\\\r?\n/g, ' ').replace(/["'`,[\]()]/g, ' ').replace(/[ \t]+/g, ' ');
   const m = /(?:^|[\s;&|/=])(?:(?:qm|pct)|\$\{?\w*(?:qm|pct)\w*\}?) (shutdown|stop|reboot|reset|suspend|rollback)(?=$|[\s;&|])/i.exec(b)
-    ?? /\bha-manager (?:set|remove|crm-command)\b/.exec(b)
+    ?? /\bha-manager (?:(?:set|crm-command)\b|add\b[^;&|\n]*\b(?:stopped|disabled|ignored)\b)/.exec(b) // remove schaltet die VM nicht aus (Rückweg von add)
     ?? /\bpvesh (?:create|set) \S*\/(?:status\/(?:shutdown|stop|reboot|reset|suspend)|rollback)\b/.exec(b)
     ?? /\bzfs rollback\b[^;&|\n]*\b(?:vm|subvol)-\d+-/.exec(b);
   return m ? `„${m[0].trim()}“ im eigenen Befehl — VMs und Container in Changes nur über die Bausteine proxmox.shutdown_vm / stop_vm / reboot_vm / rollback_snapshot steuern (warten auf den echten Zustand, auch unter Proxmox-HA; rollback_snapshot startet die VM danach wieder). Als Rückweg einer VM-Änderung genau proxmox.rollback_snapshot` : undefined;

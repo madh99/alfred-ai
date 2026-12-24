@@ -7,6 +7,8 @@ import type { CmdbChangeRequest } from '@alfred/types';
 import type { ChangeSchrittDaten } from '@alfred/storage';
 import { changeFingerabdruck, freigabeText, plaeneAusSchritten, pruefeChangePlan, schrittText, pruefText, zyklus, type Auswirkung, type ChangePlan, type ChangeSchritt, type PruefKontext } from './change-schritte.js';
 import { gegenpruefungAusloeser, vermerkText, grenzeText, MAX_GEGENPRUEFUNGEN, ULTRA_QUELLE, type UltraBefund, type GegenpruefungVermerk } from './ultra-gegenpruefung.js'; // Spec Stufe ultra U2.2
+import { pruefeGeneralprobe } from './generalprobe.js';
+import type { LaufVm } from './change-lauf.js';
 import { EinwandDienst } from './einwand.js'; // v1985 offenText
 
 export interface ChangeSpeicher {
@@ -63,6 +65,8 @@ export interface ChangeDeps {
   bestaetigung?: (frage: { description: string; params: Record<string, unknown> }) => Promise<boolean>;
   jetzt?: () => number;
   protokoll?: (msg: string, daten: Record<string, unknown>) => void;
+  /** v2021 — laufende VMs für die Generalprobe-Pflicht (wirft, wenn nicht lesbar) */
+  laufendeVms?: () => Promise<LaufVm[]>;
   /** I4 — nach jeder Owner-Freigabe (Motor anstoßen) */
   nachFreigabe?: () => void;
   /** v1688 — nach einer Plankorrektur veraltete Owner-Fragen zurückziehen */
@@ -294,6 +298,8 @@ export class ChangePlanung {
     if (e.fehler.length) return { ok: false, fehler: e.fehler };
     const aus = await this.d.auswirkung(e.betroffeneIds);
     if (aus.offeneIncidents.some(i => /\b(critical|kritisch)\b/i.test(i)) && vorlage !== 'neustart_unhealthy') return { ok: false, fehler: [`Offener kritischer Incident auf betroffenen Assets (${aus.offeneIncidents.join('; ')}) — kein Standard-Change`] };
+    const gp = await this.generalprobe(owner, e.plan.schritte, false);
+    if (gp.grund) return { ok: false, fehler: [gp.grund] };
     const d = this.daten(e.plan, e.betroffeneIds, [], aus, [...e.hinweise, `Standard-Change aus Vorlage ${vorlage} (vom Owner vorab freigegeben)`, ...this.auswirkungsHinweise(aus, 'normal')]);
     (d.pruefung as unknown as { zusatz: Record<string, unknown> }).zusatz = { ...((d.pruefung as unknown as { zusatz?: Record<string, unknown> }).zusatz ?? {}), vorlage, merkmal };
     const c = await this.d.itsm.legeStandardAn(owner, d, vorlage);
@@ -404,6 +410,11 @@ export class ChangePlanung {
     return t.length === 1 ? t[0]! : null;
   }
 
+  /** v2021 — kann der Plan eine laufende VM ausschalten, muss der Rückweg an einer Test-VM bewiesen sein */
+  private async generalprobe(owner: string, schritte: ChangeSchritt[], notfall: boolean): Promise<{ grund?: string; hinweis?: string }> {
+    return this.d.laufendeVms ? pruefeGeneralprobe(schritte, notfall, this.d.laufendeVms, () => this.d.itsm.liste(owner), this.d.jetzt?.() ?? Date.now()) : {};
+  }
+
   /** Vor jeder Freigabe: gespeicherten Plan erneut prüfen (CMDB/Skills können sich geändert haben), Fingerabdruck vergleichen, Sperren. */
   async freigabeBereit(owner: string, c: CmdbChangeRequest): Promise<{ ok: true; auswirkung: Auswirkung; hinweise: string[] } | { ok: false; grund: string }> {
     if (!c.schritte?.length) return { ok: false, grund: 'Change ohne Schritte' };
@@ -419,7 +430,9 @@ export class ChangePlanung {
     if (changeFingerabdruck(e.plan, e.betroffeneIds, c.abhaengigVon ?? []) !== c.fingerabdruck) return { ok: false, grund: 'Gespeicherter Plan und Fingerabdruck passen nicht zusammen — Change neu planen' };
     const aus = await this.d.auswirkung(c.affectedAssetIds, c.id);
     if (c.type !== 'emergency' && aus.offeneIncidents.some(i => /\b(critical|kritisch)\b/i.test(i))) return { ok: false, grund: `Offener kritischer Incident auf betroffenen Assets (${aus.offeneIncidents.join('; ')}) — erst klären oder als Notfall-Change planen` };
-    return { ok: true, auswirkung: aus, hinweise: [...(c.pruefung?.hinweise ?? []), ...this.auswirkungsHinweise(aus, c.type === 'emergency' ? 'notfall' : 'normal')] };
+    const gp = await this.generalprobe(owner, c.schritte as ChangeSchritt[], c.type === 'emergency');
+    if (gp.grund) return { ok: false, grund: gp.grund };
+    return { ok: true, auswirkung: aus, hinweise: [...(c.pruefung?.hinweise ?? []), ...(gp.hinweis ? [gp.hinweis] : []), ...this.auswirkungsHinweise(aus, c.type === 'emergency' ? 'notfall' : 'normal')] };
   }
 
   /**

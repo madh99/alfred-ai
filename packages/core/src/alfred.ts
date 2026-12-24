@@ -595,6 +595,9 @@ export class Alfred {
   /** v1347 — Ablage zugestellter Anhänge (data/anhaenge). */
   private anhangAblage?: import('./anhang-ablage.js').AnhangAblage;
 
+  /** v2021 — Webseiten-Wächter, jede Minute; der Job „webseiten-waechter“ im Register überwacht, ob er wirklich läuft */
+  private webseitenWaechter?: import('./lebenszeichen/webseiten-waechter.js').WebseitenWaechter;
+
   private registriereJob(def: import('./lebenszeichen/job-register.js').JobDefinition): void {
     if (!this.jobRegister) { this.logger.error({ job: def.key }, 'Lebenszeichen: Job-Register fehlt — Job NICHT registriert'); return; }
     this.jobRegister.registriere(def);
@@ -7186,6 +7189,38 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
         takt: { art: 'intervall', minuten: 30 }, bereich: 'global', startVerzoegerungMin: 3, timeoutMin: 9,
         run: async () => ({ ok: true, zaehler: await gsLauf() }),
       });
+      // v2021 — Webseiten-Wächter (Owner 24.12.): jede Minute, unabhängig von Changes; der Job im 10-min-Raster ist sein Lebenszeichen
+      {
+        const { WebseitenWaechter } = await import('./lebenszeichen/webseiten-waechter.js');
+        type Stand = import('./lebenszeichen/webseiten-waechter.js').WaechterStand;
+        const { CmdbRepository: CmdbWeb, ItsmRepository: ItsmWeb } = await import('@alfred/storage');
+        const dbWeb = this.database.getAdapter();
+        const cmdbWeb = new CmdbWeb(dbWeb); const itsmWeb = new ItsmWeb(dbWeb);
+        const ownerWeb = () => { const o = this.ownerMasterUserId ?? this.tryOwner(); if (!o) throw new Error('kein Owner bekannt'); return o; };
+        const waechter = new WebseitenWaechter({
+          domains: async () => (await cmdbWeb.listAssets(ownerWeb(), { sourceSkill: 'nginx_proxy_manager' } as never)).filter(a => a.assetType === 'proxy_host' && a.status === 'active').flatMap(a => (a.attributes as { domain_names?: string[] }).domain_names ?? [a.name]),
+          lade: () => leseZustand<Stand>(() => skillStateRepo.get(ownerWeb(), 'webseiten', 'stand'), { seiten: {} }),
+          speichere: async s => { await skillStateRepo.set(ownerWeb(), 'webseiten', 'stand', JSON.stringify(s)); },
+          zusatz: async () => {
+            const c = (await itsmWeb.listChangeRequests(ownerWeb(), { limit: 100 })).filter(x => x.status === 'in_progress');
+            return c.length ? `Gerade läuft: ${c.map(x => `${x.title} (${x.id.slice(0, 8)}${x.ausfallMinuten ? `, geplante Unterbrechung bis ${x.ausfallMinuten} min` : ''})`).join('; ')}` : '';
+          },
+          melde: async (text, dringend) => {
+            this.logger.warn({ text }, 'v2021 Webseiten-Wächter meldet');
+            const ziele = await this.meldeOhneModell(text);
+            const push = await this.pushDienst?.anOwner({ titel: dringend ? 'Webseiten nicht erreichbar' : 'Webseiten wieder erreichbar', text: text.slice(0, 180), art: 'hinweis', stufe: dringend ? 'time-sensitive' : 'active' }).then(() => true, () => false);
+            if (!ziele.length && !push) throw new Error('Meldung nicht zustellbar');
+          },
+        });
+        waechter.starte();
+        this.webseitenWaechter = waechter;
+        this.logger.info('v2021 Webseiten-Wächter gestartet (jede Minute)');
+        this.registriereJob({
+          key: 'webseiten-waechter', beschreibung: 'Öffentliche Webseiten jede Minute von außen aufrufen, Ausfall sofort melden',
+          takt: { art: 'intervall', minuten: 10 }, bereich: 'global', startVerzoegerungMin: 9,
+          run: async () => { const b = waechter.bericht(); if (b.fehlertext) this.logger.warn({ fehler: b.fehlertext }, 'v2021 Webseiten-Wächter: Lauf gescheitert'); return { ok: b.ok, zaehler: b.zaehler }; },
+        });
+      }
       this.guthabenLeer = async (anbieter: string) => {
         const owner = this.ownerMasterUserId ?? this.tryOwner();
         if (!owner || !/^(openai|anthropic)$/.test(anbieter)) return;
@@ -7822,6 +7857,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             protokoll: (msg, daten) => this.logger.info(daten, msg),
           });
         }
+        const { laufendeAus: laufendeAusGp } = await import('./infrastruktur/change-lauf.js');
         this.changePlanung = new ChangePlanung({
           itsm: {
             liste: (o) => itsmI3.listChangeRequests(o, { limit: 500 }),
@@ -7835,6 +7871,14 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
           skill: (n) => skillRegistry.get(n) as never,
           assets: async () => { const o = ownerFz(); if (!o) return []; return (await cmdbFz.listAssets(o).catch(() => [])).filter(a => a.status !== 'decommissioned').map(a => ({ id: a.id, name: a.name, ...(a.hostname ? { hostname: a.hostname } : {}), status: a.status, assetType: a.assetType, ...(a.sourceId ? { sourceId: a.sourceId } : {}), ...(a.sourceSkill ? { sourceSkill: a.sourceSkill } : {}), ...(a.environment ? { environment: a.environment } : {}) })); },
           auswirkung: auswirkungI3,
+          // v2021 — Generalprobe-Pflicht: welche VMs laufen gerade?
+          laufendeVms: async () => {
+            const px = skillRegistry.get('proxmox'); const o = ownerFz() ?? '';
+            if (!px) throw new Error('Skill proxmox nicht verfügbar');
+            const r = await skillSandbox.execute(px, { action: 'list_vms' }, { userId: o, masterUserId: o, platform: 'api', chatId: '', conversationId: '' } as never, 60_000);
+            if (!r.success || !Array.isArray(r.data) || !r.data.length) throw new Error(String(r.error ?? 'keine VM-Liste'));
+            return laufendeAusGp(r.data);
+          },
           bestaetigung: async (frage) => {
             if (!this.confirmationQueue) return false;
             const chatId = this.config.security?.ownerUserId ?? '';
@@ -17942,6 +17986,7 @@ A clean, idiomatic scaffold matching the stack. After this, "npm run dev" (or eq
     this.adapterClaimManager?.stop();
     this.clusterManager?.stopPgHeartbeat();
     this.jobRegister?.stop();
+    this.webseitenWaechter?.stoppe();
     this.haEreignisQuelle?.stop();
     await this.providerPuls?.schreibe().catch(() => undefined);
     if (this.topicCollector) {

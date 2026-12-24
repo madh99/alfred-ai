@@ -1100,6 +1100,12 @@ describe('v2020 VM-Steuerung im eigenen Befehl', () => {
     for (const b of ['qm shutdown 122 --timeout 90 --forceStop 0', 'if ! /usr/sbin/qm stop 122; then exit 1; fi', 'QM=/usr/sbin/qm; $QM rollback 122 vor', '"${QM_BIN}" shutdown 122', "python3 -c \"s.run(['qm','shutdown','122'])\"", 'pct stop 110', 'ha-manager set vm:122 --state stopped', 'ha-manager crm-command stop vm:122 60', 'pvesh create /nodes/pve1/qemu/122/status/stop', 'pvesh create /nodes/pve1/qemu/122/snapshot/vor/rollback', 'zfs rollback -r tank/vm-122-disk-0@vor', 'set -e\nqm shutdown \\\n 122'])
       expect(vmSteuerungRoh(b), b).toBeTruthy();
   });
+  it('v2021 ha-manager: aufnehmen und herausnehmen erlaubt, ausgeschaltet aufnehmen nicht', () => {
+    expect(vmSteuerungRoh('ha-manager add vm:190 --state started')).toBeUndefined();
+    expect(vmSteuerungRoh('ha-manager remove vm:190')).toBeUndefined();
+    expect(vmSteuerungRoh('ha-manager add vm:122 --state stopped')).toBeTruthy();
+    expect(vmSteuerungRoh('ha-manager set vm:122 --state stopped')).toBeTruthy();
+  });
   it('lässt Lesen, Starten, Gast-Befehle und Dienste zu', () => {
     for (const b of ['qm status 122', 'qm config 122', 'qm start 122', 'qm guest exec 122 -- systemctl stop docker', 'ha-manager status', 'docker stop app', 'zfs rollback tank/daten@vor', "journalctl | grep 'qm shutdown'", 'pvesh get /nodes/pve1/qemu/122/status/current', 'systemctl stop qmeventd'])
       expect(vmSteuerungRoh(b), b).toBeUndefined();
