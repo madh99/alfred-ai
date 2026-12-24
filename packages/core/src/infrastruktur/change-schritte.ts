@@ -21,7 +21,8 @@ import { eingabeFehler, type PruefbarerSkill } from '../vorgaenge/vorschlag.js';
 export type AktionsArt = 'lesen' | 'sicherung' | 'aendern' | 'loeschen';
 export type PruefTyp = 'http' | 'port' | 'dns' | 'ping' | 'container_healthy' | 'datei' | 'befehl' | 'skill';
 export interface Pruefung { typ: PruefTyp; ziel?: string; port?: number; erwartet?: string; /** Ausgabe darf das nicht enthalten (z. B. „Snapshot existiert schon“) */ nichtEnthalten?: string; /** v1718 — steht das in der Ausgabe, endet ein Warten sofort als Fehler (z. B. „VERIFY_FAILED“) */ abbruch?: string; zugang?: string; container?: string; pfad?: string; befehl?: string; skill?: string; aktion?: string; parameter?: Record<string, unknown> }
-export interface Rueckweg { skill?: string; aktion?: string; parameter?: Record<string, unknown>; keiner?: string }
+export interface Rueckweg { skill?: string; aktion?: string; parameter?: Record<string, unknown>; keiner?: string;
+  /** v2025 — Nummer eines früheren Schritts, dessen Snapshot-Rückweg diesen Schritt mit zurücknimmt */ durch?: number }
 export interface ChangeSchritt {
   nr: number; titel: string; art: 'aktion' | 'pruefung' | 'warten' | 'owner';
   skill?: string; aktion?: string; parameter?: Record<string, unknown>;
@@ -698,6 +699,8 @@ export interface PruefKontext {
   zugangSystem?: Map<string, 'linux' | 'windows'>;
   /** v1989 — Compose-Version und lange Optionen je Unterbefehl je Fernzugang (Schlüssel klein geschrieben; aus dem Host-Bestand) */
   compose?: Map<string, { version?: string; optionen: Record<string, string[]> }>;
+  /** v2025 — VM-Nummer je Fernzugang (klein geschrieben), nur eindeutige Zuordnungen aus der CMDB */
+  zugangVm?: Map<string, number>;
   /** vorhandene Changes (für Abhängigkeiten und Zyklen) */
   changes: Array<{ id: string; abhaengigVon: string[]; status: string; fingerabdruck?: string; schritte?: unknown[] }>;
   jetzt?: Date;
@@ -1097,6 +1100,10 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
           // Task 4: kein Rückweg möglich — genau dieser Grund, sonst nichts (auch kein erfundener Rückweg)
           if (txt(rw.keiner) !== nurGrund) f.push(`${wo}: ${schritt.skill}.${schritt.aktion} hat keinen Rückweg — rueckweg {keiner: „${nurGrund}“}`);
           schritt.rueckweg = { keiner: txt(rw.keiner) || nurGrund };
+        } else if (rw.durch !== undefined && rw.durch !== null) {
+          // v2025 — die Angabe selbst prüft durchFehler, sobald alle Schritte bekannt sind
+          schritt.rueckweg = { durch: Number(rw.durch) };
+          if (txt(rw.keiner) || txt(rw.skill) || txt(rw.aktion)) f.push(`${wo}: rueckweg {durch} nicht mit keiner oder skill/aktion mischen`);
         } else if (txt(rw.keiner)) {
           const neustart = schritt.skill === 'fernzugriff' && /^docker restart [\w.-]+$/.test(String(schritt.parameter.befehl ?? '').trim());
           // v1622 — Realfall 23.10. (Restwirkung b85e56af): im Stilllegungs-Change ist Entfernen per Fernzugriff (rm) gewollt endgültig —
@@ -1117,7 +1124,7 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
           } else if (NEUAUFBAU_SKILLS.has(schritt.skill)) {
             const z = txt(schritt.parameter.zugang).toLowerCase();
             if (!(z && bereitgestellt.has(z)) && !plan.ohneSicherungGrund) f.push(`${wo}: ${schritt.skill}.${schritt.aktion} ohne Rückweg nur beim Neuaufbau — derselbe Change stellt die VM „${z}“ vorher mit proxmox.provision_vm neu bereit (Name noch nicht in der CMDB; Rückweg = VM löschen) oder ohneSicherungGrund ist gesetzt; sonst vorher sichern (proxmox create_snapshot/backup_vm) und rueckweg angeben (z. B. proxmox rollback_snapshot)`);
-          } else if (!OHNE_RUECKWEG_MOEGLICH.has(schritt.aktion) && einordnung !== 'loeschen' && !neustart && !entfernen && !einweg) f.push(`${wo}: ohne Rückweg nur bei ${[...OHNE_RUECKWEG_MOEGLICH].join(', ')} oder Stilllegung sowie bei den Einzelbefehlen „journalctl --vacuum-time=30d“ (oder länger), „docker builder prune -f“ und „apt-get clean“ — sonst rueckweg mit skill/aktion angeben`);
+          } else if (!OHNE_RUECKWEG_MOEGLICH.has(schritt.aktion) && einordnung !== 'loeschen' && !neustart && !entfernen && !einweg) f.push(`${wo}: ohne Rückweg nur bei ${[...OHNE_RUECKWEG_MOEGLICH].join(', ')} oder Stilllegung sowie bei den Einzelbefehlen „journalctl --vacuum-time=30d“ (oder länger), „docker builder prune -f“ und „apt-get clean“ — sonst rueckweg mit skill/aktion angeben, oder rueckweg {durch: N}, wenn der Snapshot-Rückweg eines früheren Schritts N diese Änderung in derselben VM zurücknimmt`);
           schritt.rueckweg = { keiner: txt(rw.keiner) };
         } else {
           const rs = ctx.skill(txt(rw.skill));
@@ -1174,6 +1181,8 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
     } else f.push(`${wo}: art muss aktion, pruefung, warten oder owner sein`);
     plan.schritte.push(schritt);
   }
+  f.push(...durchFehler(plan.schritte, ctx.zugangVm));
+  for (const s of plan.schritte) if (s.rueckweg?.durch !== undefined) h.push(`Schritt ${s.nr} wird durch den Snapshot-Rückweg von Schritt ${s.rueckweg.durch} zurückgenommen — gilt nur für Änderungen in der VM selbst`);
   // Erst sichern, dann ändern (Spec Grundsatz 4) — außer der Change legt nur Neues an und sagt das
   if (ersteAenderung !== undefined && (ersteSicherung === undefined || ersteSicherung > ersteAenderung) && !plan.ohneSicherungGrund) {
     f.push(`Vor der ersten ändernden Aktion (Schritt ${ersteAenderung}) fehlt eine Sicherung (z. B. proxmox create_snapshot/backup_vm, mikrotik backup_config) — oder ohneSicherungGrund angeben, wenn nur Neues entsteht`);
@@ -1223,6 +1232,34 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
   if (plan.zweck === 'stilllegung') h.push('Stilllegung: frühestens 7 Tage nach erfolgreicher Migration (Owner 22.10.)');
   if (plan.typ === 'notfall') h.push('Notfall-Change: nachträgliche Prüfung (PIR) Pflicht');
   return { fehler: f, hinweise: h, plan, betroffeneIds };
+}
+
+/**
+ * v2025 — rueckweg {durch: N}: Realfall 24.12. (a248eb51, authProxy). Hing rollback_snapshot am Startschritt selbst, fiel der Rückweg aus,
+ * sobald dessen SSH-Verbindung abriss; ein zweiter Rückweg daneben hätte Gast-SSH gebraucht. Erlaubt nur, wenn Schritt N den in diesem
+ * Plan angelegten Snapshot genau der VM zurücksetzt, in der dieser Schritt arbeitet. Unbekannte Zuordnung = nicht erlaubt.
+ */
+export function durchFehler(schritte: ChangeSchritt[], zugangVm?: Map<string, number>): string[] {
+  const f: string[] = [];
+  const vmid = (p?: Record<string, unknown>) => (/^\d+$/.test(String(p?.vmid ?? '').trim()) ? Number(p!.vmid) : undefined);
+  for (const s of schritte) {
+    const n = s.rueckweg?.durch;
+    if (n === undefined) continue;
+    const wo = `Schritt ${s.nr}: rueckweg durch ${n}`;
+    const ziel = Number.isInteger(n) && n < s.nr ? schritte.find(x => x.nr === n) : undefined;
+    if (!ziel) { f.push(`${wo} — einen früheren Schritt dieses Plans angeben`); continue; }
+    if (s.skill !== 'fernzugriff' || s.aktion !== 'ausfuehren' || s.einordnung === 'loeschen') { f.push(`${wo} — nur für fernzugriff.ausfuehren ohne endgültiges Löschen`); continue; }
+    const r = ziel.rueckweg; const vm = vmid(r?.parameter); const snap = String(r?.parameter?.name ?? '').trim();
+    if (ziel.art !== 'aktion' || r?.skill !== 'proxmox' || r.aktion !== 'rollback_snapshot' || vm === undefined || !snap) { f.push(`${wo} — Schritt ${n} braucht als Rückweg proxmox.rollback_snapshot mit vmid (Zahl) und name`); continue; }
+    if (ziel.beiFehler === 'weiter') f.push(`${wo} — Schritt ${n} darf nicht beiFehler „weiter“ haben, sonst ist sein Rückweg nicht sicher scharf`);
+    const anlage = schritte.find(x => x.nr < n && x.skill === 'proxmox' && x.aktion === 'create_snapshot' && vmid(x.parameter) === vm && String(x.parameter?.name ?? '').trim() === snap && x.beiFehler !== 'weiter');
+    if (!anlage) f.push(`${wo} — der Snapshot „${snap}“ von VM ${vm} muss vor Schritt ${n} in diesem Plan angelegt werden (create_snapshot, nicht beiFehler „weiter“)`);
+    else if (schritte.some(x => x.nr > anlage.nr && x.nr <= s.nr && x.skill === 'proxmox' && /^(?:create|delete|rollback)_snapshot$/.test(x.aktion ?? '') && (vmid(x.parameter) === undefined || vmid(x.parameter) === vm))) f.push(`${wo} — zwischen Schritt ${anlage.nr} und ${s.nr} ändert ein weiterer Schritt die Snapshots von VM ${vm}`);
+    const zugang = String(s.parameter?.name ?? '').trim(); const ist = zugangVm?.get(zugang.toLowerCase());
+    if (ist !== vm) f.push(`${wo} — der Snapshot gehört zu VM ${vm}, Zugang „${zugang}“ ${ist === undefined ? 'ist laut CMDB keiner VM eindeutig zugeordnet' : `ist VM ${ist}`}`);
+    if (s.beiFehler === 'weiter' && !schritte.some(x => x.nr > s.nr && x.beiFehler === 'rueckweg')) f.push(`${wo} — mit beiFehler „weiter“ muss danach ein Schritt mit beiFehler „rueckweg“ entscheiden`);
+  }
+  return f;
 }
 
 /** Zyklen über Abhängigkeiten (Paket-Schlüssel und vorhandene Changes). */
@@ -1276,7 +1313,7 @@ export function schrittText(s: ChangeSchritt): string {
 /** Lesbare Pläne aus den Schritten (die Schritte bleiben die Quelle). */
 export function plaeneAusSchritten(plan: ChangePlan): { umsetzung: string; rueckweg: string; test: string } {
   const umsetzung = plan.schritte.map(s => `${s.nr}. ${s.titel} — ${schrittText(s)}${s.einordnung && s.einordnung !== 'lesen' ? ` [${s.einordnung}]` : ''}${s.pruefung && s.art === 'aktion' ? `\n   Prüfung: ${pruefText(s.pruefung)}` : ''}${s.beiFehler !== 'anhalten' ? `\n   Bei Fehler: ${s.beiFehler}` : ''}`).join('\n');
-  const rw = [...plan.schritte].reverse().filter(s => s.rueckweg).map(s => `- zu Schritt ${s.nr} (${s.titel}): ${s.rueckweg!.keiner ? `kein Rückweg — ${s.rueckweg!.keiner}` : `${s.rueckweg!.skill}.${s.rueckweg!.aktion}${param(s.rueckweg!.parameter)}`}`);
+  const rw = [...plan.schritte].reverse().filter(s => s.rueckweg).map(s => `- zu Schritt ${s.nr} (${s.titel}): ${s.rueckweg!.keiner ? `kein Rückweg — ${s.rueckweg!.keiner}` : s.rueckweg!.durch !== undefined ? `durch den Rückweg zu Schritt ${s.rueckweg!.durch}` : `${s.rueckweg!.skill}.${s.rueckweg!.aktion}${param(s.rueckweg!.parameter)}`}`);
   const test = plan.schritte.filter(s => s.pruefung).map(s => `- Schritt ${s.nr}: ${pruefText(s.pruefung)}`);
   return { umsetzung, rueckweg: rw.length ? `In umgekehrter Reihenfolge der erledigten Schritte:\n${rw.join('\n')}` : 'Keine ändernden Schritte.', test: test.join('\n') || '—' };
 }

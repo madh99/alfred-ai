@@ -128,6 +128,29 @@ describe('Wiederanlauf-Garantie', () => {
     await new ChangeMotor(w.deps).anstossen(); for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 5));
     expect(abfragen).toBe(6); expect(w.c.status).toBe('completed');
   });
+  // v2025 — Realfall 24.12. (a248eb51): SSH reißt mitten im Update ab, die Seiten sind weg — der scharf gestellte Snapshot-Rückweg muss greifen
+  it('v2025 rueckweg durch: Verbindungsabriss am Gast-Schritt, danach entscheidet die Erreichbarkeit', async () => {
+    const snap = { skill: 'proxmox', aktion: 'rollback_snapshot', parameter: { vmid: 142, name: 'vor' } };
+    const schritte = () => [
+      S({ nr: 1, skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'pve1', befehl: 'SCHARF' }, einordnung: 'aendern', rueckweg: snap }),
+      S({ nr: 2, skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'authProxy', befehl: 'START' }, einordnung: 'aendern', beiFehler: 'weiter', rueckweg: { durch: 1 } }),
+      S({ nr: 3, art: 'pruefung', skill: undefined, aktion: undefined, parameter: undefined, beiFehler: 'rueckweg', pruefung: { typ: 'ping', ziel: '172.17.0.10' } }),
+    ];
+    for (const erreichbar of [false, true]) {
+      const w = welt(schritte()); const zurueck: string[] = []; const fuehre = w.deps.fuehreAus;
+      w.deps.fernAusfuehren = async (_n, x) => { if (x === 'START') throw new Error('SSH-Verbindung abgerissen'); return { code: 0, stdout: '', stderr: '' }; };
+      w.deps.netz = { ...w.deps.netz, ping: async () => erreichbar };
+      w.deps.fuehreAus = async (s, i, x) => { if (i.action === 'rollback_snapshot') zurueck.push(String(i.name)); return fuehre(s, i, x); };
+      await new ChangeMotor(w.deps).anstossen(); for (let i = 0; i < 40; i++) await new Promise(r => setTimeout(r, 5));
+      const l = w.c.lauf as ChangeLauf;
+      expect(l.ergebnisse.find(e => e.nr === 2)?.ok).toBe(false);
+      expect(zurueck).toEqual(erreichbar ? [] : ['vor']);
+      if (!erreichbar) { expect(w.c.status).toBe('rolled_back'); expect(l.rueckweg?.map(r => r.zuSchritt)).toEqual([1]); }
+    }
+    const l = (rw: Array<{ zuSchritt: number; ok: boolean }>) => ({ phase: 'fertig', schritt: 2, start: 'x', ergebnisse: [{ nr: 1, ok: true, start: 'x' }, { nr: 2, ok: true, start: 'x' }], rueckweg: rw }) as ChangeLauf;
+    expect(restWirkung(schritte(), l([{ zuSchritt: 1, ok: true }]))).toEqual([]);
+    expect(restWirkung(schritte(), l([{ zuSchritt: 1, ok: false }])).map(s => s.nr)).toEqual([1, 2]);
+  });
   it('v2021 klarer VM-Bezug startet, eine bloße Zahl alarmiert nur', () => {
     const vm = (vmid: number, name = 'x' + vmid) => ({ vmid, name });
     const b = (befehl: string, vms = [vm(122)]) => genannteVms([S({ nr: 1, skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'pve1', befehl } })], 'T', vms);

@@ -411,7 +411,7 @@ export const wirkt = (s: ChangeSchritt) => s.art === 'aktion' && (s.einordnung =
 export function restWirkung(schritte: ChangeSchritt[], l: ChangeLauf): ChangeSchritt[] {
   const erledigt = new Set(l.ergebnisse.filter(e => e.ok || e.aktionOk || e.teilweise).map(e => e.nr));
   const zurueck = new Set((l.rueckweg ?? []).filter(r => r.ok).map(r => r.zuSchritt));
-  return schritte.filter(s => s.art === 'aktion' && (s.einordnung === 'aendern' || s.einordnung === 'loeschen') && !s.rueckweg?.keiner && erledigt.has(s.nr) && !zurueck.has(s.nr));
+  return schritte.filter(s => s.art === 'aktion' && (s.einordnung === 'aendern' || s.einordnung === 'loeschen') && !s.rueckweg?.keiner && erledigt.has(s.nr) && !zurueck.has(s.rueckweg?.durch ?? s.nr));
 }
 
 /** Kurzbericht nach Ende (PIR-Grundlage). */

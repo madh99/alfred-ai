@@ -60,7 +60,7 @@ const hash = (nonce: string) => createHash('sha256').update(nonce).digest('hex')
 export interface ChangeDeps {
   itsm: ChangeSpeicher;
   skill: PruefKontext['skill'];
-  assets: () => Promise<Array<{ id: string; name: string; hostname?: string; status?: string; assetType?: string; sourceId?: string; sourceSkill?: string; environment?: string }>>;
+  assets: () => Promise<Array<{ id: string; name: string; hostname?: string; status?: string; assetType?: string; sourceId?: string; sourceSkill?: string; environment?: string; attributes?: Record<string, unknown> }>>;
   auswirkung: (assetIds: string[], ohneChangeId?: string) => Promise<Auswirkung>;
   bestaetigung?: (frage: { description: string; params: Record<string, unknown> }) => Promise<boolean>;
   jetzt?: () => number;
@@ -148,6 +148,11 @@ export function planMitSchrittAenderungen(plan: Record<string, unknown>, ersetze
     for (let i = e.nach; i < schritte.length; i++) {
       schritte[i] = JSON.parse(JSON.stringify(schritte[i]).replace(/\{\{(\s*)schritt(\d+)\./g, (m, ws: string, k: string) => (Number(k) > e.nach ? `{{${ws}schritt${Number(k) + 1}.` : m)));
     }
+    // v2025 — ebenso rueckweg {durch: N}
+    for (let i = e.nach; i < schritte.length; i++) {
+      const rw = schritte[i]!.rueckweg as { durch?: unknown } | undefined;
+      if (rw && Number(rw.durch) > e.nach) schritte[i] = { ...schritte[i], rueckweg: { ...rw, durch: Number(rw.durch) + 1 } };
+    }
     schritte.splice(e.nach, 0, { ...(e.schritt as Record<string, unknown>) });
   }
   if (fehler.length) return { fehler };
@@ -164,6 +169,18 @@ function vorgaengerAbdruecke(schritte: unknown, fp: (id: string) => string | und
   return Object.keys(aus).length ? aus : undefined;
 }
 
+/** v2025 — VM-Nummer je Fernzugang aus den VM-Assets (hinterlegter Zugang oder gleicher Name); widersprüchliche Nummern zählen nicht. */
+export function vmJeZugang(assets: Array<{ name: string; assetType?: string; status?: string; attributes?: Record<string, unknown> }>): Map<string, number> {
+  const nummern = new Map<string, Set<number>>();
+  for (const a of assets) {
+    const vmid = Number(a.attributes?.vmid);
+    if (a.assetType !== 'vm' || a.status === 'decommissioned' || !Number.isInteger(vmid) || vmid <= 0) continue;
+    const zugang = (a.attributes?.fernzugang as { name?: unknown } | undefined)?.name;
+    for (const n of new Set([a.name, ...(typeof zugang === 'string' ? [zugang] : [])].map(x => x.trim().toLowerCase()))) nummern.set(n, (nummern.get(n) ?? new Set()).add(vmid));
+  }
+  return new Map([...nummern].filter(([, v]) => v.size === 1).map(([n, v]) => [n, [...v][0]!]));
+}
+
 export class ChangePlanung {
   constructor(private readonly d: ChangeDeps) {}
 
@@ -174,6 +191,7 @@ export class ChangePlanung {
       ...(zugaenge ? { zugaenge: new Set(zugaenge.map(z => z.name.toLowerCase())), zugangSystem: new Map(zugaenge.map(z => [z.name.toLowerCase(), z.system] as const)) } : {}),
       // v1989 — Compose-Optionen je Zugang aus dem letzten Host-Bestand (fehlt der Bestand, wird nicht geprüft)
       ...(zugaenge?.some(z => z.composeOptionen) ? { compose: new Map(zugaenge.filter(z => z.composeOptionen).map(z => [z.name.toLowerCase(), { ...(z.composeVersion ? { version: z.composeVersion } : {}), optionen: z.composeOptionen! }] as const)) } : {}),
+      zugangVm: vmJeZugang(assets),
       skill: this.d.skill,
       changes: changes.map(c => ({ id: c.id, abhaengigVon: c.abhaengigVon ?? [], status: c.status, ...(c.fingerabdruck ? { fingerabdruck: c.fingerabdruck } : {}), ...(c.schritte ? { schritte: c.schritte as unknown[] } : {}) })),
       // I3 (Realfall 22.10.: „test-ubuntu“ = Deploy-Anwendung und VM) — ID, ID-Anfang ab 8 Zeichen, sourceId (z. B. pve3:142), Name/Hostname;
@@ -592,7 +610,7 @@ export function changeAnzeige(c: CmdbChangeRequest): string {
     c.abhaengigVon?.length ? `**Hängt ab von:** ${c.abhaengigVon.map(x => x.slice(0, 8)).join(', ')}` : '',
     `**Plan:** ${c.fingerabdruck?.slice(0, 12)}`, '', c.description ?? '', '',
     '| # | Schritt | Art | Was | Prüfung | Rückweg | bei Fehler |', '|---|---|---|---|---|---|---|',
-    ...s.map(x => `| ${x.nr} | ${x.titel} | ${x.einordnung ?? x.art} | ${schrittText(x).replace(/\|/g, '/')} | ${pruefText(x.pruefung).replace(/\|/g, '/')} | ${x.rueckweg ? (x.rueckweg.keiner ? `keiner: ${x.rueckweg.keiner}` : `${x.rueckweg.skill}.${x.rueckweg.aktion}`) : '—'} | ${x.beiFehler} |`),
+    ...s.map(x => `| ${x.nr} | ${x.titel} | ${x.einordnung ?? x.art} | ${schrittText(x).replace(/\|/g, '/')} | ${pruefText(x.pruefung).replace(/\|/g, '/')} | ${x.rueckweg ? (x.rueckweg.keiner ? `keiner: ${x.rueckweg.keiner}` : x.rueckweg.durch !== undefined ? `durch Schritt ${x.rueckweg.durch}` : `${x.rueckweg.skill}.${x.rueckweg.aktion}`) : '—'} | ${x.beiFehler} |`),
   ];
   if (a) z.push('', `**Auswirkung:** ${a.assets.join(', ')}${a.abhaengige.length ? `; abhängig: ${a.abhaengige.slice(0, 10).join(', ')}` : ''}${a.services.length ? `; Services: ${a.services.map(x => `${x.name} (${x.kritikalitaet})`).join(', ')}` : ''}`);
   if (c.pruefung?.hinweise.length) z.push('', '**Hinweise:**', ...c.pruefung.hinweise.map(x => `- ${x}`));

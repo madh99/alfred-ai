@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Snapshot-Rückweg deckt spätere Schritte in derselben VM ab (v2025)
+
+- **Rückweg unabhängig vom Gast:** Ein Schritt kann mit `rueckweg {durch: N}` angeben, dass der Snapshot-Rückweg des früheren Schritts N ihn mit zurücknimmt. Realfall 24.12. (Docker-Update authProxy): Der Rückweg hing am Startschritt selbst und wäre bei einem Verbindungsabriss mitten im Update ausgefallen.
+- **Streng geprüft:** Erlaubt nur für Befehle in genau der VM, deren Snapshot derselbe Plan vorher anlegt. Unbekannte Zuordnung, fremde VM, weitere Snapshot-Schritte dazwischen und endgültiges Löschen werden abgelehnt. Läuft der Schritt bei Fehlern weiter, muss danach eine Prüfung über den Rückweg entscheiden.
+
 ### Fixed — Generalprobe-Pflicht erkennt frische Kopien mit fester Nummer (v2024)
 
 - **Neue VM mit vorgegebener Nummer:** Legt ein Plan eine VM mit fester VMID an (z. B. eine Probekopie aus der Sicherung), dürfen spätere Schritte sie über diese Nummer ausschalten oder zurücksetzen. Bisher galt das nur für Verweise auf den Anlageschritt, und die Freigabe wurde mit „Ziel nicht eindeutig“ abgelehnt. Vor der Anlage, bei schon vergebener Nummer oder wenn der Plan nach einer gescheiterten Anlage weiterliefe, bleibt die Sperre.
