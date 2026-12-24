@@ -834,6 +834,10 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
   /** v2029 — Antwort des Owners bzw. Fristablauf in Arbeit: schließen einander aus */
   private readonly antwortet = new Set<string>();
   private readonly fristLaeuft = new Set<string>();
+  private besetzt(id: string): string | undefined {
+    if (this.fristLaeuft.has(id)) return 'Die Frist für diesen Schritt ist gerade abgelaufen — deine Antwort wurde nicht übernommen.';
+    return this.antwortet.has(id) ? 'Zu diesem Change wird gerade eine andere Antwort verarbeitet — bitte gleich noch einmal.' : undefined;
+  }
   /**
    * v2029 — Frist eines Owner-Schritts abgelaufen: beiFehler des freigegebenen Plans gilt (rueckweg oder anhalten; „weiter“ hält an, eine
    * unbeantwortete Frage ist keine Zustimmung). Ausgelöst vom Zeitgeber und, nach einem Neustart, vom Takt des Motors.
@@ -873,7 +877,7 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
 
   /** Owner-Ja zu einem Owner-Schritt → Schritt erledigt, weiter. */
   async ownerSchrittErledigt(o: string, id: string, schritt: number, nonce: unknown): Promise<string> {
-    if (this.fristLaeuft.has(id)) return 'Die Frist für diesen Schritt ist gerade abgelaufen — deine Antwort wurde nicht übernommen.'; // v2029
+    const besetzt = this.besetzt(id); if (besetzt) return besetzt; // v2029
     this.antwortet.add(id);
     try { return await this.ownerAntwortUebernehmen(o, id, schritt, nonce); } finally { this.antwortet.delete(id); }
   }
@@ -891,7 +895,10 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
 
   /** Owner-Ja zum Rückweg. */
   async rueckwegNachJa(o: string, id: string, nonce: unknown): Promise<string> {
-    const v = await this.verbrauche(o, id, 'rueckweg', nonce);
+    const besetzt = this.besetzt(id); if (besetzt) return besetzt;
+    this.antwortet.add(id);
+    let v: Awaited<ReturnType<ChangeMotor['verbrauche']>>;
+    try { v = await this.verbrauche(o, id, 'rueckweg', nonce); } finally { this.antwortet.delete(id); }
     if (typeof v === 'string') return v;
     void this.rueckweg(o, v.c, v.lauf, v.lauf.grund ?? 'vom Owner gewählt').catch(err => this.log('I4 Motorfehler', { id, fehler: (err as Error).message }));
     return 'Rückweg läuft — ich melde das Ergebnis.';
@@ -899,7 +906,11 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
 
   /** Owner im Chat: angehaltenen Schritt wiederholen, abbrechen (ohne Rückweg) oder den Rückweg ausdrücklich ausführen. */
   async steuern(o: string, id: string, wahl: 'wiederholen' | 'abbrechen' | 'rueckweg' | 'ueberspringen', anlass?: 'freigabe'): Promise<string> {
-    const r = await this.steuernIntern(o, id, wahl, anlass);
+    // v2030 — Steuerung, Antwort und Fristablauf schließen sich aus: sonst nimmt die Frist einen gerade abgebrochenen Change zurück
+    const besetzt = this.besetzt(id); if (besetzt) return besetzt;
+    this.antwortet.add(id);
+    let r: string;
+    try { r = await this.steuernIntern(o, id, wahl, anlass); } finally { this.antwortet.delete(id); }
     await this.d.fragenAufraeumen?.().catch(() => undefined); // v1688 — Owner-Fragen eines abgebrochenen/wiederholten Schritts verschwinden
     return r;
   }

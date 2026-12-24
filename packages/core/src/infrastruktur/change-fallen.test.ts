@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { befehlNurLesend, ownerFristS, sshSchlucktSkript, startAusRun } from './change-schritte.js';
+import { BEFEHL_MAX_ZEICHEN, skriptFallen, befehlNurLesend, ownerFristS, sshSchlucktSkript, startAusRun } from './change-schritte.js';
 
 // v2029 — Realfall 24.12. (09d0d993, erster Lauf)
 describe('v2029 ssh liest das Skript von der Standardeingabe mit', () => {
@@ -64,5 +64,14 @@ describe('v2029 Scheinrückwege und Owner-Frist', () => {
     expect(ownerFristS({ art: 'owner', zeitlimitS: 600 })).toBeUndefined();
     expect(ownerFristS({ art: 'owner', zeitlimitS: 300 })).toBe(300);
     expect(ownerFristS({ art: 'aktion', zeitlimitS: 300 })).toBeUndefined();
+  });
+});
+
+describe('v2030 Laufzeit der Prüfung bleibt begrenzt', () => {
+  it('ungünstige Eingaben: kein exponentielles Zurückgehen, Überlänge wird beanstandet', () => {
+    const start = Date.now();
+    for (const b of ['systemd-run ' + '--a="x" '.repeat(5000) + '!', 'systemd-run ' + '-t -t '.repeat(5000) + '!', "ssh " + '-p -p '.repeat(5000) + "<<'E'\nx\nE", "sh " + '-e '.repeat(5000) + "x <<'E'\nssh h\nE", 'sudo '.repeat(5000) + 'x']) { skriptFallen(b); befehlNurLesend(b); }
+    expect(Date.now() - start).toBeLessThan(5000);
+    expect(skriptFallen('a'.repeat(BEFEHL_MAX_ZEICHEN + 1))[0]).toContain('zu lang');
   });
 });

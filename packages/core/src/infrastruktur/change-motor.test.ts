@@ -709,6 +709,24 @@ describe('I4 Ausführungsmotor', () => {
     expect(w.c.status).toBe('rolled_back');
   });
 
+  it('v2030 Abbrechen und Fristablauf gleichzeitig: nur das Abbrechen gilt, kein Rückweg; umgekehrt wird das Abbrechen abgewiesen', async () => {
+    const neu = async () => {
+      const w = welt([{ ...probe()[1]!, nr: 1 }, S({ nr: 2, art: 'owner', frage: 'Login prüfen', zeitlimitS: 300, beiFehler: 'rueckweg' })]);
+      let jetzt = Date.now(); w.deps.jetzt = () => jetzt;
+      await w.motor.anstossen(); await warte(w.motor); jetzt += 301_000;
+      return { w, frist: () => (w.motor as unknown as { ownerFristPruefen: (o: string, id: string) => Promise<boolean> }).ownerFristPruefen('o', 'chg-1') };
+    };
+    const a = await neu();
+    const [text, frist] = await Promise.all([a.w.motor.steuern('o', 'chg-1', 'abbrechen'), a.frist()]);
+    await warte(a.w.motor);
+    expect(text).toContain('abgebrochen'); expect(frist).toBe(false);
+    expect(a.w.c.status).toBe('cancelled'); expect(a.w.aufrufe.some(x => x.includes('delete_snapshot'))).toBe(false);
+    const b = await neu();
+    const [ok, abgewiesen] = await Promise.all([b.frist(), b.w.motor.steuern('o', 'chg-1', 'abbrechen')]);
+    await warte(b.w.motor);
+    expect(ok).toBe(true); expect(abgewiesen).toContain('gerade abgelaufen'); expect(b.w.c.status).toBe('rolled_back');
+  });
+
   it('v2029 schnelle Antwort, während die Meldung noch zugestellt wird, zählt', async () => {
     const w = welt([S({ nr: 1, art: 'owner', frage: 'VLAN anlegen' }), S({ nr: 2, art: 'pruefung', pruefung: { typ: 'ping', ziel: 'x' } })]);
     let antwort = '';

@@ -621,7 +621,9 @@ export function vmSteuerungRoh(roh: string): string | undefined {
  * v2029 — Realfall 24.12. (09d0d993, erster Lauf): „ssh“ ohne -n in einem Skript, das die Shell von der Standardeingabe las, verschluckte den
  * Rest des Skripts; der Schritt endete still mit Exit 0. Die ForceCommand-Datei lag in /run, das noexec eingehängt ist, und startete nie.
  */
+export const BEFEHL_MAX_ZEICHEN = 100_000;
 export function skriptFallen(roh: string): string[] {
+  if (roh.length > BEFEHL_MAX_ZEICHEN) return [`Befehl mit ${roh.length} Zeichen ist zu lang für die Prüfung (höchstens ${BEFEHL_MAX_ZEICHEN}) — als Datei ablegen (fernzugriff datei_ablegen) und von dort ausführen`];
   const aus: string[] = [];
   const s = sshSchlucktSkript(roh); if (s) aus.push(s);
   const r = startAusRun(roh); if (r) aus.push(r);
@@ -646,8 +648,29 @@ function heredocs(text: string): { rest: string; teile: Array<{ kopf: string; na
 }
 const SHELL_STDIN = /(?:^|[\s'"/(])(?:ba|da|k|z)?sh(?:\s+-[a-zA-Z]+|\s+-o\s+\w+|\s+--)*\s*['"]?\s*$/; // Shell nur mit Optionen: das Skript kommt von stdin
 const SHELL_S = /(?:^|[\s'"/(])(?:ba|da|k|z)?sh\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*s\b/; // sh -s [Argumente]
-const SSH_NUR_ZIEL = /(?:^|[\s;&|(])ssh(?:\s+-[bcDEeFIiJLlmOopQRSWw]\s+(?:"[^"]*"|'[^']*'|\S+)|\s+-\S+)*\s+[^\s-]\S*\s*$/; // ssh <host> ohne Befehl: Anmelde-Shell liest stdin
-const liestSkript = (aufruf: string): boolean => { const a = aufruf.split(/&&|\|\||[;|]/).pop() ?? ''; return SHELL_STDIN.test(a) || SHELL_S.test(a) || SSH_NUR_ZIEL.test(a); };
+/** Wörter einer Befehlszeile; Anführungszeichen halten zusammen (Alternativen schließen sich aus: lineare Laufzeit) */
+const worte = (t: string): string[] => t.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? [];
+/** Wörter nach den Optionen; mitWert = Optionen, deren Wert im nächsten Wort steht */
+function nachOptionen(w: string[], mitWert: RegExp): string[] {
+  let i = 0;
+  while (i < w.length && w[i]!.startsWith('-')) { if (w[i] === '--') { i++; break; } i += mitWert.test(w[i]!) ? 2 : 1; }
+  return w.slice(i);
+}
+/** ssh <host> ohne Befehl: die Anmelde-Shell liest stdin */
+function sshNurZiel(a: string): boolean {
+  const w = worte(a); const i = w.findIndex(x => /(?:^|\/)ssh$/.test(x));
+  return i >= 0 && nachOptionen(w.slice(i + 1), /^-[a-zA-Z]*[bcDEeFIiJLlmOopQRSWw]$/).length === 1;
+}
+const SYSTEMD_MIT_WERT = /^(?:-[a-zA-Z]*[pEuHMC]|--(?:unit|property|setenv|uid|gid|slice|description|host|machine|service-type|working-directory|nice|on-[a-z-]+|timer-property|path-property|socket-property))$/;
+function systemdRunAusRun(t: string): string | undefined {
+  for (const zeile of t.split(/[\n;&|]/)) {
+    const i = zeile.indexOf('systemd-run'); if (i < 0) continue;
+    const ziel = nachOptionen(worte(zeile.slice(i + 11)), SYSTEMD_MIT_WERT)[0]?.replace(/["']/g, '');
+    if (ziel && /^\/(?:var\/)?run\/./.test(ziel)) return ziel;
+  }
+  return undefined;
+}
+const liestSkript = (aufruf: string): boolean => { const a = aufruf.split(/&&|\|\||[;|]/).pop() ?? ''; return SHELL_STDIN.test(a) || SHELL_S.test(a) || sshNurZiel(a); };
 
 /** Anführungszeichen-Inhalte ausblenden (Trennzeichen darin zählen nicht); "$(…)" bleibt sichtbar */
 function ohneZitate(t: string): string {
@@ -706,7 +729,7 @@ export function startAusRun(roh: string): string | undefined {
   // Befehlsanfang: Zeilenanfang, Trennzeichen, $( oder eine Subshell-Klammer — nicht die Klammer von open('/run/…') oder einem Feld a=(…)
   const treffer = new RegExp('(?:^|[;&|\\n]|\\$\\(|(?<![\\w=$])\\(|(?<!\\w)`)[ \\t]*' + VOR + P + '(?=$|[\\s;&|)`])').exec(t)?.[2]
     ?? new RegExp(`(?:^|[\\s/])(?:ba|da)?sh[ \\t]+-[a-z]*c[ \\t]+["']${PFAD}`).exec(t)?.[1]
-    ?? new RegExp(`\\bsystemd-run[ \\t]+(?:(?:--?[\\w-]+=(?:"[^"]*"|'[^']*'|\\S+)|-[pEtu][ \\t]+\\S+|--unit[ \\t]+\\S+|--?[\\w-]+)[ \\t]+)*${P}`).exec(t)?.[2]
+    ?? systemdRunAusRun(t)
     ?? new RegExp(`\\b(?:Exec(?:Start|StartPre|StartPost|Stop|StopPost|Reload|Condition)[ \\t]*=[ \\t]*[-+!@:]*|ForceCommand[ \\t]+|command=\\\\?)["']?${PFAD}`).exec(t)?.[1]
     ?? new RegExp(`(?:\\b(?:run|call|check_call|check_output|Popen)|\\bexec[lv]\\w*|\\bos\\.system)\\([ \\t]*\\[?[ \\t]*f?["']${PFAD}`).exec(t)?.[1];
   return treffer ? `„${treffer}“ wird direkt gestartet, /run ist aber noexec eingehängt („Permission denied“) — über den Interpreter starten (bash ${treffer} bzw. python3 …) oder die Datei nach /usr/local/sbin oder /srv/<vorhaben> legen` : undefined;

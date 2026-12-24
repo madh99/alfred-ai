@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Planprüfung und Fristablauf (v2030)
+
+- **Laufzeit der Planprüfung begrenzt:** Eine ungünstige `systemd-run`-Zeile mit 16 Optionen hielt die neue Regel aus v2029 29 Sekunden auf. Optionen werden jetzt Wort für Wort gelesen; Befehle über 100.000 Zeichen werden beanstandet.
+- **Abbrechen gegen Fristablauf:** Abbrechen, Rückweg, Antwort und Fristablauf eines Owner-Schritts schließen sich gegenseitig aus. Vorher konnte der Rückweg noch starten, wenn der Change genau beim Ablauf der Frist abgebrochen wurde.
+
 ### Changed — Weniger verschenkte Eingabekosten, sicherere Changes (v2029)
 
 - **Wiederholungen bleiben im Zwischenspeicher:** Endet eine Antwort am Ausgabelimit, geht jetzt dieselbe Anfrage mit größerem Limit hinaus. Vorher fehlten Gesprächsschlüssel und Antwortkette: Der ganze Prompt wurde neu berechnet, und ab GPT-6.2 kostete der Systemtext danach in jeder Folgerunde den vollen Preis (Messung 14.–24.12.: rund 15 $).
