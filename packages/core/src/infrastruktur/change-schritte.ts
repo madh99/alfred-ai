@@ -594,6 +594,21 @@ export function befehlNurLesend(befehl: string): boolean {
   });
 }
 
+/**
+ * v2020 — Realfall 24.12. (fa1a92bb Schritt 11): der Rückweg war ein eigenes Skript aus „qm shutdown … ; qm status | grep stopped ; qm
+ * rollback ; qm start“. Unter Proxmox-HA kehrt „qm shutdown“ sofort zurück, die Prüfung brach ab und authProxy blieb aus. Ein- und
+ * Ausschalten und Zurücksetzen gibt es deshalb in Changes nur über die Bausteine des proxmox-Skills. Erkannt in allen Schreibformen:
+ * Shell, Pfad (/usr/sbin/qm), Variable ($QM), Python-Liste ['qm','shutdown',…], pvesh, ha-manager, zfs rollback einer VM-Platte.
+ */
+export function vmSteuerungRoh(roh: string): string | undefined {
+  const b = ohneSuchmuster(roh).replace(/\\\r?\n/g, ' ').replace(/["'`,[\]()]/g, ' ').replace(/[ \t]+/g, ' ');
+  const m = /(?:^|[\s;&|/=])(?:(?:qm|pct)|\$\{?\w*(?:qm|pct)\w*\}?) (shutdown|stop|reboot|reset|suspend|rollback)(?=$|[\s;&|])/i.exec(b)
+    ?? /\bha-manager (?:set|remove|crm-command)\b/.exec(b)
+    ?? /\bpvesh (?:create|set) \S*\/(?:status\/(?:shutdown|stop|reboot|reset|suspend)|rollback)\b/.exec(b)
+    ?? /\bzfs rollback\b[^;&|\n]*\b(?:vm|subvol)-\d+-/.exec(b);
+  return m ? `„${m[0].trim()}“ im eigenen Befehl — VMs und Container in Changes nur über die Bausteine proxmox.shutdown_vm / stop_vm / reboot_vm / rollback_snapshot steuern (warten auf den echten Zustand, auch unter Proxmox-HA; rollback_snapshot startet die VM danach wieder). Als Rückweg einer VM-Änderung genau proxmox.rollback_snapshot` : undefined;
+}
+
 export function dumpOhnePlatzpruefung(roh: string): string | undefined {
   const befehl = ohneSuchmuster(roh);
   const d = DUMP_WERKZEUG.exec(befehl);
@@ -1049,7 +1064,7 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
       schritt.einordnung = einordnung;
       if (schritt.skill === 'fernzugriff' && schritt.aktion === 'ausfuehren' && befehlsklasse(String(schritt.parameter.befehl ?? '')) === 'nie') f.push(`${wo}: Befehl steht auf der Nie-Liste des Fernzugriffs`);
       if (schritt.skill === 'fernzugriff' && schritt.aktion === 'ausfuehren') shFehler(schritt.parameter, wo, f, ctx);
-      if (schritt.skill === 'fernzugriff' && schritt.aktion === 'ausfuehren') { const d = dumpOhnePlatzpruefung(String(schritt.parameter.befehl ?? '')); if (d) f.push(`${wo}: ${d}`); }
+      if (schritt.skill === 'fernzugriff' && schritt.aktion === 'ausfuehren') { const d = dumpOhnePlatzpruefung(String(schritt.parameter.befehl ?? '')); if (d) f.push(`${wo}: ${d}`); const v = vmSteuerungRoh(String(schritt.parameter.befehl ?? '')); if (v) f.push(`${wo}: ${v}`); }
       // v1684 — Fernzugriff-Schritte nur mit vorhandenen Zugängen (Verweise {{…}} und neu angelegte Zugänge ausgenommen)
       if (schritt.skill === 'fernzugriff' && schritt.aktion !== 'anlegen' && ctx.zugaenge) {
         for (const k of ['name', 'quelle', 'ziel'] as const) {
@@ -1125,6 +1140,7 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
             // v1677 — Realfall 26.10. (Matrix I): Rückwege mit fernzugriff.kopieren haben keinen Befehl; der leere Befehl galt als „nie“
             if (rueck.skill === 'fernzugriff' && rueck.aktion === 'ausfuehren' && befehlsklasse(String(rueck.parameter!.befehl ?? '')) === 'nie') f.push(`${wo} (Rückweg): Befehl steht auf der Nie-Liste`);
             if (rueck.skill === 'fernzugriff' && rueck.aktion === 'ausfuehren') shFehler(rueck.parameter!, `${wo} (Rückweg)`, f, ctx);
+            if (rueck.skill === 'fernzugriff' && rueck.aktion === 'ausfuehren') { const v = vmSteuerungRoh(String(rueck.parameter!.befehl ?? '')); if (v) f.push(`${wo} (Rückweg): ${v}`); }
             // v1678 — Review 26.10. (Matrix I4–I7): Rückweg kopierte mit loeschen:true vom Ziel zurück auf den ORIGINALPFAD der Quelle. Bricht
             // die Hin-Kopie mittendrin ab, schneidet der Rückweg das Original auf den unvollständigen Zielstand zurück. Rückkopien gehören
             // in ein eigenes Verzeichnis (Staging) oder ohne loeschen.

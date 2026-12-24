@@ -1284,6 +1284,26 @@ export class ProxmoxSkill extends Skill {
     };
   }
 
+  /** Abstand der Zustandsabfragen beim Warten auf „gestoppt“/„läuft“ (für Tests verkürzbar) */
+  private zustandAbstandMs = 2_000;
+
+  /** Wartet, bis die VM den Zustand wirklich hat (unter Proxmox-HA endet die Aufgabe schon mit dem Auftrag, nicht mit der Wirkung). */
+  private async warteZustand(node: string, type: string, vmid: number, soll: 'running' | 'stopped', ms: number): Promise<boolean> {
+    const bis = Date.now() + ms;
+    for (;;) {
+      const s = await this.get<{ status?: string }>(`/nodes/${node}/${type}/${vmid}/status/current`).catch(() => undefined);
+      if (s?.status === soll) return true;
+      if (Date.now() >= bis) return false;
+      await new Promise(r => setTimeout(r, this.zustandAbstandMs));
+    }
+  }
+
+  /**
+   * v2020 — Realfall 24.12. (fa1a92bb, authProxy): der Rückweg fuhr die HA-verwaltete VM herunter, prüfte „gestoppt“ zu früh und brach ab;
+   * die VM blieb 1 h 45 min aus. Und: ein Zurücksetzen auf einen Snapshot ohne RAM lässt eine laufende VM immer ausgeschaltet zurück.
+   * Ein Baustein für alles: herunterfahren → auf „gestoppt“ warten → zurücksetzen → wieder starten, wenn sie vorher lief — auch wenn
+   * das Zurücksetzen selbst scheitert. Die Proxmox-API schaltet bei HA-Verwaltung den HA-Zustand passend mit.
+   */
   private async rollbackSnapshot(input: Record<string, unknown>): Promise<SkillResult> {
     const vmid = input.vmid as number | undefined;
     const snapname = input.name as string | undefined;
@@ -1294,21 +1314,45 @@ export class ProxmoxSkill extends Skill {
       return { success: false, error: 'Missing required "name" parameter (snapshot name)' };
     }
 
-    const resolved = await this.resolveVm(vmid, input.node as string | undefined);
-    const upid = await this.post<string>(
-      `/nodes/${resolved.node}/${resolved.type}/${vmid}/snapshot/${encodeURIComponent(snapname)}/rollback`,
-    );
+    const { node, type } = await this.resolveVm(vmid, input.node as string | undefined);
+    const basis = `/nodes/${node}/${type}/${vmid}`;
+    // Vor dem Herunterfahren: gibt es den Snapshot überhaupt? Sonst bliebe die VM grundlos stehen.
+    const snaps = await this.get<Array<{ name: string }>>(`${basis}/snapshot`);
+    if (!snaps.some(s => s.name === snapname)) return { success: false, error: `Snapshot „${snapname}“ gibt es für VM ${vmid} nicht — nichts geändert` };
+    const vorher = await this.get<{ status?: string; lock?: string; ha?: { managed?: number } }>(`${basis}/status/current`);
+    if (vorher.lock) return { success: false, error: `VM ${vmid} ist gesperrt (${vorher.lock}) — nichts geändert` };
+    const lief = vorher.status === 'running';
 
+    let fehler: string | undefined; let upid: string | undefined;
+    try {
+      if (lief) {
+        await this.aufgabeOderFehler(await this.post<string>(`${basis}/status/shutdown`, { timeout: 90, forceStop: 1 }), 150_000, 'Herunterfahren', true);
+        if (!(await this.warteZustand(node, type, vmid, 'stopped', 180_000))) {
+          await this.aufgabeOderFehler(await this.post<string>(`${basis}/status/stop`), 60_000, 'Stoppen', true);
+          if (!(await this.warteZustand(node, type, vmid, 'stopped', 60_000))) throw new Error('VM wurde nicht gestoppt');
+        }
+      }
+      upid = await this.post<string>(`${basis}/snapshot/${encodeURIComponent(snapname)}/rollback`);
+      await this.aufgabeOderFehler(upid, 600_000, 'Zurücksetzen', true);
+    } catch (err) { fehler = (err as Error).message; }
+
+    // Lief sie vorher, muss sie danach wieder laufen — unabhängig vom Ausgang oben
+    let laeuft = !lief;
+    if (lief) {
+      try {
+        // Snapshot mit RAM: Proxmox startet selbst; sonst hier
+        const s = await this.get<{ status?: string }>(`${basis}/status/current`).catch(() => undefined);
+        if (s?.status !== 'running') await this.aufgabeOderFehler(await this.post<string>(`${basis}/status/start`), 120_000, 'Starten', true);
+        laeuft = await this.warteZustand(node, type, vmid, 'running', 180_000);
+        if (!laeuft) fehler = `${fehler ? `${fehler}; ` : ''}VM läuft nach dem Start nicht`;
+      } catch (err) { fehler = `${fehler ? `${fehler}; ` : ''}${(err as Error).message}`; }
+    }
+    const stand = lief ? (laeuft ? 'VM läuft wieder' : 'VM IST AUS') : 'VM war vorher aus und bleibt aus';
+    if (fehler) return { success: false, error: `Zurücksetzen von VM ${vmid} auf „${snapname}“ gescheitert: ${fehler} — ${stand}`.slice(0, 480) };
     return {
       success: true,
-      data: { vmid, node: resolved.node, type: resolved.type, snapname, upid },
-      display: [
-        `Rollback to snapshot **"${snapname}"** started for VM ${vmid} on **${resolved.node}**.`,
-        '',
-        `UPID: \`${upid}\``,
-        '',
-        '**Warning:** The VM will be stopped during rollback.',
-      ].join('\n'),
+      data: { vmid, node, type, snapname, upid, liefVorher: lief, laeuft: lief && laeuft, ha: !!vorher.ha?.managed },
+      display: `VM ${vmid} auf **${node}** ist auf Snapshot **"${snapname}"** zurückgesetzt — ${stand}.`,
     };
   }
 

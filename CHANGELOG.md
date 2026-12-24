@@ -5,6 +5,15 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Eine VM bleibt nach einem gescheiterten Change nicht mehr aus (v2020)
+
+- **Wiederanlauf-Garantie:** Beim Start merkt sich der Change-Motor, welche der im Plan genannten VMs und Container laufen. Nach einem Rückweg, ob gelungen oder gescheitert, startet er jede davon wieder, die aus ist, und wiederholt den Start bei Fehlern. Realfall 24.12.: Der Rückweg eines Docker-Updates fuhr authProxy herunter und brach dann ab, alle Webseiten waren 1 Stunde 45 Minuten weg.
+- **Kein blinder Start:** Ist die VM gesperrt oder hat der Change ihre Platten angefasst, bleibt sie aus und es kommt sofort ein Alarm. Das gilt auch, wenn ein Change nur anhält oder abgebrochen wird.
+- **Snapshot-Rückweg als ein Baustein:** `proxmox.rollback_snapshot` fährt die VM herunter, wartet auf den echten Zustand, setzt zurück und startet sie wieder. Bisher blieb eine laufende VM nach dem Zurücksetzen immer aus. Scheitert das Zurücksetzen, läuft die VM trotzdem wieder.
+- **Proxmox-Hochverfügbarkeit:** Ein- und Ausschalten gilt im Change erst als erledigt, wenn die VM den Zustand wirklich hat. Unter HA endet die Aufgabe schon mit dem Auftrag.
+- **Planprüfung:** Eigene Befehle zum Ausschalten oder Zurücksetzen von VMs (`qm`, `pct`, `ha-manager`, `pvesh`, `zfs rollback`, in jeder Schreibform) werden abgelehnt.
+- **Rückweg vollständig:** Scheitert ein Teil, wird die Replikation trotzdem wieder eingeschaltet, sofern die VMs laufen. Nicht ausgeführte Teile stehen einzeln im Bericht statt zu fehlen.
+
 ### Fixed — pfSense-Gerätelisten passen zur REST-API v2 (v2019)
 
 - **DHCP-Liste:** Beide abgefragten Pfade gab es auf der pfSense nicht, jede Abfrage endete mit 404 und hob die Fehlerrate (Realfall 23.12.: 6 von 38 Aufrufen). Gelesen wird jetzt `/status/dhcp_server/leases`, mit Status und Ablauf.

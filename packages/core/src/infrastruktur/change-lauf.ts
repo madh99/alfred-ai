@@ -19,6 +19,7 @@ export interface SchrittErgebnis {
   pruefung?: { ok: boolean; text: string; versuche: number; ausgabe?: string };
 }
 export interface RueckwegErgebnis { zuSchritt: number; ok: boolean; text: string; zeit: string }
+export interface LaufVm { vmid: number; name: string; node?: string }
 export interface ChangeLauf {
   phase: LaufPhase;
   /** Nummer des Schritts, der gerade läuft bzw. an dem angehalten wurde */
@@ -28,6 +29,10 @@ export interface ChangeLauf {
   start: string; ende?: string;
   ergebnisse: SchrittErgebnis[];
   rueckweg?: RueckwegErgebnis[];
+  /** v2020 — VMs/Container, die der Plan nennt und die beim Start liefen: nach einem Fehlschlag müssen sie wieder laufen */
+  liefVorher?: LaufVm[];
+  /** v2020 — Zustand dieser VMs nach Halt, Fehlschlag oder Ende (ein Eintrag je Abweichung oder Wiederanlauf) */
+  wiederanlauf?: Array<{ vmid: number; name: string; ok: boolean; text: string; zeit: string }>;
   /** Grund des Anhaltens (für Owner und Incident) */
   grund?: string;
   incidentId?: string;
@@ -338,6 +343,50 @@ export function rueckwegSchritte(schritte: ChangeSchritt[], ergebnisse: SchrittE
   return [...schritte].reverse().filter(s => erledigt.has(s.nr) && s.rueckweg && !s.rueckweg.keiner && s.rueckweg.skill);
 }
 
+/**
+ * v2020 — VMs, die der Plan irgendwo nennt: als eigenständige Zahl (qm …, vmid, VM=122, vm-122-disk, ['qm','start','122']) oder mit
+ * Namen. Absichtlich weit gefasst: eine zu viel gemerkte VM hat keine Folgen, solange sie weiterläuft.
+ */
+export function genannteVms(schritte: ChangeSchritt[], titel: string, vms: LaufVm[]): LaufVm[] {
+  const text = `${titel}\n${JSON.stringify(schritte)}`;
+  const zahlen = new Set(text.match(/\d+/g) ?? []);
+  const klein = text.toLowerCase();
+  return vms.filter(v => zahlen.has(String(v.vmid)) || (v.name.length >= 3 && klein.includes(v.name.toLowerCase())));
+}
+
+/**
+ * v2020 — Schritte, nach denen ein blinder Start Daten beschädigen könnte (Platte verschoben, überschrieben, VM gelöscht oder
+ * wiederhergestellt): dann nur Alarm. Das Zurücksetzen auf einen Snapshot gehört nicht dazu — bricht es ab, ist die VM gesperrt.
+ */
+const START_GEFAHR_BEFEHL = /\b(?:qm|pct) (?:destroy|migrate|importdisk|importovf|move[-_]disk|move[-_]volume|disk|restore|clone)\b|\b(?:qmrestore|vzrestore)\b|\bqemu-img (?:convert|commit|rebase|resize)\b|\bzfs (?:rollback|recv|receive|destroy|rename)\b|\bzpool (?:destroy|import|export)\b|\bdd\b[^;&|\n]*\bof=|\brbd (?:rm|import|snap rollback|mv)\b|\b(?:lvremove|lvreduce|wipefs|mkfs\S*)\b/;
+export function startGefahr(schritte: ChangeSchritt[], ergebnisse: SchrittErgebnis[], laufend?: number): string | undefined {
+  const gelaufen = new Set([...ergebnisse.filter(e => !e.uebersprungen).map(e => e.nr), ...(laufend !== undefined ? [laufend] : [])]);
+  for (const s of schritte) {
+    if (!gelaufen.has(s.nr) || s.art !== 'aktion') continue;
+    for (const a of [s, s.rueckweg]) {
+      if (a?.skill === 'proxmox' && /^(delete_vm|migrate_vm|restore_backup|isolate_vm)$/.test(a.aktion ?? '')) return `Schritt ${s.nr} (${a.aktion})`;
+      const m = a?.skill === 'fernzugriff' ? START_GEFAHR_BEFEHL.exec(String(a.parameter?.befehl ?? '').replace(/["'`,[\]()]/g, ' ').replace(/\s+/g, ' ')) : undefined;
+      if (m) return `Schritt ${s.nr} („${m[0].slice(0, 40)}“)`;
+    }
+  }
+  return undefined;
+}
+
+/** v2020 — VMs, die der Plan selbst zuletzt ausschaltet oder löscht: nach einem erfolgreichen Ende ist „aus“ dann gewollt */
+export function geplantAus(schritte: ChangeSchritt[]): Set<number> {
+  const aus = new Set<number>();
+  for (const s of schritte) {
+    if (s.art !== 'aktion' || s.skill !== 'proxmox') continue;
+    const id = Number(s.parameter?.vmid);
+    if (!Number.isInteger(id)) continue;
+    if (/^(stop_vm|shutdown_vm|delete_vm)$/.test(s.aktion ?? '')) aus.add(id); else if (/^(start_vm|reboot_vm|rollback_snapshot)$/.test(s.aktion ?? '')) aus.delete(id);
+  }
+  return aus;
+}
+
+/** v2020 — Rückwege, die von den übrigen unabhängig sind und auch nach einem gescheiterten Rückweg noch laufen (nur Wiedereinschalten der Replikation) */
+export const rueckwegUnabhaengig = (s: ChangeSchritt): boolean => s.rueckweg?.skill === 'fernzugriff' && s.rueckweg.aktion === 'ausfuehren' && /^\s*(?:sudo\s+)?(?:\/usr\/bin\/)?pvesr\s+enable\s+\d+-\d+\s*$/.test(String(s.rueckweg.parameter?.befehl ?? ''));
+
 /** Schritte, deren Wirkung über die Laufzeit hinaus Assets verändert (für CMDB-Protokoll und Host-Sperre). */
 export const wirkt = (s: ChangeSchritt) => s.art === 'aktion' && (s.einordnung === 'aendern' || s.einordnung === 'loeschen' || s.einordnung === 'sicherung');
 
@@ -363,6 +412,7 @@ export function laufBericht(titel: string, schritte: ChangeSchritt[], l: ChangeL
     z.push(`${e ? (e.uebersprungen ? '↷' : e.ok ? '✓' : '✗') : '·'} ${s.nr}. ${s.titel}${e?.uebersprungen ? ` — ${e.ausgabe ?? 'übersprungen'}` : ''}${e?.pruefung ? ` — Prüfung ${e.pruefung.ok ? 'ok' : 'NICHT ok'}: ${e.pruefung.text}${beleg ? ` → ${beleg}` : ''}` : ''}${e?.fehler ? ` — ${e.fehler}` : ''}`);
   }
   if (l.rueckweg?.length) z.push('Rückweg:', ...l.rueckweg.map(r => `${r.ok ? '✓' : '✗'} zu Schritt ${r.zuSchritt}: ${r.text}`));
+  if (l.wiederanlauf?.length) z.push('VMs danach:', ...l.wiederanlauf.map(w => `${w.ok ? '✓' : '✗'} ${w.name} (${w.vmid}): ${w.text}`));
   if (l.grund && ergebnis !== 'completed') z.push(`Grund: ${l.grund}`);
   return z.join('\n');
 }

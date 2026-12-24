@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { CmdbChangeRequest } from '@alfred/types';
 import { ChangeMotor, ownerFrageVeraltet, ueberspringbar, type MotorDeps } from './change-motor.js';
-import { loeseAuf, merkeVerlauf, pfadWert, restWirkung, rueckwegSchritte, textErfuellt, unaufgeloesterVerweis, kuerzeDaten, MAX_DATEN, BASE64_DATEN_MAX, BASE64_DATEN_SUMME, type ChangeLauf } from './change-lauf.js';
+import { geplantAus, loeseAuf, merkeVerlauf, pfadWert, restWirkung, rueckwegSchritte, textErfuellt, unaufgeloesterVerweis, kuerzeDaten, MAX_DATEN, BASE64_DATEN_MAX, BASE64_DATEN_SUMME, type ChangeLauf } from './change-lauf.js';
 import type { ChangeSchritt } from './change-schritte.js';
 
 // I4 — Ausführungsmotor gegen Attrappen (kein echter Host)
@@ -44,6 +44,77 @@ function welt(schritte: ChangeSchritt[], opts: { snapshotFehlt?: boolean; status
   return { c, deps, motor: new ChangeMotor(deps), aufrufe, meldungen, fragen, snaps };
 }
 const warte = async (m: ChangeMotor) => { for (let i = 0; i < 50 && m.aktiv() > 0; i++) await new Promise(r => setTimeout(r, 5)); await new Promise(r => setTimeout(r, 5)); };
+
+// v2020 — Realfall 24.12. (fa1a92bb, authProxy 1 h 45 min aus)
+describe('Wiederanlauf-Garantie', () => {
+  const plan = (rueck: ChangeSchritt['rueckweg'], x: Partial<ChangeSchritt> = {}): ChangeSchritt[] => [
+    S({ nr: 1, skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'pve1', befehl: 'pvesr disable 142-0' }, einordnung: 'aendern', rueckweg: { skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'pve1', befehl: 'pvesr enable 142-0' } } }),
+    S({ nr: 2, skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'pve1', befehl: 'UPDATE vm=142' }, einordnung: 'aendern', beiFehler: 'rueckweg', rueckweg: rueck, ...x }),
+  ];
+  const lauf = async (schritte: ChangeSchritt[], o: { rueckExit?: number; lock?: string; startFehler?: number; listeKaputt?: boolean } = {}) => {
+    const w = welt(schritte); let an = true; let starts = 0; const befehle: string[] = [];
+    w.deps.fernAusfuehren = async (_n, b) => {
+      befehle.push(b);
+      if (b.startsWith('UPDATE')) { an = false; return { code: 1, stdout: '', stderr: 'Gast-Agent antwortet nicht' }; }
+      if (b.startsWith('RUECK')) return { code: o.rueckExit ?? 0, stdout: '', stderr: '' };
+      return { code: 0, stdout: '', stderr: '' };
+    };
+    w.deps.fuehreAus = async (_s, i) => {
+      if (i.action === 'list_vms') return o.listeKaputt ? { success: false, error: 'API weg' } : { success: true, data: [{ vmid: 142, name: 'authProxy', node: 'pve1', status: 'running' }, { vmid: 199, name: 'fremd', node: 'pve1', status: 'running' }, { vmid: 104, name: 'aus', status: 'stopped' }] };
+      if (i.action === 'vm_status') return { success: true, data: { status: an ? 'running' : 'stopped', ...(o.lock && !an ? { lock: o.lock } : {}) } };
+      if (i.action === 'start_vm') { starts++; if (starts <= (o.startFehler ?? 0)) return { success: false, error: '500' }; an = true; return { success: true, data: { vmid: 142 } }; }
+      return { success: true, data: {} };
+    };
+    await new ChangeMotor(w.deps).anstossen(); for (let i = 0; i < 40; i++) await new Promise(r => setTimeout(r, 5));
+    return { ...w, an: () => an, starts: () => starts, befehle, l: w.c.lauf as ChangeLauf };
+  };
+  it('gescheiterter Rückweg: VM wird gestartet, Replikation trotzdem wieder eingeschaltet, Change bleibt failed', async () => {
+    const r = await lauf(plan({ skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'pve1', befehl: 'RUECK' } }), { rueckExit: 1 });
+    expect(r.l.liefVorher).toEqual([{ vmid: 142, name: 'authProxy', node: 'pve1' }]);
+    expect(r.an()).toBe(true); expect(r.starts()).toBe(1);
+    expect(r.befehle).toContain('pvesr enable 142-0');
+    expect(r.c.status).toBe('failed');
+    expect(r.l.wiederanlauf?.[0]).toMatchObject({ vmid: 142, ok: true });
+    expect(r.meldungen.some(m => m.includes('automatisch wieder gestartet'))).toBe(true);
+  });
+  it('gelungener Rückweg, der die VM ausgeschaltet zurücklässt: auch dann starten; einzelne Startfehler wiederholen', async () => {
+    const r = await lauf(plan({ skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'pve1', befehl: 'RUECK' } }), { startFehler: 2 });
+    expect(r.an()).toBe(true); expect(r.starts()).toBe(3); expect(r.c.status).toBe('rolled_back');
+  });
+  it('gesperrte VM oder berührte Platten: kein Start, aber Alarm; Replikation bleibt aus', async () => {
+    for (const r of [
+      await lauf(plan({ skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'pve1', befehl: 'RUECK' } }), { rueckExit: 1, lock: 'rollback' }),
+      await lauf(plan({ skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'pve1', befehl: "RUECK; python3 -c \"run(['qm','importdisk','142'])\"" } }), { rueckExit: 1 }),
+    ]) {
+      expect(r.starts()).toBe(0); expect(r.c.status).toBe('failed');
+      expect(r.meldungen.some(m => m.includes('🚨') && m.includes('ist AUS'))).toBe(true);
+      expect(r.befehle).not.toContain('pvesr enable 142-0');
+      expect(r.l.rueckweg?.find(x => x.zuSchritt === 1)).toMatchObject({ ok: false });
+    }
+  });
+  it('Anhalten: nur Alarm, kein Start (die VM kann absichtlich stehen)', async () => {
+    const r = await lauf(plan({ keiner: 'Test' }, { beiFehler: 'anhalten' }));
+    expect(r.starts()).toBe(0); expect(r.l.phase).toBe('angehalten');
+    expect(r.meldungen.some(m => m.includes('🚨') && m.includes('nicht automatisch gestartet'))).toBe(true);
+  });
+  it('VM-Liste nicht lesbar: der Change läuft trotzdem, ohne falschen Alarm', async () => {
+    const r = await lauf(plan({ skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'pve1', befehl: 'RUECK' } }), { listeKaputt: true });
+    expect(r.l.liefVorher).toBeUndefined(); expect(r.c.status).toBe('rolled_back');
+  });
+  it('shutdown_vm gilt erst, wenn die VM wirklich aus ist (HA meldet die Aufgabe sofort fertig)', async () => {
+    const w = welt([S({ nr: 1, skill: 'proxmox', aktion: 'shutdown_vm', parameter: { vmid: 142 }, einordnung: 'aendern', rueckweg: { keiner: 'Test' } })]); let abfragen = 0;
+    w.deps.fuehreAus = async (_s, i) => i.action === 'shutdown_vm' ? { success: true, data: { vmid: 142, upid: 'UPID:pve1:1:2:3:hastop:142:root@pam:' } }
+      : i.action === 'task_status' ? { success: true, data: { status: 'stopped', exitstatus: 'OK' } }
+        : i.action === 'vm_status' ? { success: true, data: { status: ++abfragen > 5 ? 'stopped' : 'running' } } : { success: true, data: [] };
+    await new ChangeMotor(w.deps).anstossen(); for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 5));
+    expect(abfragen).toBe(6); expect(w.c.status).toBe('completed');
+  });
+  it('geplantes Ausschalten meldet nach erfolgreichem Ende nichts', () => {
+    const s = (nr: number, aktion: string) => S({ nr, skill: 'proxmox', aktion, parameter: { vmid: 142 } });
+    expect([...geplantAus([s(1, 'shutdown_vm')])]).toEqual([142]);
+    expect([...geplantAus([s(1, 'shutdown_vm'), s(2, 'start_vm')])]).toEqual([]);
+  });
+});
 
 describe('I4 Lauf-Bausteine', () => {
   it('Verweise behalten den Typ, Tresor geht noch nicht, Pfade, Textprüfung, Rückweg-Reihenfolge', () => {
@@ -935,7 +1006,7 @@ describe('v1843 Zeitgrenze beobachtender Skill-Prüfungen', () => {
   it('R46 im Lauf: ein Prüfschritt mit zeitlimitS 600 ruft den Skill mit 600 s auf und schließt ab', async () => {
     const w = welt([S({ nr: 1, art: 'pruefung', zeitlimitS: 600, pruefung: { typ: 'skill', skill: 'windows_ad', aktion: 'sql_anmeldung_pruefen', parameter: { zugang: 'sqladmw11' }, erwartet: 'SQL_KERBEROS_OK' } })]);
     const grenzen: number[] = [];
-    w.deps.fuehreAus = async (_s, _i, t) => { grenzen.push(t); return { success: true, display: 'SQL_KERBEROS_OK sqllnxag01' }; };
+    w.deps.fuehreAus = async (s, _i, t) => { if (s !== 'windows_ad') return { success: true, data: [] }; grenzen.push(t); return { success: true, display: 'SQL_KERBEROS_OK sqllnxag01' }; };
     const m = new ChangeMotor(w.deps);
     await m.anstossen(); await warte(m);
     expect(w.c.status).toBe('completed');

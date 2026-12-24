@@ -29,7 +29,7 @@ export const GEGENPRUEFUNG_SYSTEM = [
   '- ein unterschätztes Risiko oder ein fehlender Ausfall-/Sicherungshinweis für produktive Systeme',
   '- Werte, die nicht zusammenpassen (Namen, Adressen, IDs, Ports zwischen Schritten)',
   'Bekannte Fehlerbilder aus dem Betrieb: Erwartungstexte in anderer Schreibweise als die Ausgabe; Warte- und Prüfschritte mit zu kurzer Zeitgrenze',
-  'für lange Vorgänge; ein frisch geklontes Windows ohne Online-Aktivierung; Schritte, die einen Dienst neu starten, ohne danach seine Erreichbarkeit zu prüfen.',
+  'für lange Vorgänge; eine VM unter Proxmox-HA, bei der Befehle zum Ein-/Ausschalten zurückkehren, bevor der Zustand erreicht ist; ein Rückweg, der bei einem Abbruch in der Mitte einen Dienst oder eine VM ausgeschaltet zurücklässt; ein frisch geklontes Windows ohne Online-Aktivierung; Schritte, die einen Dienst neu starten, ohne danach seine Erreichbarkeit zu prüfen.',
   '',
   'Keine Stilfragen, keine Vorschläge „wäre schön“, keine Wiederholung des Plans. Ein guter Plan hat keine Befunde.',
   `Antworte NUR mit JSON: {"befunde":[{"bezug":"Schritt N" oder "gesamt","text":"Mangel und Folge in 1–2 Sätzen"}]} — höchstens ${MAX_BEFUNDE}, leere Liste, wenn nichts zu beanstanden ist.`,

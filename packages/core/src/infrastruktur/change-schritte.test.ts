@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { CmdbChangeRequest } from '@alfred/types';
 import type { ChangeSchrittDaten } from '@alfred/storage';
-import { aktionsArt, befehlNurLesend, changeFingerabdruck, dumpOhnePlatzpruefung, plaeneAusSchritten, pruefeChangePlan, zyklus, type PruefKontext, type ChangeSchritt } from './change-schritte.js';
+import { vmSteuerungRoh, aktionsArt, befehlNurLesend, changeFingerabdruck, dumpOhnePlatzpruefung, plaeneAusSchritten, pruefeChangePlan, zyklus, type PruefKontext, type ChangeSchritt } from './change-schritte.js';
 import { ChangePlanung, planAusChange, vorgaengerAbdruckVon, FREIGABE_FRAGE_GUELTIG_MS, freigabeMoeglich, korrekturAbVon, changeAnzeige } from './change-planung.js';
 
 // I3 — Changes mit Schritten: Prüfung beim Anlegen, Fingerabdruck, Paket, Owner-Freigabe
@@ -1092,5 +1092,16 @@ describe('v2013 Cache-Pflege ohne Rückweg', () => {
     for (const ja of ['journalctl --vacuum-time=30d', 'sudo journalctl --vacuum-time=90d', 'sudo -n journalctl --vacuum-time=30days', 'docker builder prune -f', 'apt-get clean']) expect(cachePflegeBefehl(ja), ja).toBe(true);
     for (const nein of ['journalctl --vacuum-time=7d', 'journalctl --vacuum-time=30s', 'journalctl --vacuum-size=100M', 'journalctl --rotate --vacuum-time=30d', 'journalctl --vacuum-time=30d; rm -rf /srv',
       'journalctl --vacuum-time=30d\nrm -rf /srv', 'journalctl --vacuum-time=30d -D /srv', 'docker builder prune -af', 'docker image prune -f', 'docker system prune -f', 'apt-get clean && reboot', 'apt-get autoremove']) expect(cachePflegeBefehl(nein), nein).toBe(false);
+  });
+});
+
+describe('v2020 VM-Steuerung im eigenen Befehl', () => {
+  it('erkennt alle Schreibformen (Realfall fa1a92bb)', () => {
+    for (const b of ['qm shutdown 122 --timeout 90 --forceStop 0', 'if ! /usr/sbin/qm stop 122; then exit 1; fi', 'QM=/usr/sbin/qm; $QM rollback 122 vor', '"${QM_BIN}" shutdown 122', "python3 -c \"s.run(['qm','shutdown','122'])\"", 'pct stop 110', 'ha-manager set vm:122 --state stopped', 'ha-manager crm-command stop vm:122 60', 'pvesh create /nodes/pve1/qemu/122/status/stop', 'pvesh create /nodes/pve1/qemu/122/snapshot/vor/rollback', 'zfs rollback -r tank/vm-122-disk-0@vor', 'set -e\nqm shutdown \\\n 122'])
+      expect(vmSteuerungRoh(b), b).toBeTruthy();
+  });
+  it('lässt Lesen, Starten, Gast-Befehle und Dienste zu', () => {
+    for (const b of ['qm status 122', 'qm config 122', 'qm start 122', 'qm guest exec 122 -- systemctl stop docker', 'ha-manager status', 'docker stop app', 'zfs rollback tank/daten@vor', "journalctl | grep 'qm shutdown'", 'pvesh get /nodes/pve1/qemu/122/status/current', 'systemctl stop qmeventd'])
+      expect(vmSteuerungRoh(b), b).toBeUndefined();
   });
 });

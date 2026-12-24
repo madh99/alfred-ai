@@ -11,7 +11,7 @@ import type { CmdbChangeRequest, SkillResultAttachment } from '@alfred/types';
 import { befehlsklasse } from '../fernzugriff/regeln.js';
 import { schwaerze } from '../fernzugriff/kaefig.js';
 import { leseDocker, LINUX_BEFEHLE } from './sammler.js';
-import { unaufgeloesterVerweis, vorgaengerWertMangel, datenWerte, geheimNamen, kuerzeDaten, laufBericht, loeseAuf, merkeVerlauf, restWirkung, rueckwegSchritte, textErfuellt, wirkt, MAX_AUSGABE, type ChangeLauf, type SchrittErgebnis } from './change-lauf.js';
+import { unaufgeloesterVerweis, vorgaengerWertMangel, datenWerte, geheimNamen, kuerzeDaten, laufBericht, loeseAuf, merkeVerlauf, restWirkung, rueckwegSchritte, rueckwegUnabhaengig, genannteVms, geplantAus, startGefahr, textErfuellt, wirkt, MAX_AUSGABE, type ChangeLauf, type LaufVm, type SchrittErgebnis } from './change-lauf.js';
 import { ohneGeheimnisse } from './tresor.js';
 import { randomBytes } from 'node:crypto';
 import { aktionsArt, ZEITLIMIT_STANDARD_S, type ChangeSchritt, type Pruefung } from './change-schritte.js';
@@ -98,6 +98,10 @@ export function beruehrteHosts(schritte: ChangeSchritt[]): Record<string, string
   return { fernzugriff: [...fz].sort() };
 }
 const FRAGE_GUELTIG_MS = 24 * 3_600_000;
+/** v2020 — Mindestzeit für einen Snapshot-Rückweg (herunterfahren, zurücksetzen, starten) */
+const ZURUECKSETZEN_MS = 1_500_000;
+/** v2020 — so lange wartet der Wiederanlauf auf eine Sperre bzw. auf den Zustand „läuft“ */
+const WIEDERANLAUF_MS = 240_000;
 /**
  * PDF, DOCX und Kopie auf pve2 dauern Sekunden. beende() hält bis dahin abhängige Changes (nächstes Serien-Glied), den Takt nach einem
  * Abbruch und die Chat-Antwort auf „abbrechen“ auf — darum knapp; was länger dauert, folgt als eigene Meldung.
@@ -184,7 +188,8 @@ export class ChangeMotor {
   }
 
   /** Anzahl Changes, deren Schritte gerade aktiv laufen (Selbstupdate wartet darauf). */
-  aktiv(): number { return this.laufend.size; }
+  /** laufende und gerade startende Changes (v2020: der Start liest erst die laufenden VMs — auch dann gilt er schon als aktiv) */
+  aktiv(): number { return new Set([...this.laufend, ...this.startend]).size; }
 
   /**
    * v1975 — Live-Anzeige (Owner 28.11.): Changes in Arbeit mit aktuellem Schritt, seit wann er läuft und seinem Zeitlimit.
@@ -300,6 +305,8 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
       // Ist die Einordnung nicht möglich, wird nichts übernommen (ein offener Incident ist besser als ein fälschlich gelöster).
       const anlass = c.linkedIncidentId && this.d.incident?.anlass ? await this.d.incident.anlass(o, c).catch(() => [c.linkedIncidentId!]) : [];
       const lauf: ChangeLauf = { phase: 'laeuft', schritt: 1, start: this.iso(), ergebnisse: [], ...(c.linkedIncidentId && !anlass.includes(c.linkedIncidentId) ? { incidentId: c.linkedIncidentId } : {}) };
+      const lv = await this.laufendeVms(c);
+      if (lv.length) lauf.liefVorher = lv;
       const akt = await this.d.itsm.motorSetze(o, c.id, { status: 'in_progress', lauf });
       this.log('I4 Change gestartet', { id: c.id, titel: c.title, schritte: (c.schritte ?? []).length });
       await this.d.melde?.(`▶️ Change gestartet: ${c.title} (${c.id.slice(0, 8)}, ${(c.schritte ?? []).length} Schritte)`, false);
@@ -554,6 +561,14 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
         if (this.jetzt() > bis) return { ok: false, fehler: `Proxmox-Aufgabe nach ${Math.round(timeoutMs / 1000)} s nicht fertig (${upid})`, ausgabe: r.display };
         await this.schlafe(this.takt.taskAbstandMs);
       }
+      // v2020 — unter Proxmox-HA endet die Aufgabe mit dem Auftrag (hastop/hastart), nicht mit der Wirkung (Realfall 24.12. fa1a92bb):
+      // Ein- und Ausschalten gilt erst, wenn die VM den Zustand wirklich hat
+      const soll = aktion === 'start_vm' ? 'running' : aktion === 'shutdown_vm' || aktion === 'stop_vm' ? 'stopped' : undefined;
+      const vmid = Number((r.data as { vmid?: unknown }).vmid);
+      if (soll && Number.isInteger(vmid)) {
+        const z = await this.warteVmZustand({ vmid, name: '' }, soll, Math.max(30_000, bis - this.jetzt()));
+        if (z !== soll) return { ok: false, fehler: `VM ${vmid} ist nach ${aktion} nicht „${soll}“ (${z ?? 'Zustand nicht lesbar'})`, ausgabe: r.display, teilweise: true, daten: r.data };
+      }
     }
     return { ok: true, ...(r.display ? { ausgabe: r.display } : {}), daten: r.data };
   }
@@ -658,7 +673,91 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
 
   // ── Anhalten, Rückweg, Owner-Fragen ─────────────────────────
 
+  // ── Wiederanlauf-Garantie (v2020) ───────────────────────────
+
+  /** Beim Start: welche vom Plan genannten VMs/Container laufen jetzt? Nicht lesbar → leer (steht im Log). */
+  private async laufendeVms(c: CmdbChangeRequest): Promise<LaufVm[]> {
+    const text = JSON.stringify(c.schritte ?? []);
+    try {
+      const r = await this.d.fuehreAus('proxmox', { action: 'list_vms' }, 60_000);
+      if (!r.success || !Array.isArray(r.data)) throw new Error(String(r.error ?? 'keine Liste'));
+      const alle = (r.data as Array<{ vmid?: unknown; name?: unknown; node?: unknown; status?: unknown }>)
+        .filter(v => v.status === 'running' && Number.isInteger(Number(v.vmid))).map(v => ({ vmid: Number(v.vmid), name: String(v.name ?? v.vmid), ...(v.node ? { node: String(v.node) } : {}) }));
+      const vms = genannteVms((c.schritte ?? []) as ChangeSchritt[], c.title, alle);
+      if (vms.length) this.log('v2020 laufende VMs vor dem Change', { id: c.id, vms: vms.map(v => v.vmid) });
+      return vms;
+    } catch (err) {
+      if (/proxmox|\bqm\b|\bpct\b/.test(text)) this.log('v2020 VM-Zustand vor dem Change nicht lesbar', { id: c.id, fehler: (err as Error).message.slice(0, 200) });
+      return [];
+    }
+  }
+
+  private async vmZustand(v: LaufVm): Promise<{ status?: string; lock?: string }> {
+    // ohne Knoten: der Change kann die VM verschoben haben
+    const r = await this.d.fuehreAus('proxmox', { action: 'vm_status', vmid: v.vmid }, 30_000).catch(() => undefined);
+    const d = (r?.success ? r.data : undefined) as { status?: unknown; lock?: unknown } | undefined;
+    return { ...(typeof d?.status === 'string' ? { status: d.status } : {}), ...(typeof d?.lock === 'string' && d.lock ? { lock: d.lock } : {}) };
+  }
+
+  private async warteVmZustand(v: LaufVm, soll: 'running' | 'stopped', ms: number): Promise<string | undefined> {
+    const versuche = Math.max(1, Math.ceil(ms / Math.max(1_000, this.takt.taskAbstandMs)));
+    let z: string | undefined;
+    for (let i = 0; i < versuche; i++) {
+      z = (await this.vmZustand(v)).status;
+      if (z === soll) return z;
+      await this.schlafe(Math.max(this.takt.taskAbstandMs, 0));
+    }
+    return z;
+  }
+
+  /**
+   * Nach Halt, Fehlschlag oder Ende: läuft noch alles, was vorher lief? `starten` nur nach einem Rückweg — dann ist der Ausgangszustand das
+   * Ziel. Beim Anhalten kann eine VM absichtlich stehen (Umzug, Kopie), dort nur Alarm. Nie gestartet wird eine gesperrte VM oder eine,
+   * deren Platten der Change angefasst hat. Rückgabe: true = alles läuft. Wirft nie.
+   */
+  private async wiederanlauf(o: string, c: CmdbChangeRequest, lauf: ChangeLauf, starten: boolean): Promise<boolean> {
+    let alleOben = true;
+    const eintraege: NonNullable<ChangeLauf['wiederanlauf']> = [];
+    const gefahr = startGefahr((c.schritte ?? []) as ChangeSchritt[], lauf.ergebnisse, lauf.schritt);
+    const gewollt = c.status !== 'cancelled' && lauf.phase !== 'angehalten' && !starten ? geplantAus((c.schritte ?? []) as ChangeSchritt[]) : new Set<number>();
+    for (const v of lauf.liefVorher ?? []) {
+      if (gewollt.has(v.vmid)) continue;
+      try {
+        let z = await this.vmZustand(v);
+        // eine noch laufende Aufgabe (Zurücksetzen, Sicherung) hält eine Sperre — kurz abwarten
+        for (let i = 0; starten && z.status !== 'running' && z.lock && i < Math.ceil(WIEDERANLAUF_MS / Math.max(1_000, this.takt.wartenAbstandMs)); i++) { await this.schlafe(this.takt.wartenAbstandMs); z = await this.vmZustand(v); }
+        if (z.status === 'running') continue;
+        let ok = false; let text: string;
+        if (!z.status) text = 'Zustand nicht lesbar — bitte prüfen';
+        else if (!starten) text = 'ist AUS (lief vor dem Change), nicht automatisch gestartet';
+        else if (z.lock) text = `ist AUS und gesperrt (${z.lock}) — nicht gestartet`;
+        else if (gefahr) text = `ist AUS — nicht gestartet, weil ${gefahr} ihre Platten berührt haben kann`;
+        else {
+          // bis zu dreimal: ein einzelner API-Fehler darf die VM nicht ausgeschaltet lassen
+          let r: { ok: boolean; fehler?: string } = { ok: false };
+          for (let n = 0; n < 3 && !ok; n++) {
+            if (n) await this.schlafe(this.takt.wartenAbstandMs);
+            r = await this.aktion('proxmox', 'start_vm', { vmid: v.vmid }, WIEDERANLAUF_MS).catch(err => ({ ok: false, fehler: (err as Error).message }));
+            ok = (await this.vmZustand(v)).status === 'running';
+          }
+          text = ok ? 'war aus und wurde automatisch wieder gestartet' : `ist AUS, Start gescheitert: ${String(r.fehler ?? 'läuft nicht').slice(0, 200)}`;
+        }
+        if (!ok) alleOben = false;
+        eintraege.push({ vmid: v.vmid, name: v.name, ok, text, zeit: this.iso() });
+      } catch (err) { alleOben = false; eintraege.push({ vmid: v.vmid, name: v.name, ok: false, text: `Prüfung gescheitert: ${(err as Error).message.slice(0, 150)}`, zeit: this.iso() }); }
+    }
+    if (!eintraege.length) return true;
+    lauf.wiederanlauf = eintraege;
+    this.log('v2020 Wiederanlauf', { id: c.id, starten, vms: eintraege.map(e => ({ vmid: e.vmid, ok: e.ok, text: e.text })) });
+    const zeilen = eintraege.map(e => `${e.ok ? '✅' : '🔴'} ${e.name} (VM ${e.vmid}): ${e.text}`).join('\n');
+    if (lauf.incidentId) await this.d.incident?.notiz(o, lauf.incidentId, `VMs nach dem Change:\n${zeilen}`).catch(() => undefined);
+    await this.d.melde?.(`${alleOben ? 'ℹ️' : '🚨'} Change „${c.title}“ (${c.id.slice(0, 8)}) — VMs, die vorher liefen:\n${zeilen}`, !alleOben).catch(() => undefined);
+    return alleOben;
+  }
+
   private async halte(o: string, c: CmdbChangeRequest, lauf: ChangeLauf, grund: string): Promise<void> {
+    // v2020 — unterbrochener Rückweg (Neustart von Alfred): Ziel ist der Ausgangszustand, also VMs wieder starten; sonst nur Alarm
+    const imRueckweg = lauf.phase === 'rueckweg';
     await this.d.nachStoerung?.(o, c, `angehalten: ${grund.slice(0, 200)}`).catch(() => undefined);
     lauf.phase = 'angehalten'; lauf.grund = grund;
     merkeVerlauf(lauf, { zeit: this.iso(), art: 'halt', schritt: lauf.schritt, text: grund }); // Dokument-Vorlagen: gespeichert mit dem Lauf unten
@@ -670,6 +769,8 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
     // keine Ja/Nein-Frage mehr — Standard ist „angehalten lassen“; der Rückweg läuft nur auf ausdrücklichen Wunsch im Chat
     await this.d.itsm.motorSetze(o, c.id, { lauf });
     this.log('I4 Change angehalten', { id: c.id, grund: grund.slice(0, 300), incident: lauf.incidentId, rueckwegMoeglich: rw.length });
+    await this.wiederanlauf(o, c, lauf, imRueckweg);
+    if (lauf.wiederanlauf) await this.d.itsm.motorSetze(o, c.id, { lauf });
     await this.d.ereignis?.(o, c, 'stoerung', `Die Wartung „${c.title}“ ist angehalten: ${grund.slice(0, 200)}`).catch(() => undefined);
     await this.d.melde?.(`⚠️ Change angehalten: ${c.title} (${c.id.slice(0, 8)}) bei Schritt ${lauf.schritt}\n${grund}\n\nDer Change bleibt angehalten, bis du entscheidest (im Chat):\n• „Change ${c.id.slice(0, 8)} Schritt wiederholen“\n• „Change ${c.id.slice(0, 8)} abbrechen“ (ohne Rückweg)${ueberspringbar(lauf, c) ? `\n• „Change ${c.id.slice(0, 8)} Schritt überspringen“ (der Schritt liest/prüft nur)` : ''}${rw.length ? `\n• „Change ${c.id.slice(0, 8)} Rückweg ausführen“ — macht rückgängig: ${rw.map(s => `Schritt ${s.nr} (${s.rueckweg!.skill}.${s.rueckweg!.aktion})`).join(', ')}` : '\nEin Rückweg ist nicht nötig.'}`, true);
   }
@@ -850,12 +951,29 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
       for (const s of rw) {
         const frisch = await this.d.itsm.hole(o, c.id);
         if (!frisch || !this.freigabeDeckt(frisch, c)) { lauf.rueckweg = [...lauf.rueckweg!, { zuSchritt: s.nr, ok: false, text: 'Freigabe deckt den Plan nicht mehr — Rückweg nicht ausgeführt', zeit: this.iso() }]; allesOk = false; break; }
-        const r = await this.mitGeheimnissen({ o, wofuer: `Change ${c.id.slice(0, 8)} Rückweg zu Schritt ${s.nr}`, vorgaenger: await this.vorgaenger(o, c) }, s.rueckweg!.skill!, s.rueckweg!.aktion!, s.rueckweg!.parameter ?? {}, lauf.ergebnisse, s.zeitlimitS * 1000).catch(err => ({ ok: false, fehler: (err as Error).message }));
+        // v2020 — Zurücksetzen (herunterfahren, zurücksetzen, starten) braucht Zeit, auch wenn der gescheiterte Schritt ein kurzes Limit hatte
+        const grenzeMs = Math.max(s.zeitlimitS * 1000, s.rueckweg!.aktion === 'rollback_snapshot' ? ZURUECKSETZEN_MS : 0);
+        const r = await this.mitGeheimnissen({ o, wofuer: `Change ${c.id.slice(0, 8)} Rückweg zu Schritt ${s.nr}`, vorgaenger: await this.vorgaenger(o, c) }, s.rueckweg!.skill!, s.rueckweg!.aktion!, s.rueckweg!.parameter ?? {}, lauf.ergebnisse, grenzeMs).catch(err => ({ ok: false, fehler: (err as Error).message }));
         const eintrag = { zuSchritt: s.nr, ok: r.ok, text: r.ok ? `${s.rueckweg!.skill}.${s.rueckweg!.aktion} ok` : String(r.fehler ?? 'gescheitert').slice(0, 300), zeit: this.iso() };
         lauf.rueckweg = [...lauf.rueckweg!, eintrag];
         await this.d.itsm.motorSetze(o, c.id, { lauf });
         this.log('I4 Rückweg-Schritt', { id: c.id, zuSchritt: s.nr, ok: r.ok });
         if (!r.ok) { allesOk = false; break; }
+      }
+      // v2020 — Wiederanlauf-Garantie (Owner 24.12. „soetwas darf NICHT nochmals passieren“): was vor dem Change lief, läuft danach wieder
+      const oben = await this.wiederanlauf(o, c, lauf, true);
+      if (!oben) allesOk = false;
+      if (!allesOk) {
+        // Unabhängige Rückwege (Replikation einschalten) nicht liegen lassen — nur wenn die VMs laufen; der Rest wird ausgewiesen
+        for (const s of rw.filter(x => !lauf.rueckweg!.some(r => r.zuSchritt === x.nr))) {
+          const frisch = oben && rueckwegUnabhaengig(s) ? await this.d.itsm.hole(o, c.id) : null;
+          const r = frisch && this.freigabeDeckt(frisch, c)
+            ? await this.mitGeheimnissen({ o, wofuer: `Change ${c.id.slice(0, 8)} Rückweg zu Schritt ${s.nr}` }, s.rueckweg!.skill!, s.rueckweg!.aktion!, s.rueckweg!.parameter ?? {}, lauf.ergebnisse, s.zeitlimitS * 1000).catch(err => ({ ok: false, fehler: (err as Error).message }))
+            : { ok: false, fehler: 'nicht ausgeführt, weil ein früherer Teil des Rückwegs scheiterte — bitte prüfen' };
+          lauf.rueckweg = [...lauf.rueckweg!, { zuSchritt: s.nr, ok: r.ok, text: r.ok ? `${s.rueckweg!.skill}.${s.rueckweg!.aktion} ok (unabhängig)` : String(r.fehler ?? 'gescheitert').slice(0, 300), zeit: this.iso() }];
+          this.log('I4 Rückweg-Schritt', { id: c.id, zuSchritt: s.nr, ok: r.ok, unabhaengig: true });
+        }
+        await this.d.itsm.motorSetze(o, c.id, { lauf });
       }
       if (this.d.incident && lauf.incidentId) await this.d.incident.notiz(o, lauf.incidentId, `Rückweg ${allesOk ? 'ausgeführt' : 'GESCHEITERT'}:\n${lauf.rueckweg!.map(r => `${r.ok ? '✓' : '✗'} zu Schritt ${r.zuSchritt}: ${r.text}`).join('\n')}`).catch(() => undefined);
       if (!allesOk && !lauf.incidentId && this.d.incident) lauf.incidentId = await this.d.incident.anlegen(o, { titel: `Rückweg gescheitert: ${c.title}`, text: grund, schwere: 'high', assetIds: c.affectedAssetIds }).catch(() => undefined);
@@ -878,6 +996,8 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
 
   private async beende(o: string, c: CmdbChangeRequest, lauf: ChangeLauf, status: 'completed' | 'failed' | 'rolled_back' | 'cancelled', grund?: string, discovery: string[] = []): Promise<void> {
     if (status === 'failed' || status === 'rolled_back') await this.d.nachStoerung?.(o, c, `${status === 'failed' ? 'fehlgeschlagen' : 'zurückgerollt'}${grund ? `: ${grund.slice(0, 200)}` : ''}`).catch(() => undefined);
+    // v2020 — abgeschlossen oder ohne Rückweg abgebrochen: eine jetzt ausgeschaltete VM nur melden (kann so geplant sein), nie still hinnehmen
+    if (status === 'completed' || status === 'cancelled') await this.wiederanlauf(o, c, lauf, false);
     lauf.phase = 'fertig'; lauf.ende = this.iso(); if (grund) lauf.grund = grund; delete lauf.frage;
     const bericht = laufBericht(c.title, (c.schritte ?? []) as ChangeSchritt[], lauf, status) + (discovery.length ? `\nDiscovery danach: ${discovery.join('; ')}` : '');
     const gespeichert = await this.d.itsm.motorSetze(o, c.id, { status: c.status === 'cancelled' ? undefined : status, lauf, result: bericht, linkedIncidentId: lauf.incidentId });

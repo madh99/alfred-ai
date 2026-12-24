@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2019-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2020-blue" alt="Version">
   <img src="https://img.shields.io/badge/node-%3E%3D20-green" alt="Node">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/typescript-5.7+-blue" alt="TypeScript">
@@ -286,6 +286,7 @@ Incidents, problems (known errors, linked incidents, pattern detection), change 
 - **Fingerprinted approval** — your approval is bound to a fingerprint of steps, parameters, rollback paths, dependencies and affected assets. Any edit voids it.
 - **Deterministic execution** — runs step by step without an LLM, survives restarts, at most one running change per asset. On failure a step either halts, rolls back (only if pre-approved in the plan) or continues.
 - **Halt handling** — a halt opens an incident and sends a message with commands to retry, skip a read-only step, abort or run the rollback. Rollbacks never run automatically after a halt.
+- **Restart guarantee** — VMs and containers that were running before a change are started again after a rollback, even if the rollback itself fails. If a start could damage data (locked VM, disks touched), Alfred raises an alert instead. Works with Proxmox HA.
 - **Scheduling** — maintenance windows, blackout periods and announcement rules (e.g. 24 h / 1 h before); checked before every start.
 - **Standard changes** — reusable templates with one approval per template (bound to its fingerprint, revocable), entry checks, and series across several hosts. Blueprints bundle several changes under one approval.
 - **Vault** — secrets encrypted with AES-256-GCM, never shown to the model or written to logs, released only inside approved changes.
