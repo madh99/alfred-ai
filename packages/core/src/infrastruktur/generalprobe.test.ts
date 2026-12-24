@@ -34,11 +34,30 @@ describe('v2021 Generalprobe-Pflicht', () => {
     }
   });
 
-  it('gilt für Schritte und Rückwege; Test-VM, ausgeschaltete VM und Pläne ohne Ausschalten sind frei', async () => {
-    expect(schaltbareVms([S({ skill: 'proxmox', aktion: 'shutdown_vm', parameter: { vmid: 122 } })], laufend).map(v => v.vmid)).toEqual([122]);
-    expect(schaltbareVms([zurueck(190), zurueck(500)], laufend)).toEqual([]);
+  it('gilt für Schritte und Rückwege; Test-VM und Pläne ohne Ausschalten sind frei', async () => {
+    for (const aktion of ['shutdown_vm', 'stop_vm', 'reboot_vm', 'suspend_vm', 'rollback_snapshot']) expect(schaltbareVms([S({ skill: 'proxmox', aktion, parameter: { vmid: 122 } })], laufend).vms.map(v => v.vmid), aktion).toEqual([122]);
+    expect(schaltbareVms([S({ skill: 'proxmox', aktion: 'stop_vm', parameter: { vm: 'AUTHPROXY' } })], laufend).vms.map(v => v.vmid)).toEqual([122]);
+    expect(schaltbareVms([zurueck(190)], laufend)).toEqual({ vms: [], unklar: [] });
     const r = await pruefeGeneralprobe([S({ skill: 'proxmox', aktion: 'create_snapshot', parameter: { vmid: 122 } })], false, async () => { throw new Error('darf nicht gefragt werden'); }, async () => [], jetzt);
     expect(r).toEqual({});
+  });
+
+  it('v2022 unklares Ziel sperrt, auch mit Beweis; frei ist nur der Verweis auf eine im selben Plan angelegte VM', async () => {
+    const stop = (vmid: unknown) => S({ nr: 2, skill: 'proxmox', aktion: 'stop_vm', parameter: { vmid } });
+    const p = (s: ChangeSchritt[]) => pruefeGeneralprobe(s, false, async () => laufend, async () => [probe()], jetzt);
+    for (const v of ['{{schritt1.vmid}}', '{{change:x.schritt1.vmid}}', 500, undefined, 'auth']) expect((await p([S({ skill: 'fernzugriff', aktion: 'lesen' }), stop(v)])).grund, String(v)).toContain('nicht eindeutig');
+    const neu = (parameter: Record<string, unknown>) => p([S({ skill: 'proxmox', aktion: 'provision_vm', parameter }), stop('{{schritt1.vmid}}')]);
+    expect(await neu({ hostname: 'neu-01', new_vmid: 700 })).toEqual({});
+    // provision_vm übernimmt eine vorhandene VM gleichen Namens
+    for (const x of [{ hostname: 'authproxy' }, { hostname: 'neu-01', new_vmid: 122 }, { hostname: '{{schritt9.name}}' }, {}]) expect((await neu(x)).grund, JSON.stringify(x)).toContain('nicht eindeutig');
+  });
+
+  it('v2022 widersprüchliche Zielangaben sperren; eine Zahl in vmid gilt allein', () => {
+    const z = (parameter: Record<string, unknown>) => schaltbareVms([S({ skill: 'proxmox', aktion: 'stop_vm', parameter })], laufend);
+    expect(z({ vmid: 'generalprobe-ha', vm: 'authProxy' }).unklar[0]).toContain('widersprüchlich');
+    expect(z({ vm: 'generalprobe-ha', vm_name: 'authProxy' }).unklar).toHaveLength(1);
+    expect(z({ vmid: 122, vm: 'generalprobe-ha' }).vms.map(v => v.vmid)).toEqual([122]);
+    expect(z({ vm: 'authProxy', vm_name: 'authproxy' }).vms.map(v => v.vmid)).toEqual([122]);
   });
 
   it('VM-Liste nicht lesbar → keine Freigabe', async () => {

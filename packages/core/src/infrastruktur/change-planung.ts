@@ -65,8 +65,8 @@ export interface ChangeDeps {
   bestaetigung?: (frage: { description: string; params: Record<string, unknown> }) => Promise<boolean>;
   jetzt?: () => number;
   protokoll?: (msg: string, daten: Record<string, unknown>) => void;
-  /** v2021 — laufende VMs für die Generalprobe-Pflicht (wirft, wenn nicht lesbar) */
-  laufendeVms?: () => Promise<LaufVm[]>;
+  /** v2021/v2022 — alle VMs, auch ausgeschaltete, für die Generalprobe-Pflicht (wirft, wenn nicht lesbar) */
+  alleVms?: () => Promise<LaufVm[]>;
   /** I4 — nach jeder Owner-Freigabe (Motor anstoßen) */
   nachFreigabe?: () => void;
   /** v1688 — nach einer Plankorrektur veraltete Owner-Fragen zurückziehen */
@@ -412,7 +412,7 @@ export class ChangePlanung {
 
   /** v2021 — kann der Plan eine laufende VM ausschalten, muss der Rückweg an einer Test-VM bewiesen sein */
   private async generalprobe(owner: string, schritte: ChangeSchritt[], notfall: boolean): Promise<{ grund?: string; hinweis?: string }> {
-    return this.d.laufendeVms ? pruefeGeneralprobe(schritte, notfall, this.d.laufendeVms, () => this.d.itsm.liste(owner), this.d.jetzt?.() ?? Date.now()) : {};
+    return this.d.alleVms ? pruefeGeneralprobe(schritte, notfall, this.d.alleVms, () => this.d.itsm.liste(owner), this.d.jetzt?.() ?? Date.now()) : {};
   }
 
   /** Vor jeder Freigabe: gespeicherten Plan erneut prüfen (CMDB/Skills können sich geändert haben), Fingerabdruck vergleichen, Sperren. */

@@ -4,25 +4,49 @@
  * erst freigebbar, wenn Zurücksetzen und Wiederanlauf an einer Test-VM unter HA nachweislich funktioniert haben.
  */
 import type { CmdbChangeRequest } from '@alfred/types';
-import { genannteVms, type ChangeLauf, type LaufVm } from './change-lauf.js';
+import type { ChangeLauf, LaufVm } from './change-lauf.js';
 import type { ChangeSchritt } from './change-schritte.js';
 
 /** Test-VMs heißen so; für sie gilt die Pflicht nicht (sonst wäre die Probe selbst nicht freigebbar) */
 export const PROBE_NAME = /^generalprobe-/i;
 export const PROBE_GUELTIG_MS = 180 * 86_400_000;
-const SCHALTET = /^(?:shutdown_vm|stop_vm|reboot_vm|rollback_snapshot)$/;
+/**
+ * Aktionen, die eine VM ausschalten und danach wieder laufen lassen sollen. delete_vm gehört nicht dazu: Löschen ist gewollt endgültig,
+ * nur im Stilllegungs-Change oder als Rückweg einer Neuanlage erlaubt, und eine Probe des Zurücksetzens sagt darüber nichts.
+ */
+const SCHALTET = /^(?:shutdown_vm|stop_vm|reboot_vm|suspend_vm|rollback_snapshot)$/;
+/** Bausteine, die eine neue VM anlegen — ein Verweis auf ihre vmid meint keine bestehende VM */
+const LEGT_AN = /^(?:provision_|create_template$|create_lxc$|clone_vm$|restore_backup$|build_windows_template$)/;
 
-/** Laufende VMs, die der Plan (Schritte und Rückwege) mit den proxmox-Bausteinen ausschalten kann — ohne Test-VMs. */
-export function schaltbareVms(schritte: ChangeSchritt[], laufend: LaufVm[]): LaufVm[] {
-  const teile = schritte.flatMap(s => [{ skill: s.skill, aktion: s.aktion, parameter: s.parameter }, ...(s.rueckweg ? [s.rueckweg] : [])])
-    .filter(a => a.skill === 'proxmox' && SCHALTET.test(a.aktion ?? ''));
-  const gefunden = new Map<number, LaufVm>();
-  for (const a of teile) {
-    for (const v of genannteVms([{ skill: 'proxmox', aktion: a.aktion, parameter: a.parameter } as ChangeSchritt], '', laufend)) {
-      if (!v.nurAlarm && !PROBE_NAME.test(v.name)) gefunden.set(v.vmid, v);
+/**
+ * Bestehende VMs, die der Plan (Schritte und Rückwege) mit den proxmox-Bausteinen ausschalten kann, unabhängig davon, ob sie gerade laufen
+ * (zwischen Freigabe und Start können Stunden liegen). Ohne Test-VMs. „unklar“: Ziele, die sich keiner bekannten VM zuordnen lassen.
+ */
+export function schaltbareVms(schritte: ChangeSchritt[], alle: LaufVm[]): { vms: LaufVm[]; unklar: string[] } {
+  const vms = new Map<number, LaufVm>(); const unklar: string[] = [];
+  // provision_vm übernimmt eine vorhandene VM gleichen Namens — neu ist sie nur, wenn weder Name noch vorgegebene Nummer schon vergeben sind
+  const neueVm = new Set(schritte.filter(s => {
+    if (s.skill !== 'proxmox' || !LEGT_AN.test(s.aktion ?? '')) return false;
+    const name = String(s.parameter?.hostname ?? '').trim().toLowerCase(); const id = s.parameter?.new_vmid;
+    if (!name || name.includes('{{') || (id !== undefined && !/^\d+$/.test(String(id).trim()))) return false;
+    return !alle.some(v => v.name.toLowerCase() === name || (id !== undefined && v.vmid === Number(id)));
+  }).map(s => s.nr));
+  for (const s of schritte) {
+    for (const a of [{ skill: s.skill, aktion: s.aktion, parameter: s.parameter }, ...(s.rueckweg ? [s.rueckweg] : [])]) {
+      if (a.skill !== 'proxmox' || !SCHALTET.test(a.aktion ?? '')) continue;
+      const p = a.parameter ?? {};
+      const angaben = [p.vmid, p.vm, p.vm_name, p.vmname].filter(x => x !== undefined && x !== null && String(x).trim()).map(x => String(x).trim());
+      const ziel = angaben[0] ?? '';
+      // Eine Zahl in vmid gilt auch im proxmox-Skill allein; sonst müssen alle Angaben dieselbe VM nennen
+      if (!(p.vmid !== undefined && /^\d+$/.test(ziel)) && new Set(angaben.map(x => x.toLowerCase())).size > 1) { unklar.push(`Schritt ${s.nr} ${a.aktion}: widersprüchliche Zielangaben „${angaben.join('“ / „')}“`); continue; }
+      const verweis = /^\{\{\s*schritt(\d+)\.vmid\s*\}\}$/.exec(ziel);
+      if (verweis && neueVm.has(Number(verweis[1]))) continue;
+      const treffer = /^\d+$/.test(ziel) ? alle.filter(v => v.vmid === Number(ziel)) : ziel ? alle.filter(v => v.name.toLowerCase() === ziel.toLowerCase()) : [];
+      if (treffer.length !== 1) unklar.push(`Schritt ${s.nr} ${a.aktion}: „${ziel || 'ohne Angabe'}“`);
+      else if (!PROBE_NAME.test(treffer[0]!.name)) vms.set(treffer[0]!.vmid, treffer[0]!);
     }
   }
-  return [...gefunden.values()];
+  return { vms: [...vms.values()], unklar };
 }
 
 /** Letzter Beweis: Rückweg mit rollback_snapshot an einer Test-VM unter HA gelungen, die danach wieder lief. */
@@ -42,20 +66,18 @@ export function letzteGeneralprobe(changes: CmdbChangeRequest[], jetzt: number):
 }
 
 /** Grund, warum der Plan (noch) nicht freigebbar ist, oder ein Hinweis für den Owner. Notfall-Changes nur mit Hinweis. */
-export async function pruefeGeneralprobe(schritte: ChangeSchritt[], notfall: boolean, laufendeVms: () => Promise<LaufVm[]>, changes: () => Promise<CmdbChangeRequest[]>, jetzt: number): Promise<{ grund?: string; hinweis?: string }> {
+export async function pruefeGeneralprobe(schritte: ChangeSchritt[], notfall: boolean, alleVms: () => Promise<LaufVm[]>, changes: () => Promise<CmdbChangeRequest[]>, jetzt: number): Promise<{ grund?: string; hinweis?: string }> {
   const schaltet = schritte.some(s => (s.skill === 'proxmox' && SCHALTET.test(s.aktion ?? '')) || (s.rueckweg?.skill === 'proxmox' && SCHALTET.test(s.rueckweg.aktion ?? '')));
   if (!schaltet) return {};
-  let laufend: LaufVm[];
-  try { laufend = await laufendeVms(); } catch (err) {
-    const t = `Laufende VMs nicht lesbar (${(err as Error).message.slice(0, 160)})`;
-    return notfall ? { hinweis: `${t} — Generalprobe nicht geprüft` } : { grund: `${t} — ohne sie ist nicht prüfbar, ob dieser Change eine laufende VM ausschalten kann` };
-  }
-  const vms = schaltbareVms(schritte, laufend);
-  if (!vms.length) return {};
-  const namen = vms.map(v => `${v.name} (${v.vmid})`).join(', ');
+  const sperre = (text: string, abhilfe = ''): { grund?: string; hinweis?: string } => (notfall ? { hinweis: `${text} — Notfall-Change, bitte bewusst entscheiden` } : { grund: `${text}${abhilfe}` });
+  let alle: LaufVm[];
+  try { alle = await alleVms(); } catch (err) { return sperre(`VM-Liste nicht lesbar (${(err as Error).message.slice(0, 160)}) — ohne sie ist nicht prüfbar, welche VM dieser Change ausschalten kann`); }
+  const { vms, unklar } = schaltbareVms(schritte, alle);
+  if (!vms.length && !unklar.length) return {};
   const probe = letzteGeneralprobe(await changes(), jetzt);
+  if (unklar.length) return sperre(`Ziel nicht eindeutig: ${unklar.slice(0, 4).join('; ')}`, ' — vmid einer vorhandenen VM als Zahl angeben (eine VM aus einem früheren Change muss schon bestehen)');
+  const namen = vms.map(v => `${v.name} (${v.vmid})`).join(', ');
   if (probe) return { hinweis: `Kann ${namen} ausschalten; Zurücksetzen und Wiederanlauf bewiesen am ${probe.zeit.slice(0, 10)} (Change ${probe.id.slice(0, 8)})` };
-  const fehlt = `Dieser Change kann ${namen} ausschalten, und es gibt keine gültige Generalprobe des Rückwegs`;
-  return notfall ? { hinweis: `${fehlt} — Notfall-Change, bitte bewusst entscheiden` }
-    : { grund: `${fehlt}. Zuerst einen eigenen Change an einer laufenden Test-VM „generalprobe-…“ unter Proxmox-HA ausführen: create_snapshot, danach eine Änderung mit rueckweg proxmox.rollback_snapshot und beiFehler rueckweg, deren Prüfung absichtlich scheitert. Als Beweis zählt nur: zurückgerollt, und die VM läuft danach wieder (gilt 180 Tage)` };
+  return sperre(`Dieser Change kann ${namen} ausschalten, und es gibt keine gültige Generalprobe des Rückwegs`,
+    '. Zuerst einen eigenen Change an einer laufenden Test-VM „generalprobe-…“ unter Proxmox-HA ausführen: create_snapshot, danach eine Änderung mit rueckweg proxmox.rollback_snapshot und beiFehler rueckweg, deren Prüfung absichtlich scheitert. Als Beweis zählt nur: zurückgerollt, und die VM läuft danach wieder (gilt 180 Tage)');
 }

@@ -729,8 +729,14 @@ export class ProxmoxSkill extends Skill {
     }
 
     // v2021 — HA-Zustand gibt es nur in der Cluster-Sicht; ohne sie fehlt nur dieses Feld
-    const ha = await this.get<Array<{ vmid?: number; hastate?: string }>>('/cluster/resources?type=vm').catch(() => []);
-    if (Array.isArray(ha)) for (const h of ha) { const e = h.hastate ? entries.find(x => x.vmid === h.vmid) : undefined; if (e) e.hastate = h.hastate; }
+    // v2022 — sie kennt auch die VMs eines Knotens, der gerade nicht antwortet: sonst fehlten sie hier still
+    const cluster = await this.get<Array<Partial<VmEntry>>>('/cluster/resources?type=vm').catch(() => []);
+    if (Array.isArray(cluster)) for (const h of cluster) {
+      if (!Number.isInteger(h.vmid) || (h.type !== 'qemu' && h.type !== 'lxc')) continue;
+      const e = entries.find(x => x.vmid === h.vmid);
+      if (!e) entries.push({ vmid: h.vmid!, node: String(h.node ?? ''), type: h.type, ...(h.name ? { name: h.name } : {}), ...(h.status ? { status: h.status } : {}), ...(h.hastate ? { hastate: h.hastate } : {}) });
+      else if (h.hastate) e.hastate = h.hastate;
+    }
 
     this.vmCache = { entries, ts: now };
     return entries;

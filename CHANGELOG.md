@@ -5,6 +5,12 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Generalprobe-Pflicht ohne Schlupflöcher (v2022)
+
+- **Auch ausgeschaltete VMs zählen:** Zwischen Freigabe und Start können Stunden liegen. Die Pflicht gilt deshalb für jede bestehende VM, nicht nur für gerade laufende.
+- **Unklares Ziel sperrt:** Lässt sich eine ausschaltende Aktion keiner bekannten VM zuordnen, gibt es keine Freigabe. Ausgenommen ist nur eine VM, die derselbe Plan anlegt.
+- **Vollständige VM-Liste:** Antwortet ein Proxmox-Knoten nicht, kommen seine VMs aus der Cluster-Sicht, statt still zu fehlen. Das Anhalten einer VM (`suspend_vm`) zählt jetzt ebenfalls als Ausschalten.
+
 ### Added — Generalprobe-Pflicht und Webseiten-Wächter (v2021)
 
 - **Generalprobe vor der Freigabe:** Ein Change, der eine laufende VM ausschalten kann, lässt sich erst freigeben, wenn Zurücksetzen und Wiederanlauf an einer Test-VM unter Proxmox-HA bewiesen sind. Der Beweis gilt 180 Tage. Realfall 24.12.: Der Rückweg von authProxy war nie unter HA gelaufen. Notfall-Changes bleiben möglich, mit deutlichem Hinweis.

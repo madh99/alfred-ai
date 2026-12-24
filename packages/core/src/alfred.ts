@@ -7857,7 +7857,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             protokoll: (msg, daten) => this.logger.info(daten, msg),
           });
         }
-        const { laufendeAus: laufendeAusGp } = await import('./infrastruktur/change-lauf.js');
+        const { vmsAus: vmsAusGp } = await import('./infrastruktur/change-lauf.js');
         this.changePlanung = new ChangePlanung({
           itsm: {
             liste: (o) => itsmI3.listChangeRequests(o, { limit: 500 }),
@@ -7871,13 +7871,13 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
           skill: (n) => skillRegistry.get(n) as never,
           assets: async () => { const o = ownerFz(); if (!o) return []; return (await cmdbFz.listAssets(o).catch(() => [])).filter(a => a.status !== 'decommissioned').map(a => ({ id: a.id, name: a.name, ...(a.hostname ? { hostname: a.hostname } : {}), status: a.status, assetType: a.assetType, ...(a.sourceId ? { sourceId: a.sourceId } : {}), ...(a.sourceSkill ? { sourceSkill: a.sourceSkill } : {}), ...(a.environment ? { environment: a.environment } : {}) })); },
           auswirkung: auswirkungI3,
-          // v2021 — Generalprobe-Pflicht: welche VMs laufen gerade?
-          laufendeVms: async () => {
+          // v2021/v2022 — Generalprobe-Pflicht: alle VMs, auch ausgeschaltete
+          alleVms: async () => {
             const px = skillRegistry.get('proxmox'); const o = ownerFz() ?? '';
             if (!px) throw new Error('Skill proxmox nicht verfügbar');
             const r = await skillSandbox.execute(px, { action: 'list_vms' }, { userId: o, masterUserId: o, platform: 'api', chatId: '', conversationId: '' } as never, 60_000);
             if (!r.success || !Array.isArray(r.data) || !r.data.length) throw new Error(String(r.error ?? 'keine VM-Liste'));
-            return laufendeAusGp(r.data);
+            return vmsAusGp(r.data);
           },
           bestaetigung: async (frage) => {
             if (!this.confirmationQueue) return false;

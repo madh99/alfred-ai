@@ -22,8 +22,10 @@ export interface RueckwegErgebnis { zuSchritt: number; ok: boolean; text: string
 /** nurAlarm: der Plan enthält nur die Zahl ohne VM-Bezug (z. B. ein Port) — nie automatisch starten, nur melden */
 export interface LaufVm { vmid: number; name: string; node?: string; nurAlarm?: boolean; /** v2021 — steht unter Proxmox-Hochverfügbarkeit */ ha?: boolean }
 /** v2021 — laufende VMs/Container aus der Antwort von proxmox.list_vms */
-export function laufendeAus(daten: unknown): LaufVm[] {
-  return (daten as Array<{ vmid?: unknown; name?: unknown; node?: unknown; status?: unknown; hastate?: unknown }>).filter(v => v.status === 'running' && Number.isInteger(Number(v.vmid)))
+export const laufendeAus = (daten: unknown): LaufVm[] => vmsAus(daten, v => v.status === 'running');
+/** v2022 — VMs/Container aus der Antwort von proxmox.list_vms, ohne Bedingung auch die ausgeschalteten */
+export function vmsAus(daten: unknown, nur: (v: { status?: unknown }) => boolean = () => true): LaufVm[] {
+  return (daten as Array<{ vmid?: unknown; name?: unknown; node?: unknown; status?: unknown; hastate?: unknown }>).filter(v => nur(v) && Number.isInteger(Number(v.vmid)))
     .map(v => ({ vmid: Number(v.vmid), name: String(v.name ?? v.vmid), ...(v.node ? { node: String(v.node) } : {}), ...(v.hastate === 'started' ? { ha: true } : {}) }));
 }
 export interface ChangeLauf {
