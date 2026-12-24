@@ -57,6 +57,8 @@ describe('v2021 Generalprobe-Pflicht', () => {
     const stop = (nr: number, vmid: unknown = 132) => S({ nr, skill: 'proxmox', aktion: 'rollback_snapshot', parameter: { vmid } });
     expect(schaltbareVms([an(), stop(9), stop(10, '132')], laufend)).toEqual({ vms: [], unklar: [] });
     for (const plan of [[stop(3), an()], [an(), stop(9, 133)], [an({ beiFehler: 'weiter' }), stop(9)], [stop(9)]]) expect(schaltbareVms(plan, laufend).unklar).toHaveLength(1);
+    // v2026 — als Text vergeben die Anlage-Bausteine eine andere Nummer
+    expect(schaltbareVms([an({ parameter: { hostname: 'kopie', new_vmid: '132' } }), stop(9)], laufend).unklar).toHaveLength(1);
     // Nummer schon vergeben: es zählt die bestehende VM
     expect(schaltbareVms([an({ parameter: { hostname: 'kopie', new_vmid: 122 } }), stop(9, 122)], laufend).vms.map(v => v.vmid)).toEqual([122]);
   });

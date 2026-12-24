@@ -165,6 +165,19 @@ function merkeKorrektur(l: ChangeLauf): void {
   merkeVerlauf(l, { zeit: k.zeit, art: 'plan_geaendert', schritt: k.abSchritt, text: `Plan ab Schritt ${k.abSchritt} korrigiert${k.aktionGeaendert ? ' (Aktion am Haltepunkt geändert)' : ''}` });
 }
 
+/**
+ * v2026 — Die Freigabe behandelt eine im Plan angelegte VM mit fester Nummer als neu; spätere Schritte dürfen sie ausschalten. Die Anlage kann
+ * aber eine vorhandene VM gleichen Namens mit anderer Nummer übernehmen. Weicht die Nummer ab, scheitert der Schritt.
+ * create_lxc nennt keine Nummer, legt aber genau die vorgegebene an — eine fehlende Angabe ist deshalb kein Fehler.
+ */
+export function falscheNummer(s: ChangeSchritt, daten: unknown): string | undefined {
+  const soll = s.parameter?.new_vmid;
+  if (s.skill !== 'proxmox' || soll === undefined || soll === null) return undefined;
+  const ist = (daten as { vmid?: unknown } | undefined)?.vmid;
+  if (ist === undefined || ist === null || Number(ist) === Number(soll)) return undefined;
+  return `Angelegt werden sollte VM ${String(soll)}, das Ergebnis nennt VM ${String(ist)} — nichts weiter ausgeführt, VM bitte prüfen`;
+}
+
 export class ChangeMotor {
   private readonly laufend = new Set<string>();
   /**
@@ -474,6 +487,9 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
           ? { ok: true, ...(vorher.ausgabe !== undefined ? { ausgabe: vorher.ausgabe } : {}), ...(vorher.daten !== undefined ? { daten: vorher.daten } : {}) }
           : await this.mitGeheimnissen(z, s.skill!, s.aktion!, s.parameter ?? {}, ergebnisse, s.zeitlimitS * 1000);
         if (!r.ok) return fertig({ fehler: r.fehler, ...(r.ausgabe ? { ausgabe: r.ausgabe } : {}), ...(r.teilweise ? { teilweise: true, daten: kuerzeDaten(r.daten) } : {}) });
+        // v2026 — ohne aktionOk: der Rückweg (delete_vm) darf eine übernommene VM anderer Nummer nicht löschen
+        const falsch = falscheNummer(s, r.daten);
+        if (falsch) return fertig({ fehler: falsch, ...(r.ausgabe ? { ausgabe: r.ausgabe.slice(0, MAX_AUSGABE) } : {}) });
         const basis = { aktionOk: true, ausgabe: r.ausgabe?.slice(0, MAX_AUSGABE), daten: kuerzeDaten(r.daten) };
         if (!s.pruefung) return fertig({ ...basis, ok: true });
         // v1787 — Realfall 10.11. (a053cec2 Schritt 5): GC per systemd-run lief im Hintergrund, die Prüfung „active (exited)“ gab nach

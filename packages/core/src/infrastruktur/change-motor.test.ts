@@ -128,6 +128,20 @@ describe('Wiederanlauf-Garantie', () => {
     await new ChangeMotor(w.deps).anstossen(); for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 5));
     expect(abfragen).toBe(6); expect(w.c.status).toBe('completed');
   });
+  it('v2026 Anlage ergibt eine andere Nummer als geplant: Schritt scheitert, nichts wird ausgeschaltet oder gelöscht', async () => {
+    const plan = () => [
+      S({ nr: 1, skill: 'proxmox', aktion: 'provision_vm', parameter: { hostname: 'kopie', new_vmid: 132 }, einordnung: 'aendern', beiFehler: 'rueckweg', rueckweg: { skill: 'proxmox', aktion: 'delete_vm', parameter: { vmid: 132 } } }),
+      S({ nr: 2, skill: 'proxmox', aktion: 'stop_vm', parameter: { vmid: 132 }, einordnung: 'aendern', rueckweg: { keiner: 'Test' } }),
+    ];
+    for (const ist of [150, undefined, 132]) {
+      const w = welt(plan()); const auf: string[] = [];
+      w.deps.fuehreAus = async (_s, i) => { auf.push(String(i.action)); return { success: true, data: i.action === 'provision_vm' ? { ...(ist ? { vmid: ist } : {}), fortgesetzt: true } : i.action === 'list_vms' ? [] : { status: 'stopped', vmid: 132 } }; };
+      await new ChangeMotor(w.deps).anstossen(); for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 5));
+      expect(auf.includes('stop_vm'), String(ist)).toBe(ist !== 150);
+      expect(auf).not.toContain('delete_vm');
+      if (ist === 150) expect((w.c.lauf as ChangeLauf).ergebnisse[0]!.fehler).toContain('Angelegt werden sollte VM 132');
+    }
+  });
   // v2025 — Realfall 24.12. (a248eb51): SSH reißt mitten im Update ab, die Seiten sind weg — der scharf gestellte Snapshot-Rückweg muss greifen
   it('v2025 rueckweg durch: Verbindungsabriss am Gast-Schritt, danach entscheidet die Erreichbarkeit', async () => {
     const snap = { skill: 'proxmox', aktion: 'rollback_snapshot', parameter: { vmid: 142, name: 'vor' } };

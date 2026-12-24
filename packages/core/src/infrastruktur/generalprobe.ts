@@ -33,7 +33,9 @@ export function schaltbareVms(schritte: ChangeSchritt[], alle: LaufVm[]): { vms:
   }).map(s => s.nr));
   // v2024 — feste Nummer einer neuen VM (Realfall 24.12., 25ce2904: Probe an einer frischen Kopie „132“): gilt nur für Schritte nach der
   // Anlage. Ist die Nummer bis dahin doch vergeben, scheitert schon das Anlegen, bevor etwas ausgeschaltet wird.
-  const angelegtIn = new Map(schritte.filter(s => neueVm.has(s.nr) && s.beiFehler !== 'weiter' && s.parameter?.new_vmid !== undefined).map(s => [Number(s.parameter!.new_vmid), s.nr]));
+  // v2026 — nur als Zahl: Text übergehen die Anlage-Bausteine und nehmen die nächste freie Nummer. Dass die Anlage wirklich diese Nummer
+  // ergab, prüft der Motor (falscheNummer).
+  const angelegtIn = new Map(schritte.filter(s => neueVm.has(s.nr) && s.beiFehler !== 'weiter' && typeof s.parameter?.new_vmid === 'number').map(s => [s.parameter!.new_vmid as number, s.nr]));
   for (const s of schritte) {
     for (const a of [{ skill: s.skill, aktion: s.aktion, parameter: s.parameter }, ...(s.rueckweg ? [s.rueckweg] : [])]) {
       if (a.skill !== 'proxmox' || !SCHALTET.test(a.aktion ?? '')) continue;

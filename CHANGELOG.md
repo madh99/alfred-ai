@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Nummer einer neu angelegten VM wird nach der Anlage geprüft (v2026)
+
+- **Freigabe und Ausführung lesen dieselbe Nummer:** Eine im Plan angelegte VM gilt nur dann als neu, wenn ihre feste Nummer als Zahl angegeben ist. Als Text hätte die Freigabe sich auf eine Nummer verlassen, die einige Anlage-Bausteine übergehen.
+- **Abweichende Nummer hält den Change auf:** Übernimmt die Anlage eine vorhandene VM mit anderer Nummer, scheitert der Schritt sofort. Spätere Schritte schalten dann keine fremde VM aus, und der Rückweg löscht nichts.
+
 ### Added — Snapshot-Rückweg deckt spätere Schritte in derselben VM ab (v2025)
 
 - **Rückweg unabhängig vom Gast:** Ein Schritt kann mit `rueckweg {durch: N}` angeben, dass der Snapshot-Rückweg des früheren Schritts N ihn mit zurücknimmt. Realfall 24.12. (Docker-Update authProxy): Der Rückweg hing am Startschritt selbst und wäre bei einem Verbindungsabriss mitten im Update ausgefallen.
