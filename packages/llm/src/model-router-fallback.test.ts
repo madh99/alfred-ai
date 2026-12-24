@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { ModelRouter, fallbackKette, ultraFaelltZurueck } from './model-router.js';
+import { ModelRouter, fallbackKette, ultraFaelltZurueck, istRichtlinienAblehnung } from './model-router.js';
 import type { LLMProvider } from './provider.js';
 import type { LLMResponse, MultiModelConfig } from '@alfred/types';
 
@@ -350,5 +350,41 @@ describe('v2008 Stufe ultra_fallback', () => {
   it('ultraFaelltZurueck gilt auch für den Ersatz', () => {
     expect(ultraFaelltZurueck('ultra_fallback', NOTFOUND_ERROR)).toBe(true);
     expect(fallbackKette('ultra_fallback')).toEqual(['strong', 'default', 'medium', 'fast', 'fallback']);
+  });
+});
+
+describe('v2028 Richtlinien-Ablehnung → einmal ein anderer Anbieter', () => {
+  const FLAG = Object.assign(new Error('400 Invalid prompt: your prompt was flagged as potentially violating our usage policy. Please try again with a different prompt'), { status: 400 });
+  const wirft = (err: Error, label: string) => {
+    const z = { n: 0 };
+    const p = { ...mockProvider('ok', label), async complete() { z.n++; throw err; }, async *stream() { z.n++; throw err; } } as unknown as LLMProvider;
+    return { p, z };
+  };
+  const frage = { messages: [{ role: 'user' as const, content: 'hi' }] };
+
+  it('Realfall 24.12.: OpenAI weist ab, Anthropic antwortet (complete und stream); gleicher Anbieter wird übersprungen', async () => {
+    const a = wirft(FLAG, 'gpt'); const gleich = wirft(FLAG, 'gpt-gross');
+    const router = buildRouter({ default: a.p, strong: gleich.p, fast: mockProvider('ok', 'haiku') }, { strong: { provider: 'openai', model: 'gpt-gross' } } as Partial<MultiModelConfig>);
+    expect((await router.complete(frage)).content).toBe('antwort-von-haiku');
+    let text = '';
+    for await (const ev of router.stream(frage)) text += (ev as { text?: string }).text ?? '';
+    expect(text).toBe('stream-haiku');
+    expect(gleich.z.n).toBe(0);
+  });
+
+  it('lehnt auch der zweite Anbieter ab, wird kein dritter probiert; der ursprüngliche Fehler bleibt', async () => {
+    const zwei = wirft(Object.assign(new Error('400 content_policy_violation'), { status: 400 }), 'opus'); const drei = wirft(FLAG, 'mistral');
+    const router = buildRouter({ default: wirft(FLAG, 'gpt').p, strong: zwei.p, fallback: drei.p }, { strong: { provider: 'anthropic', model: 'opus' }, fallback: { provider: 'mistral', model: 'm' } } as Partial<MultiModelConfig>);
+    await expect(router.complete(frage)).rejects.toThrow('flagged');
+    await expect((async () => { for await (const _ of router.stream(frage)) { /* leer */ } })()).rejects.toThrow('flagged');
+    expect(zwei.z.n).toBe(2);
+    expect(drei.z.n).toBe(0);
+  });
+
+  it('erkennt nur die Richtlinien-Ablehnung, keine anderen 400er', () => {
+    expect(istRichtlinienAblehnung(FLAG)).toBe(true);
+    expect(istRichtlinienAblehnung(new Error("400 Invalid 'max_output_tokens'"))).toBe(false);
+    expect(istRichtlinienAblehnung(new Error('500 flagged as potentially violating our usage policy'))).toBe(false);
+    expect(istRichtlinienAblehnung(undefined)).toBe(false);
   });
 });

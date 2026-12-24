@@ -16,3 +16,12 @@ describe('v2015 kostenZwischen', () => {
     expect(r).toEqual([{ model: 'claude-fable-5-2', costUsd: 15.892405 }, { model: 'gpt-6.2-sol', costUsd: 0 }]);
   });
 });
+
+describe('v2028 ultraAufrufe', () => {
+  it('liest einzelne Aufrufe je Auslöser-Präfix, Zahlen auch als Text (PG)', async () => {
+    const query = vi.fn().mockResolvedValue([{ zeit: '2026-12-24T14:18:00.000Z', ort: 'f', kosten_usd: '16.68' }, { zeit: '2026-12-24T15:00:00.000Z', ort: null, kosten_usd: null }]);
+    const r = await new UsageRepository({ query } as never).ultraAufrufe('eskalation:', new Date('2026-12-01T00:00:00Z'));
+    expect(query.mock.calls[0]![1]).toEqual(['eskalation:%', '2026-12-01T00:00:00.000Z']);
+    expect(r).toEqual([{ zeit: '2026-12-24T14:18:00.000Z', ort: 'f', kostenUsd: 16.68 }, { zeit: '2026-12-24T15:00:00.000Z', kostenUsd: 0 }]);
+  });
+});

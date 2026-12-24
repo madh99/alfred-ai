@@ -5,6 +5,16 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — Stufe ultra nur nach Zustimmung (v2028)
+
+- **Kein automatischer Wechsel mehr:** Nach zwei abgelehnten Planentwürfen, einem Einwand oder bei der Korrektur eines angehaltenen Changes nennt Alfred unter der Antwort einmal den Grund und die Kosten der letzten Läufe. Erst „ultra ja“ schaltet um, „ohne ultra“ beendet die Stufe; sonst geht es mit dem normalen Modell weiter. Realfall 23./24.12.: Drei automatische Läufe kosteten zusammen 62 $.
+- **Keine Verwechslung mit Freigaben:** „ultra ja“ gilt nie als Antwort auf eine offene Bestätigung, auch nicht als direkte Antwort darauf.
+- **Formfehler zählen nicht:** Ein mehrdeutiger Name oder ein fehlendes Pflichtfeld nennt die Planprüfung wörtlich; dafür wird keine höhere Stufe angeboten. Fehlender Rückweg oder fehlende Sicherung zählen weiterhin.
+
+### Fixed — Ausweichen bei Richtlinien-Ablehnung (v2028)
+
+- **Anderer Anbieter statt Abbruch:** Weist ein Anbieter eine Anfrage als möglichen Regelverstoß ab, übernimmt ein anderer Anbieter dieselbe Anfrage unverändert. Lehnt auch er ab, ist Schluss. Realfall 24.12.: Ein harmloser Prüfauftrag endete mit einer Fehlermeldung.
+
 ### Fixed — Neuer Schritt und Verweis darauf in einem Zug (v2027)
 
 - **Verweis trifft den richtigen Schritt:** Wurde ein Schritt eingefügt und im selben Aufruf mit `rueckweg {durch: N}` darauf verwiesen, rückte der neue Verweis mit und zeigte einen Schritt zu weit. In neu gelieferten Schritten gilt N jetzt als Nummer im fertigen Plan; nur unveränderte Schritte rücken nach. Realfall 24.12. (a248eb51): drei abgelehnte Speicherversuche.

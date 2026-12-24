@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { MessagePipeline, leereAntwortText, ChangeKorrekturZaehler, changeKorrekturHaltText, werkzeugZeitlimitMs } from '../message-pipeline.js';
+import { UltraEskalation } from '../ultra-eskalation.js';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -606,5 +607,53 @@ describe('MessagePipeline', () => {
     const toolResultBlock = toolResultMessage.content[0];
     expect(toolResultBlock.content).toContain('Datei(en) werden dem User gesendet');
     expect(toolResultBlock.content).toContain('report.pdf');
+  });
+});
+
+describe('v2028 Stufe ultra nur nach Zustimmung', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+  const bau = (kosten?: () => Promise<number[]>) => {
+    mockLLM.complete.mockResolvedValue({ content: 'Antwort', usage: { inputTokens: 1, outputTokens: 1 }, stopReason: 'end_turn' });
+    const register = new UltraEskalation();
+    const pipeline = new MessagePipeline({ llm: mockLLM as any, conversationManager: mockConversationManager as any, users: mockUsers as any, logger: mockLogger as any });
+    pipeline.setUltraEskalation({ register, gilt: () => true, angehalten: async () => ['3af9930c-1111-2222-3333-444455556666'], ...(kosten ? { kosten } : {}) });
+    const stufe = () => (mockLLM.complete.mock.calls.at(-1)![0] as { tier?: string }).tier;
+    return { pipeline, register, stufe };
+  };
+
+  it('zwei Ablehnungen: Frage mit Kosten unter der Antwort, „ok weitermachen“ bleibt normal, „ultra ja“ schaltet um', async () => {
+    const { pipeline, register, stufe } = bau(async () => [16.68, 29.69]);
+    register.planAbgelehnt('chat-1'); register.planAbgelehnt('chat-1');
+    const r1 = await pipeline.process(makeMessage({ text: 'Bitte planen' }) as any);
+    expect(stufe()).not.toBe('ultra');
+    expect(r1.text).toContain('16,68 $ und 29,69 $');
+    expect(mockConversationManager.addMessage.mock.calls.at(-1)![2]).toContain('ultra ja'); // auch im Verlauf
+    const r2 = await pipeline.process(makeMessage({ text: 'ok weitermachen' }) as any);
+    expect(stufe()).not.toBe('ultra');
+    expect(r2.text).toBe('Antwort'); // nicht erneut gefragt
+    const r3 = await pipeline.process(makeMessage({ text: 'ultra ja' }) as any);
+    expect(stufe()).toBe('ultra');
+    expect(r3.text).toMatch(/^↗ Auf ultra gewechselt/);
+    await pipeline.process(makeMessage({ text: 'ohne ultra' }) as any);
+    expect(stufe()).not.toBe('ultra');
+  });
+
+  it('angehaltener Change: fragt statt zu wechseln; Zustimmung in derselben Nachricht gilt; Kostenabfrage darf ausfallen', async () => {
+    const { pipeline, stufe } = bau(async () => { throw new Error('DB weg'); });
+    const r = await pipeline.process(makeMessage({ text: 'Korrigiere 3af9930c ab Schritt 4' }) as any);
+    expect(stufe()).not.toBe('ultra');
+    expect(r.text).toContain('noch keine Erfahrungswerte');
+    const b = bau();
+    await b.pipeline.process(makeMessage({ text: 'Korrigiere 3af9930c ab Schritt 4. Mit ultra.' }) as any);
+    expect(b.stufe()).toBe('ultra');
+  });
+
+  it('interne Nachrichten lösen weder Frage noch Wechsel aus', async () => {
+    const { pipeline, register, stufe } = bau();
+    register.setze('chat-1', 'einwand');
+    const r = await pipeline.process(makeMessage({ text: 'ultra ja', metadata: { scheduled: true } }) as any);
+    expect(stufe()).not.toBe('ultra');
+    expect(r.text).toBe('Antwort');
+    expect(register.frageFaellig('chat-1')).toBe('einwand');
   });
 });

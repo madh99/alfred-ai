@@ -8311,10 +8311,11 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
           },
         });
         // Spec Stufe ultra U2.3 — Eskalations-Register je Faden: Skill meldet Auslöser, die Pipeline wechselt die nächste Antwort auf ultra
-        const { UltraEskalation } = await import('./ultra-eskalation.js');
+        const { UltraEskalation, laufKosten } = await import('./ultra-eskalation.js');
         const ultraEsk = new UltraEskalation();
         this.pipeline.setUltraEskalation({
           register: ultraEsk,
+          kosten: async () => laufKosten(await (this.usageRepo?.ultraAufrufe('eskalation:', new Date(Date.now() - 90 * 86_400_000)) ?? Promise.resolve([]))), // v2028
           gilt: (m) => m.chatId.startsWith('owner:') || [this.config.security?.ownerUserId, this.ownerMasterUserId, this.tryOwner()].some(x => !!x && x === m.userId),
           angehalten: async () => {
             const o = ownerFz(); if (!o) return [];

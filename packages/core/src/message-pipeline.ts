@@ -35,7 +35,7 @@ import { istProtokollAnfrage, werkzeugeAus } from './lernen/anfrage-protokoll.js
 import { absichtenAus } from './skill-filter.js'; // v1374
 import { dossierThemaFuer, dossierAuszug } from './interessen/dossier-auszug.js'; // v1377
 import { mitKostenZweckWennLeer } from './kosten-zweck.js'; // v1506 D5
-import { korrekturZiel, eskalationsZeile, type UltraEskalation } from './ultra-eskalation.js'; // Spec Stufe ultra U2.3
+import { korrekturZiel, eskalationsZeile, angebotsZeile, ultraAntwort, type UltraEskalation } from './ultra-eskalation.js'; // Spec Stufe ultra U2.3
 import { ausloeserText } from './ultra-bericht.js'; // Spec Stufe ultra U4
 
 /** Skills whose output is specific to the executing node (filesystem, OS, local processes). */
@@ -650,24 +650,39 @@ export class MessagePipeline {
   }
 
   /** Spec Stufe ultra U2.3 — Eskalation nach objektivem Fehlschlag (Register und angehaltene Changes kommen aus alfred.ts) */
-  private ultraEskalation?: { register: UltraEskalation; gilt: (m: NormalizedMessage) => boolean; angehalten: () => Promise<string[]> };
-  setUltraEskalation(e: { register: UltraEskalation; gilt: (m: NormalizedMessage) => boolean; angehalten: () => Promise<string[]> }): void { this.ultraEskalation = e; }
+  private ultraEskalation?: { register: UltraEskalation; gilt: (m: NormalizedMessage) => boolean; angehalten: () => Promise<string[]>; kosten?: () => Promise<number[]> };
+  setUltraEskalation(e: { register: UltraEskalation; gilt: (m: NormalizedMessage) => boolean; angehalten: () => Promise<string[]>; kosten?: () => Promise<number[]> }): void { this.ultraEskalation = e; }
 
-  /** Spec Stufe ultra U2.3 — Stufe ultra setzen, wenn ein Auslöser für diesen Faden gilt; ausdrücklich gewählte Stufe beendet ihn. */
+  /** Spec Stufe ultra U2.3 — Stufe ultra setzen, wenn ein Auslöser für diesen Faden gilt UND der Owner zugestimmt hat (v2028);
+   *  ausdrücklich gewählte Stufe oder eine Absage beendet ihn. */
   private async mitEskalation(message: NormalizedMessage): Promise<NormalizedMessage> {
     const e = this.ultraEskalation;
     if (!e || message.metadata?.scheduled || !e.gilt(message)) return message;
     const tier = message.metadata?.tier;
     if (tier) { if (tier !== 'ultra') e.register.beende(message.chatId); return message; }
-    let grund = e.register.aktiv(message.chatId);
+    const antwort = ultraAntwort(message.text ?? '');
+    if (antwort === 'nein') { e.register.beende(message.chatId); return message; }
     // angehaltene Changes nur nachschlagen, wenn die Nachricht überhaupt eine Change-ID (8 Hex-Zeichen) enthält
-    if (!grund && /\b[0-9a-f]{8}\b/i.test(message.text ?? '')) {
+    if (!e.register.aktiv(message.chatId) && /\b[0-9a-f]{8}\b/i.test(message.text ?? '')) {
       const ziel = korrekturZiel(message.text ?? '', await e.angehalten().catch(() => [] as string[]));
-      if (ziel) { grund = `korrektur:${ziel}`; e.register.setze(message.chatId, grund); }
+      if (ziel) e.register.setze(message.chatId, `korrektur:${ziel}`);
     }
+    if (antwort === 'ja') e.register.stimmeZu(message.chatId);
+    const grund = e.register.aktiv(message.chatId);
     if (!grund) return message;
     this.logger.info({ chatId: message.chatId, grund }, 'Spec ultra U2.3: Eskalation auf ultra');
     return { ...message, metadata: { ...message.metadata, tier: 'ultra', ultraGrund: `eskalation:${grund}`, ultraEskalationZeile: eskalationsZeile(grund) } };
+  }
+
+  /** v2028 — liegt ein neuer Auslöser vor, steht die Frage nach ultra mit den Kosten der letzten Läufe unter der Antwort. */
+  private async mitUltraFrage(message: NormalizedMessage, text: string): Promise<string> {
+    const e = this.ultraEskalation;
+    if (!e || !text || message.metadata?.scheduled || message.metadata?.tier === 'ultra' || !e.gilt(message)) return text;
+    const grund = e.register.frageFaellig(message.chatId);
+    if (!grund) return text;
+    const kosten = await (e.kosten?.() ?? Promise.resolve([])).catch(() => [] as number[]);
+    this.logger.info({ chatId: message.chatId, grund, kosten: kosten.slice(0, 3) }, 'v2028 Frage nach Stufe ultra gestellt');
+    return `${text}\n\n${angebotsZeile(grund, kosten)}`;
   }
 
   async process(message0: NormalizedMessage, onProgress?: ProgressCallback): Promise<PipelineResult> {
@@ -2178,6 +2193,7 @@ export class MessagePipeline {
       }
       // Spec Stufe ultra U2.3 — Zeile „auf ultra gewechselt, weil …“ vor der Antwort (Faden und Rückgabe)
       if (message.metadata?.ultraEskalationZeile && responseText) responseText = `${message.metadata.ultraEskalationZeile}\n\n${responseText}`;
+      responseText = await this.mitUltraFrage(message, responseText);
       await this.conversationManager.addMessage(
         conversation.id,
         'assistant',

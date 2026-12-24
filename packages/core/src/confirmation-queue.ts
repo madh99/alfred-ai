@@ -1,3 +1,4 @@
+import { ultraAntwort } from './ultra-eskalation.js';
 import type { Logger } from 'pino';
 import type { ConfirmationRepository, ConversationRepository, ProjectRepository, MemoryRepository } from '@alfred/storage';
 import { themenGleich } from '@alfred/storage'; // v1344 — Themenvergleich für die Rückfrage-Sperre
@@ -35,6 +36,8 @@ export function classifyConfirmationReply(normalized: string, hasReplyContext: b
   if (STRICT_YES.includes(normalized)) return 'yes';
   if (STRICT_NO.includes(normalized)) return 'no';
   if (!hasReplyContext) return 'none';
+  // v2028 — „ultra ja“ / „ohne ultra“ beantwortet die Frage nach der Modellstufe, nie eine offene Bestätigung
+  if (ultraAntwort(normalized)) return 'none';
   // Eine Rückfrage ist keine Bestätigung (z.B. "was genau?", "ist das ok?").
   if (normalized.includes('?')) return 'none';
   // Bewusst KONSERVATIV: nur eindeutig affirmative Kommando-/Zustimmungswörter.

@@ -76,6 +76,17 @@ export function ultraFaelltZurueck(tier: ModelTier, err: unknown): boolean {
   return true;
 }
 
+/**
+ * v2028 — der Anbieter hat die Anfrage als möglichen Regelverstoß abgewiesen (HTTP 400, kein Ausfall). Realfall 24.12.: ein
+ * harmloser Prüfauftrag endete mit „your prompt was flagged as potentially violating our usage policy“ und der Lauf brach ab.
+ */
+export function istRichtlinienAblehnung(err: unknown): boolean {
+  const e = err as { status?: number; statusCode?: number; code?: string; message?: string } | undefined;
+  const msg = String(e?.message ?? '').toLowerCase();
+  if ((e?.status ?? e?.statusCode) !== 400 && !/\b400\b/.test(msg)) return false;
+  return e?.code === 'content_policy_violation' || msg.includes('content_policy_violation') || /flagged as potentially violating (our|the) usage polic/.test(msg);
+}
+
 export function fallbackKette(failedTier: ModelTier): ModelTier[] {
   // v2008 — zuerst der eigene Ultra-Ersatz (anderer Anbieter, gleiche Güteklasse), dann strong
   if (failedTier === 'ultra') return ['ultra_fallback', 'strong', ...FALLBACK_ORDER.filter(t => t !== 'strong')];
@@ -231,7 +242,7 @@ export class ModelRouter extends LLMProvider {
       // Summarizer aus, obwohl OpenAI als default-Tier verfügbar war.
       const billing = this.isBillingError(err);
       if (billing) this.registerBillingFailure(resolvedTier, err);
-      if (!billing && !this.isRetryableError(err) && !ultraFaelltZurueck(resolvedTier, err)) throw err;
+      if (!billing && !this.isRetryableError(err) && !istRichtlinienAblehnung(err) && !ultraFaelltZurueck(resolvedTier, err)) throw err;
       this.logger?.warn(
         { err, tier: resolvedTier, billing },
         billing ? 'Provider billing failure (credit/quota), attempting fallback' : 'Provider failed, attempting fallback',
@@ -462,9 +473,17 @@ export class ModelRouter extends LLMProvider {
     return false;
   }
 
+  /** v2028 — nach einer Richtlinien-Ablehnung nur ein ANDERER Anbieter: derselbe würde dieselbe Anfrage wieder abweisen. */
+  private ersatzKette(failedTier: ModelTier, originalErr: unknown): ModelTier[] {
+    const kette = fallbackKette(failedTier);
+    if (!istRichtlinienAblehnung(originalErr)) return kette;
+    const anbieter = this.multiConfig[failedTier]?.provider;
+    return kette.filter(t => this.multiConfig[t]?.provider !== anbieter);
+  }
+
   private async completeWithFallback(request: LLMRequest, failedTier: ModelTier, originalErr: unknown): Promise<LLMResponse> {
     // v868 — 'fallback'-Tier (Notfall-Provider) ans Ende der Kette
-    const fallbackOrder = fallbackKette(failedTier);
+    const fallbackOrder = this.ersatzKette(failedTier, originalErr);
     for (const tier of fallbackOrder) {
       // v868.3 — Tiers im Billing-Cooldown überspringen (bekannt leer)
       if (this.isInBillingCooldown(tier)) continue;
@@ -481,6 +500,8 @@ export class ModelRouter extends LLMProvider {
         // v868/v868.3 — Billing-Fehler im Fallback-Tier: Cooldown + Alert (deduped)
         if (this.isBillingError(err)) this.registerBillingFailure(tier, err);
         this.meldePuls('fehler', tier, err);
+        // v2028 — lehnt auch ein zweiter Anbieter aus Richtliniengründen ab, ist Schluss: kein Durchprobieren weiterer Modelle
+        if (istRichtlinienAblehnung(originalErr) && istRichtlinienAblehnung(err)) break;
         continue;
       }
     }
@@ -513,7 +534,7 @@ export class ModelRouter extends LLMProvider {
       const billing = this.isBillingError(err);
       if (billing) this.registerBillingFailure(resolvedTier, err);
       this.meldePuls('fehler', resolvedTier, err);
-      if (hasYielded || (!billing && !this.isRetryableError(err) && !ultraFaelltZurueck(resolvedTier, err))) throw err;
+      if (hasYielded || (!billing && !this.isRetryableError(err) && !istRichtlinienAblehnung(err) && !ultraFaelltZurueck(resolvedTier, err))) throw err;
       this.logger?.warn(
         { err, tier: resolvedTier, billing },
         'Stream provider failed before first chunk, attempting fallback',
@@ -524,7 +545,7 @@ export class ModelRouter extends LLMProvider {
 
   /** v868.3 — Fallback-Kette für Streams (Cooldown-aware, mit Recovery-Check). */
   private async *streamFallback(request: LLMRequest, failedTier: ModelTier, originalErr: unknown): AsyncIterable<LLMStreamEvent> {
-    const fallbackOrder = fallbackKette(failedTier);
+    const fallbackOrder = this.ersatzKette(failedTier, originalErr);
     for (const tier of fallbackOrder) {
       if (this.isInBillingCooldown(tier)) continue; // bekannt leer — überspringen
       const fbProvider = this.providers.get(tier);
@@ -540,6 +561,7 @@ export class ModelRouter extends LLMProvider {
       } catch (fbErr) {
         if (this.isBillingError(fbErr)) this.registerBillingFailure(tier, fbErr);
         this.meldePuls('fehler', tier, fbErr);
+        if (istRichtlinienAblehnung(originalErr) && istRichtlinienAblehnung(fbErr)) break; // v2028
         continue;
       }
     }

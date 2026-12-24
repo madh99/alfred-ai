@@ -11,6 +11,7 @@ import { KANAELE, ZEITPUNKTE, regelFehler, regelText, type Empfaenger, type Kana
 import { erreichbar } from './wartung-dienst.js';
 import { PRUEF_TYPEN, pruefText } from './change-schritte.js';
 import { standZeilen } from './change-endstand.js';
+import { nurFormfehler } from '../ultra-eskalation.js'; // v2028
 
 /** Ausschnitt des VorhabenRepository (@alfred/storage), damit der Skill ohne DB testbar bleibt. */
 export interface VorhabenSpeicher {
@@ -257,7 +258,7 @@ export class InfrastrukturSkill extends Skill {
     const e = this.deps.ultraEskalation; const chat = context.chatId;
     if (e && chat && context.unteragent !== true && this.deps.istOwner(context)) {
       const a = String(input.action ?? '');
-      if (a === 'changes_planen' || a === 'change_aendern' || a === 'architektur_vorschlagen') { if (r.success) e.planGespeichert(chat); else e.planAbgelehnt(chat); }
+      if (a === 'changes_planen' || a === 'change_aendern' || a === 'architektur_vorschlagen') { if (r.success) e.planGespeichert(chat); else if (!nurFormfehler(r.error)) e.planAbgelehnt(chat); } // v2028 — Formfehler zählen nicht
       else if (a === 'einwand' && r.success) e.einwand(chat);
     }
     await this.standMerken(input, context);

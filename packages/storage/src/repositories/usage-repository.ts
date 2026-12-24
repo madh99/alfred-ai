@@ -163,6 +163,12 @@ export class UsageRepository {
     return rows.map(r => ({ grund: String(r.grund), aufrufe: Number(r.aufrufe ?? 0), kostenUsd: Number(r.kosten ?? 0), rueckfaelle: Number(r.rueckfaelle ?? 0) }));
   }
 
+  /** v2028 — einzelne ultra-Aufrufe eines Auslöser-Präfixes seit [seit] (Kosten der letzten Läufe in der Frage nach ultra). */
+  async ultraAufrufe(praefix: string, seit: Date): Promise<Array<{ zeit: string; ort?: string; kostenUsd: number }>> {
+    const rows = await this.adapter.query('SELECT zeit, ort, kosten_usd FROM ultra_nutzung WHERE grund LIKE ? AND zeit >= ? ORDER BY zeit', [`${praefix}%`, seit.toISOString()]) as Record<string, unknown>[];
+    return rows.map(r => ({ zeit: String(r.zeit), ...(r.ort ? { ort: String(r.ort) } : {}), kostenUsd: Number(r.kosten_usd ?? 0) }));
+  }
+
   /** v1506 D5 — lokaler Tagesschlüssel (gleiche Zeitzone wie record()). */
   tagesSchluessel(now = new Date()): string { return localDateKey(now, this.timezone); }
 
