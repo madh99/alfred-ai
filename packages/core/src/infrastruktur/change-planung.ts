@@ -133,12 +133,17 @@ export function planMitSchrittAenderungen(plan: Record<string, unknown>, ersetze
       schritte[nr - 1] = neu;
     }
   }
+  // v2027 — Realfall 24.12. (a248eb51): In einem Aufruf Schritt 22 einfügen und in den neu gelieferten Schritten darauf zeigen ging nicht;
+  // „durch: 22“ rückte mit auf 23. In gelieferten Schritten meint durch die Nummer im fertigen Plan, nur unveränderte Schritte rücken nach.
+  const geliefert = new WeakSet<object>();
+  const tausche = (i: number, neu: Record<string, unknown>) => { if (geliefert.has(schritte[i]!)) geliefert.add(neu); schritte[i] = neu; };
   for (const e of liste(ersetzenRoh)) {
     const nr = Number(e.nr);
     const s = e.schritt;
     if (!Number.isInteger(nr) || nr < 1 || nr > schritte.length) { fehler.push(`schritte_ersetzen: Schritt ${String(e.nr)} gibt es nicht (1–${schritte.length})`); continue; }
     if (!s || typeof s !== 'object' || Array.isArray(s)) { fehler.push(`schritte_ersetzen: Schritt ${nr} ohne schritt-Objekt`); continue; }
     schritte[nr - 1] = { ...(s as Record<string, unknown>), nr };
+    geliefert.add(schritte[nr - 1]!);
   }
   const einf = liste(einfuegenRoh).map(e => ({ nach: Number(e.nach), schritt: e.schritt })).sort((a, b) => b.nach - a.nach);
   for (const e of einf) {
@@ -146,14 +151,16 @@ export function planMitSchrittAenderungen(plan: Record<string, unknown>, ersetze
     if (!e.schritt || typeof e.schritt !== 'object' || Array.isArray(e.schritt)) { fehler.push(`schritte_einfuegen: nach ${e.nach} ohne schritt-Objekt`); continue; }
     // Verweise der folgenden Schritte nachziehen (die eingefügten Schritte verweisen nur auf frühere)
     for (let i = e.nach; i < schritte.length; i++) {
-      schritte[i] = JSON.parse(JSON.stringify(schritte[i]).replace(/\{\{(\s*)schritt(\d+)\./g, (m, ws: string, k: string) => (Number(k) > e.nach ? `{{${ws}schritt${Number(k) + 1}.` : m)));
+      tausche(i, JSON.parse(JSON.stringify(schritte[i]).replace(/\{\{(\s*)schritt(\d+)\./g, (m, ws: string, k: string) => (Number(k) > e.nach ? `{{${ws}schritt${Number(k) + 1}.` : m))));
     }
     // v2025 — ebenso rueckweg {durch: N}
     for (let i = e.nach; i < schritte.length; i++) {
       const rw = schritte[i]!.rueckweg as { durch?: unknown } | undefined;
-      if (rw && Number(rw.durch) > e.nach) schritte[i] = { ...schritte[i], rueckweg: { ...rw, durch: Number(rw.durch) + 1 } };
+      if (rw && !geliefert.has(schritte[i]!) && Number(rw.durch) > e.nach) schritte[i] = { ...schritte[i], rueckweg: { ...rw, durch: Number(rw.durch) + 1 } };
     }
-    schritte.splice(e.nach, 0, { ...(e.schritt as Record<string, unknown>) });
+    const neu = { ...(e.schritt as Record<string, unknown>) };
+    geliefert.add(neu);
+    schritte.splice(e.nach, 0, neu);
   }
   if (fehler.length) return { fehler };
   return { plan: { ...plan, schritte: schritte.map((s, i) => ({ ...s, nr: i + 1 })) } };

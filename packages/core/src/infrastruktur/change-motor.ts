@@ -486,10 +486,11 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
         const r = vorher && s.pruefung
           ? { ok: true, ...(vorher.ausgabe !== undefined ? { ausgabe: vorher.ausgabe } : {}), ...(vorher.daten !== undefined ? { daten: vorher.daten } : {}) }
           : await this.mitGeheimnissen(z, s.skill!, s.aktion!, s.parameter ?? {}, ergebnisse, s.zeitlimitS * 1000);
-        if (!r.ok) return fertig({ fehler: r.fehler, ...(r.ausgabe ? { ausgabe: r.ausgabe } : {}), ...(r.teilweise ? { teilweise: true, daten: kuerzeDaten(r.daten) } : {}) });
-        // v2026 — ohne aktionOk: der Rückweg (delete_vm) darf eine übernommene VM anderer Nummer nicht löschen
+        // v2026/v2027 — ohne aktionOk, teilweise und daten: der Rückweg (delete_vm {{schrittN.vmid}}) darf eine VM anderer Nummer nicht löschen.
+        // Auch eine gescheiterte Übernahme nennt deren Nummer; der Namensabgleich in delete_vm schützt hier nicht, der Name ist ja gleich.
         const falsch = falscheNummer(s, r.daten);
-        if (falsch) return fertig({ fehler: falsch, ...(r.ausgabe ? { ausgabe: r.ausgabe.slice(0, MAX_AUSGABE) } : {}) });
+        if (falsch) return fertig({ fehler: r.ok ? falsch : `${r.fehler ?? 'Anlage gescheitert'} — ${falsch}`, ...(r.ausgabe ? { ausgabe: r.ausgabe.slice(0, MAX_AUSGABE) } : {}) });
+        if (!r.ok) return fertig({ fehler: r.fehler, ...(r.ausgabe ? { ausgabe: r.ausgabe } : {}), ...(r.teilweise ? { teilweise: true, daten: kuerzeDaten(r.daten) } : {}) });
         const basis = { aktionOk: true, ausgabe: r.ausgabe?.slice(0, MAX_AUSGABE), daten: kuerzeDaten(r.daten) };
         if (!s.pruefung) return fertig({ ...basis, ok: true });
         // v1787 — Realfall 10.11. (a053cec2 Schritt 5): GC per systemd-run lief im Hintergrund, die Prüfung „active (exited)“ gab nach

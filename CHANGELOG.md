@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Neuer Schritt und Verweis darauf in einem Zug (v2027)
+
+- **Verweis trifft den richtigen Schritt:** Wurde ein Schritt eingefügt und im selben Aufruf mit `rueckweg {durch: N}` darauf verwiesen, rückte der neue Verweis mit und zeigte einen Schritt zu weit. In neu gelieferten Schritten gilt N jetzt als Nummer im fertigen Plan; nur unveränderte Schritte rücken nach. Realfall 24.12. (a248eb51): drei abgelehnte Speicherversuche.
+- **Rückweg löscht keine fremde VM:** Auch wenn die Anlage scheitert und dabei eine VM mit anderer Nummer nennt, gehört diese nicht mehr zum Rückweg.
+
 ### Fixed — Nummer einer neu angelegten VM wird nach der Anlage geprüft (v2026)
 
 - **Freigabe und Ausführung lesen dieselbe Nummer:** Eine im Plan angelegte VM gilt nur dann als neu, wenn ihre feste Nummer als Zahl angegeben ist. Als Text hätte die Freigabe sich auf eine Nummer verlassen, die einige Anlage-Bausteine übergehen.

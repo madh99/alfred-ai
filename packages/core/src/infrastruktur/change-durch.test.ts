@@ -40,6 +40,14 @@ describe('v2025 rueckweg durch', () => {
     const r = planMitSchrittAenderungen({ schritte: plan() }, undefined, [{ nach: 1, schritt: { titel: 'neu', art: 'pruefung' } }]) as { plan: { schritte: ChangeSchritt[] } };
     expect(r.plan.schritte[3]!.rueckweg).toEqual({ durch: 3 });
   });
+  it('v2027 Einfügen und Ersetzen in einem Aufruf: durch im gelieferten Schritt meint die fertige Nummer', () => {
+    const alt = plan().filter(s => s.nr !== 2).map((s, i) => ({ ...s, nr: i + 1, rueckweg: undefined }));
+    const scharf = plan()[1]!; const gast = plan()[2]!;
+    const r = planMitSchrittAenderungen({ schritte: alt }, [{ nr: 2, schritt: gast }], [{ nach: 1, schritt: scharf }, { nach: 2, schritt: { titel: 'beleg', art: 'pruefung' } }]) as { plan: { schritte: ChangeSchritt[] } };
+    expect(r.plan.schritte.map(s => s.titel)).toEqual(['t', 't', 't', 'beleg', 't']);
+    expect(r.plan.schritte[2]!.rueckweg).toEqual({ durch: 2 });
+    expect(durchFehler(r.plan.schritte, vm)).toEqual([]);
+  });
   it('VM je Zugang: gleicher Name oder hinterlegter Zugang, Widersprüche zählen nicht', () => {
     const a = (name: string, vmid: number, x = {}) => ({ name, assetType: 'vm', status: 'active', attributes: { vmid, ...x } });
     const m = vmJeZugang([a('authProxy', 122), a('authProxy', 122, { fernzugang: { name: 'authProxy' } }), a('doppelt', 1), a('doppelt', 2), a('VM-X', 7, { fernzugang: { name: 'xzugang' } }), { name: 'server', assetType: 'server', attributes: { vmid: 9 } }]);

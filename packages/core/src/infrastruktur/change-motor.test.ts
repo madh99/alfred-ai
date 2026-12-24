@@ -142,6 +142,16 @@ describe('Wiederanlauf-Garantie', () => {
       if (ist === 150) expect((w.c.lauf as ChangeLauf).ergebnisse[0]!.fehler).toContain('Angelegt werden sollte VM 132');
     }
   });
+  it('v2027 gescheiterte Anlage nennt eine fremde Nummer: der Rückweg löscht sie nicht, bei der geplanten Nummer schon', async () => {
+    for (const ist of [150, 132]) {
+      const w = welt([S({ nr: 1, skill: 'proxmox', aktion: 'provision_vm', parameter: { hostname: 'kopie', new_vmid: 132 }, einordnung: 'aendern', beiFehler: 'rueckweg', rueckweg: { skill: 'proxmox', aktion: 'delete_vm', parameter: { vmid: '{{schritt1.vmid}}', vm_name: 'kopie' } } })]);
+      const geloescht: unknown[] = [];
+      w.deps.fuehreAus = async (_s, i) => { if (i.action === 'delete_vm') geloescht.push(i.vmid); return i.action === 'provision_vm' ? { success: false, error: 'Watchdog passt nicht', data: { vmid: ist } } : { success: true, data: i.action === 'list_vms' ? [] : { vmid: ist, status: 'stopped' } }; };
+      await new ChangeMotor(w.deps).anstossen(); for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 5));
+      expect(geloescht).toEqual(ist === 132 ? [132] : []);
+      expect((w.c.lauf as ChangeLauf).ergebnisse[0]!.fehler).toContain('Watchdog passt nicht');
+    }
+  });
   // v2025 — Realfall 24.12. (a248eb51): SSH reißt mitten im Update ab, die Seiten sind weg — der scharf gestellte Snapshot-Rückweg muss greifen
   it('v2025 rueckweg durch: Verbindungsabriss am Gast-Schritt, danach entscheidet die Erreichbarkeit', async () => {
     const snap = { skill: 'proxmox', aktion: 'rollback_snapshot', parameter: { vmid: 142, name: 'vor' } };
