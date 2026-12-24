@@ -5,6 +5,10 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Generalprobe-Pflicht erkennt frische Kopien mit fester Nummer (v2024)
+
+- **Neue VM mit vorgegebener Nummer:** Legt ein Plan eine VM mit fester VMID an (z. B. eine Probekopie aus der Sicherung), dürfen spätere Schritte sie über diese Nummer ausschalten oder zurücksetzen. Bisher galt das nur für Verweise auf den Anlageschritt, und die Freigabe wurde mit „Ziel nicht eindeutig“ abgelehnt. Vor der Anlage, bei schon vergebener Nummer oder wenn der Plan nach einer gescheiterten Anlage weiterliefe, bleibt die Sperre.
+
 ### Fixed — Wiederanlauf auch bei langsamem Herunterfahren (v2023)
 
 - **Endzustand statt Momentaufnahme:** Scheiterte ein Rückweg, während die VM noch herunterfuhr, sah der Wiederanlauf „läuft“, startete nichts, und Sekunden später war sie aus. Er wartet ein laufendes Herunterfahren jetzt ab (bis 10 Minuten) und glaubt „läuft“ erst nach mehreren ruhigen Blicken. Gefunden bei der Vorbereitung der Generalprobe zum Ausfall vom 24.12.

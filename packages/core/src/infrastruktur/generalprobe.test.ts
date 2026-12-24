@@ -52,6 +52,15 @@ describe('v2021 Generalprobe-Pflicht', () => {
     for (const x of [{ hostname: 'authproxy' }, { hostname: 'neu-01', new_vmid: 122 }, { hostname: '{{schritt9.name}}' }, {}]) expect((await neu(x)).grund, JSON.stringify(x)).toContain('nicht eindeutig');
   });
 
+  it('v2024 im selben Plan mit fester Nummer angelegte VM gilt als neu, aber erst nach der Anlage', () => {
+    const an = (x: Partial<ChangeSchritt> = {}) => S({ nr: 4, skill: 'proxmox', aktion: 'restore_backup', parameter: { hostname: 'kopie', new_vmid: 132 }, ...x });
+    const stop = (nr: number, vmid: unknown = 132) => S({ nr, skill: 'proxmox', aktion: 'rollback_snapshot', parameter: { vmid } });
+    expect(schaltbareVms([an(), stop(9), stop(10, '132')], laufend)).toEqual({ vms: [], unklar: [] });
+    for (const plan of [[stop(3), an()], [an(), stop(9, 133)], [an({ beiFehler: 'weiter' }), stop(9)], [stop(9)]]) expect(schaltbareVms(plan, laufend).unklar).toHaveLength(1);
+    // Nummer schon vergeben: es zählt die bestehende VM
+    expect(schaltbareVms([an({ parameter: { hostname: 'kopie', new_vmid: 122 } }), stop(9, 122)], laufend).vms.map(v => v.vmid)).toEqual([122]);
+  });
+
   it('v2022 widersprüchliche Zielangaben sperren; eine Zahl in vmid gilt allein', () => {
     const z = (parameter: Record<string, unknown>) => schaltbareVms([S({ skill: 'proxmox', aktion: 'stop_vm', parameter })], laufend);
     expect(z({ vmid: 'generalprobe-ha', vm: 'authProxy' }).unklar[0]).toContain('widersprüchlich');

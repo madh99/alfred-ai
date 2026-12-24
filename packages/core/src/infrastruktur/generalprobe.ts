@@ -31,6 +31,9 @@ export function schaltbareVms(schritte: ChangeSchritt[], alle: LaufVm[]): { vms:
     if (!name || name.includes('{{') || (id !== undefined && !/^\d+$/.test(String(id).trim()))) return false;
     return !alle.some(v => v.name.toLowerCase() === name || (id !== undefined && v.vmid === Number(id)));
   }).map(s => s.nr));
+  // v2024 — feste Nummer einer neuen VM (Realfall 24.12., 25ce2904: Probe an einer frischen Kopie „132“): gilt nur für Schritte nach der
+  // Anlage. Ist die Nummer bis dahin doch vergeben, scheitert schon das Anlegen, bevor etwas ausgeschaltet wird.
+  const angelegtIn = new Map(schritte.filter(s => neueVm.has(s.nr) && s.beiFehler !== 'weiter' && s.parameter?.new_vmid !== undefined).map(s => [Number(s.parameter!.new_vmid), s.nr]));
   for (const s of schritte) {
     for (const a of [{ skill: s.skill, aktion: s.aktion, parameter: s.parameter }, ...(s.rueckweg ? [s.rueckweg] : [])]) {
       if (a.skill !== 'proxmox' || !SCHALTET.test(a.aktion ?? '')) continue;
@@ -41,6 +44,7 @@ export function schaltbareVms(schritte: ChangeSchritt[], alle: LaufVm[]): { vms:
       if (!(p.vmid !== undefined && /^\d+$/.test(ziel)) && new Set(angaben.map(x => x.toLowerCase())).size > 1) { unklar.push(`Schritt ${s.nr} ${a.aktion}: widersprüchliche Zielangaben „${angaben.join('“ / „')}“`); continue; }
       const verweis = /^\{\{\s*schritt(\d+)\.vmid\s*\}\}$/.exec(ziel);
       if (verweis && neueVm.has(Number(verweis[1]))) continue;
+      if (/^\d+$/.test(ziel) && (angelegtIn.get(Number(ziel)) ?? Infinity) < s.nr) continue;
       const treffer = /^\d+$/.test(ziel) ? alle.filter(v => v.vmid === Number(ziel)) : ziel ? alle.filter(v => v.name.toLowerCase() === ziel.toLowerCase()) : [];
       if (treffer.length !== 1) unklar.push(`Schritt ${s.nr} ${a.aktion}: „${ziel || 'ohne Angabe'}“`);
       else if (!PROBE_NAME.test(treffer[0]!.name)) vms.set(treffer[0]!.vmid, treffer[0]!);
