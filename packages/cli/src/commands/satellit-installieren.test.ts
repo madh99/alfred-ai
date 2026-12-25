@@ -4,7 +4,8 @@ import { installBefehl, pruefeInstallation, PAKET_MUSTER } from './satellit-inst
 // v1410 R3c — Installieren: feste Quellen, geprüfte Paketnamen, kein freier Befehl
 describe('Installieren', () => {
   it('Befehl je Quelle und Plattform; falsche Plattform → null', () => {
-    expect(installBefehl('apt', 'ffmpeg', 'linux')).toEqual({ cmd: 'sudo', args: ['-n', 'apt-get', 'install', '-y', '--', 'ffmpeg'] });
+    expect(installBefehl('apt', 'ffmpeg', 'linux')).toEqual({ cmd: 'sudo', args: ['-n', 'apt-get', 'install', '-y', '--no-remove', '--', 'ffmpeg'] });
+    expect(pruefeInstallation('apt', 'postgresql-')).toMatch(/entfernen/);
     expect(installBefehl('apt', 'ffmpeg', 'darwin')).toBeNull();
     expect(installBefehl('brew', 'jq', 'darwin')).toEqual({ cmd: 'brew', args: ['install', 'jq'] });
     expect(installBefehl('winget', 'Git.Git', 'win32')!.args).toEqual(expect.arrayContaining(['--id', 'Git.Git', '--scope', 'user']));

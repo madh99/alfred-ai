@@ -31,6 +31,8 @@ export interface GeraeteGatewayDeps {
   istOwner?: (ctx: import('@alfred/types').SkillContext) => boolean;
   /** Zustellziel für Bestätigungsfragen (Owner-Chat). */
   ownerZiel: () => { platform: string; chatId: string };
+  /** v2034 — Ordner laufender Projektläufe, die der Owner im Autopilot freigegeben hat: wirken wie die Vertrauensstufe (gleiche enge Erlaubnisliste) */
+  autopilotOrdner?: (geraetId: string) => string[];
   enqueueBestaetigung?: (opts: { chatId: string; platform: string; source: 'geraet'; sourceId: string; description: string; skillName: string; skillParams: Record<string, unknown>; timeoutMinutes?: number; herkunft?: { chatId: string; platform: string } }) => Promise<boolean | void>; // v1319 herkunft
   schritt?: (s: { userId: string; art: string; skill: string; aktion?: string; params?: Record<string, unknown>; beschreibung: string; ergebnis?: string; autonomie?: string; quelle: string }) => Promise<void>;
   /** v1240 — Datei, in der laufende Vorhaben Neustarts überleben. */
@@ -329,7 +331,11 @@ export class GeraeteGateway {
       geraetId: v.eintrag.id, name: v.eintrag.name, manifest: v.eintrag.manifest, skillName: v.skillName,
       sendeAktion: (aktion, params, timeoutMs) => this.sendeAktion(v.eintrag.id, aktion, params, timeoutMs),
       // v1411 R3d — Vertrauensstufen aus den Sinnen (nur frische Sinne, höchstens 5 min alt)
-      vertrauen: () => (v.sinneZeit && Date.now() - v.sinneZeit < 5 * 60_000 && Array.isArray(v.sinne?.vertrauen) ? (v.sinne!.vertrauen as Array<{ pfad: string; bis: string }>).filter(x => typeof x?.pfad === 'string' && typeof x?.bis === 'string') : undefined),
+      vertrauen: () => {
+        const eigene = v.sinneZeit && Date.now() - v.sinneZeit < 5 * 60_000 && Array.isArray(v.sinne?.vertrauen) ? (v.sinne!.vertrauen as Array<{ pfad: string; bis: string }>).filter(x => typeof x?.pfad === 'string' && typeof x?.bis === 'string') : undefined;
+        const auto = (this.deps.autopilotOrdner?.(v.eintrag.id) ?? []).map(pfad => ({ pfad, bis: new Date(Date.now() + 60_000).toISOString() })); // v2034
+        return auto.length ? [...(eigene ?? []), ...auto] : eigene;
+      },
       // v1529 — Ablage-Ordner aus den Sinnen (am Gerät eingestellt, Standard Downloads; nur frische Sinne)
       ablageOrdner: () => (v.sinneZeit && Date.now() - v.sinneZeit < 5 * 60_000 && Array.isArray(v.sinne?.ablage) ? (v.sinne!.ablage as unknown[]).filter((x): x is string => typeof x === 'string' && !!x) : undefined),
       eigenerUpload: (quelle) => this.eigeneUploads.istEigen(quelle),

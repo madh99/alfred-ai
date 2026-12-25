@@ -18,3 +18,26 @@ export function heimInParams(params: Record<string, unknown>, home: string = os.
     if (typeof v === 'string' && v.startsWith('~')) params[key] = heim(v, home);
   }
 }
+
+/**
+ * v2034 — Realfall eRolla 25.12.: Der Satellit läuft am Mac als LaunchAgent mit PATH=/usr/bin:/bin:/usr/sbin:/sbin. Homebrew lag seit
+ * Wochen unter /opt/homebrew/bin, alle sieben Installationen scheiterten trotzdem mit „spawn brew ENOENT“. Übliche Werkzeugordner
+ * kommen deshalb beim Start hinten an den Suchpfad (nie davor: ein beschreibbarer Ordner darf Systemwerkzeuge nicht verdecken).
+ */
+export function werkzeugOrdner(home: string = os.homedir(), plattform: NodeJS.Platform = process.platform): string[] {
+  if (plattform === 'win32') return [];
+  const posix = path.posix;
+  return [
+    ...(plattform === 'darwin' ? ['/opt/homebrew/bin', '/opt/homebrew/sbin'] : ['/home/linuxbrew/.linuxbrew/bin', '/snap/bin']),
+    '/usr/local/bin', posix.join(home, '.local', 'bin'), posix.join(home, 'bin'),
+  ];
+}
+
+/** Suchpfad mit den vorhandenen Werkzeugordnern (ohne Doppel, vorhandene Reihenfolge bleibt). */
+export function ergaenzterPfad(pfad: string | undefined, o: { home?: string; plattform?: NodeJS.Platform; existiert: (p: string) => boolean }): string {
+  const plattform = o.plattform ?? process.platform;
+  const trenner = plattform === 'win32' ? ';' : ':';
+  const teile = (pfad ?? '').split(trenner).filter(Boolean);
+  for (const d of werkzeugOrdner(o.home, plattform)) if (!teile.includes(d) && o.existiert(d)) teile.push(d);
+  return teile.join(trenner);
+}

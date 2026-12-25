@@ -402,6 +402,15 @@ Beweis 09.10. 22:31 (Ubuntu-VM, Gerätesitzung): Vorhaben „Terminal öffnen, `
 **Nächste Stufen (nicht freigegeben):** Vertrauensstufe „projekt <Pfad> bis <Zeit>" (Shell/Dateien ohne Einzelbestätigung im Projektordner, Installationen), Leseaktion „installiert?", Beobachter für Outlook/Benachrichtigungen (Jarvis Schicht 2).
 
 
+### 19.9 Autopilot je Projekt (v2034, Owner-Freigabe 25.12.2026 „ok vollumfänglich machen“)
+
+- **Freigabe:** Die Startkarte ist die einzige Freigabe des Laufs und nennt den Umfang. Merker `ProjektStand.autopilot`; Läufe ohne ihn verhalten sich wie vorher. Folgeläufe ohne Startkarte erben ihn nur vom vorigen Lauf im selben Verzeichnis. Nachträglich: `projekt_autopilot` mit einer Bestätigung (Einmal-Kennung), Ausschalten direkt.
+- **Regeln** (`core/src/projekt/autopilot.ts`, ohne Modell): 5 Fix-Versuche je Etappe, höchstens 5 Planänderungen, 16 Etappen und 12 Installationen. Etappen mit Kosten, Konten, Veröffentlichung oder Löschen außerhalb fragen immer.
+- **Zeilen im Ergebnis von Claude Code:** `FEHLT: <programm>` (Alfred installiert), `OWNER: <handgriff>` (gesammelte Bitte), `TESTFLIGHT: <pfad>.xcarchive` (Alfred lädt hoch).
+- **TestFlight am Gerät** (`satellit-testflight.ts`): Aktionen `testflight_hochladen` (bestätigen) und `testflight_stand` (lesen), nur am Mac mit `~/.config/alfred/asc.env`. Export mit eigenem Home-Ordner, deshalb Cloud-Signatur. Der Schlüssel geht weder an Claude Code noch an den Server. Die App muss in App Store Connect einmal von Hand angelegt werden (Vorgabe von Apple).
+- **Unity und Blender:** ohne Oberfläche über versionierte Skripte (Batchmode bzw. `--background --python`), bewusst ohne MCP und ohne Mausbedienung.
+- **Gerätebefehle:** Der Projektordner eines laufenden Autopilot-Laufs wirkt wie die Vertrauensstufe (gleiche enge Erlaubnisliste).
+
 ## 20. Phase 5 — Handy-Apps: Umsetzung (Entwurf 18.10.2026, KEINE Freigabe)
 
 Owner 18.10.: „können wir nun auch eine iOS- und Android-App machen“. Grundlage sind §10, §11 und §14 (Flutter als eine Codebasis, das Handy spricht direkt mit dem Gehirn, unterwegs WireGuard). Dieser Abschnitt legt fest, wie es gebaut wird. Umgesetzt wird erst nach Freigabe.

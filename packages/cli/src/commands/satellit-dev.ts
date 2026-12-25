@@ -127,6 +127,9 @@ export function startErkennen(dir: string): Erkennung {
  */
 export function pruefBefehleErkennen(dir: string): { befehle: string[]; quelle?: string; hinweise: string[] } {
   const hinweise: string[] = [];
+  // v2034 — eigenes Prüfskript des Projekts geht vor (Unity, Blender, Xcode … haben keine package.json; im Autopilot legt Etappe 1 es an)
+  const skript = (process.platform === 'win32' ? ['tools/pruefen.ps1', 'pruefen.ps1'] : ['tools/pruefen.sh', 'pruefen.sh']).find(s => lies(path.join(dir, s)).trim());
+  if (skript) return { befehle: [skript.endsWith('.ps1') ? `powershell -NoProfile -ExecutionPolicy Bypass -File ${skript}` : `bash ${skript}`], quelle: skript, hinweise: [] };
   const pj = lies(path.join(dir, 'package.json'));
   if (pj) {
     let scripts: Record<string, string> = {};

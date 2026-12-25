@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2033-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2034-blue" alt="Version">
   <img src="https://img.shields.io/badge/node-%3E%3D20-green" alt="Node">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/typescript-5.7+-blue" alt="TypeScript">
@@ -222,6 +222,7 @@ alfred pair --server https://alfred.example:3420 --code 12345678   # one-time co
 - **Permissions** — scopes per device; every action has an autonomy class (`auto` / `confirm` / `never`).
 - **Capabilities** — screenshot, camera, window list, start/stop programs, clipboard, notifications, keyboard & mouse control (Windows, macOS, Linux incl. Wayland via `ydotool` + `wl-copy`), browser, git, Office, watchers, self-update, system-service mode.
 - **Claude Code jobs** — Alfred can run `claude -p` jobs detached in a project directory on a device (spec as `AUFTRAG.md`, logs per job, completion reported back). The project agent plans stages, asks once for approval, runs one job per stage, verifies with check commands and deploys to `dev` / `test` / `prod` targets (pm2, systemd or docker compose) with confirmed deploy and rollback.
+- **Project autopilot** — one approval of the start card covers a device project up to its goal: stages, repairs, test commands, plan changes within the goal and missing tools (Homebrew incl. casks, apt, winget, Rosetta). Alfred still asks for costs, new accounts or licences, deletion outside the project and public releases. iOS archives are signed and uploaded to TestFlight by the satellite with the App Store Connect API key stored on that Mac, and the run only finishes once Apple has processed the build. `You: "Build the iOS game on the MacBook and get it into TestFlight"`
 
 #### Web Admin UI
 

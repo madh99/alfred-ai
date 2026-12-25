@@ -15,6 +15,7 @@ import { cliOrdner, updateWeiterWarten, UPDATE_START, type UpdateZaehler } from 
 import { installiereDienst, entferneDienst, dienstStatus, dienstLogPfad, laeuftErhoeht } from './satellit-dienst.js';
 import { installiereStarter } from './satellit-starter.js'; // v1304
 import { installieren, pruefeInstallation, INSTALL_QUELLEN } from './satellit-installieren.js'; // v1410 R3c
+import { testflightHochladen, testflightStand, testflightVerfuegbar } from './satellit-testflight.js'; // v2034
 import { tlsOptionen, willkommenSicherheit, befehlPruefen, sicherheitsStand, setzeSicherheitsLog } from './satellit-sicherheit.js'; // v1531
 import { aktivesVertrauen, aktiveAblageOrdner, einstellungen as einstellungsListe, wendeAn as einstellungAnwenden } from './satellit-einstellungen.js'; // v1411 R3d, v1529
 import { BrowserHand, formatiereSeite } from './satellit-browser.js';
@@ -30,7 +31,7 @@ import { Bedienung, GESPERRTE_FENSTER_STANDARD } from './satellit-bedienen.js'; 
 import { linuxStandardVerzeichnisse, repariereStandardFreigaben } from './satellit-verzeichnisse.js'; // v1339
 import { linuxSitzungsUmgebung } from './satellit-bedienen-linux.js'; // v1339
 import { IpcServer, type IpcEreignisArt, type IpcAnhang, type SatellitStatus } from './satellit-ipc.js'; // v1302, v1325 Anhang
-import { heimInParams } from './satellit-pfad.js'; // v1303
+import { heimInParams, ergaenzterPfad } from './satellit-pfad.js'; // v1303, v2034
 import { gitHolen, gitPush, gitRemoteSetzen, gitZweig, gitAktualisieren, paramsFuerLog } from './satellit-git.js'; // v1434 B13, v1444, v1455
 import { startErkennen, startErkennenClaude, pruefBefehleErkennen, startAngabePruefen, devStarten, devStoppen, devStand, testBereitstellen, autostartPruefen } from './satellit-dev.js'; // v1460, v1462
 import { envSchluessel } from './satellit-env.js'; // v1443 B15
@@ -115,8 +116,13 @@ export function baueManifest(version: string): GeraetManifest {
       // v1325 — Kamera: feste Aktion statt Oberflächen-Steuerung von Photo Booth (lokalisierte Ordner, 3-s-Countdown)
       // v1342 — Aufträge an Claude Code im Druckmodus (Owner 10.10.): Projekt anlegen/ändern nach Spezifikation, läuft abgekoppelt, Ende wird gemeldet
       ...(claudeVerfuegbar() ? [
+        // v2034 — fester Weg zu TestFlight (Schlüssel bleibt am Gerät, kein Xcode-Klick, keine Schlüsselbund-Frage)
+        ...(testflightVerfuegbar() ? [
+          { name: 'testflight_hochladen', beschreibung: 'Signiert ein fertiges iOS-Archiv (.xcarchive im Projekt) in der Apple-Cloud und lädt es zu TestFlight hoch — ohne Xcode-Klicks und ohne Schlüsselbund-Frage, mit dem Apple-API-Schlüssel dieses Geräts. Reicht nichts zur App-Store-Prüfung ein. Dauert bis 40 min.', autonomie: 'bestaetigen' as const, parameter: { projekt: { type: 'string', description: 'Absoluter Projektordner (freigegeben)' }, archiv: { type: 'string', description: 'Pfad des .xcarchive im Projekt' } } },
+          { name: 'testflight_stand', beschreibung: 'Fragt Apple, ob der Build eines iOS-Archivs in TestFlight angekommen und verarbeitet ist — nur lesend', autonomie: 'auto' as const, parameter: { projekt: { type: 'string', description: 'Absoluter Projektordner (freigegeben)' }, archiv: { type: 'string', description: 'Pfad des .xcarchive im Projekt' } } },
+        ] : []),
         { name: 'auftrag_starten', beschreibung: 'Gibt Claude Code auf diesem Gerät einen Auftrag (Projekt anlegen, Funktion bauen, Fehler beheben) nach einer Spezifikation. Läuft im Hintergrund, oft viele Minuten; das Ende wird automatisch gemeldet. Ein EINZELNER Auftrag — für ein Projekt in mehreren Etappen mit Abnahme (Tests/Build je Etappe) stattdessen project_agent start mit geraet=<dieses Gerät>. projekt = vorhandenes Verzeichnis mit Schreibrecht; auftrag = vollständige Spezifikation (Ziel, Technik, Dateien, Abnahme).', autonomie: 'bestaetigen' as const, parameter: { projekt: { type: 'string', description: 'Absoluter Pfad des Projektverzeichnisses (freigegeben, schreibend)' }, auftrag: { type: 'string', description: 'Spezifikation als Text (Markdown)' }, titel: { type: 'string', description: 'Kurztitel' }, max_kosten_usd: { type: 'number', description: 'Optional: Kostengrenze für diesen Auftrag in USD (Claude Code hält sie selbst ein)' }, git_uebernehmen: { type: 'boolean', description: 'Nur für Projekte (project_agent): bestehendes Verzeichnis ohne Git als Repository anlegen und den Stand als Ausgangs-Commit sichern' }, sudo_sperre: { type: 'boolean', description: 'Claude Code darf in diesem Auftrag kein sudo verwenden (gilt zusätzlich zur Geräte-Einstellung)' } } },
-        { name: 'installieren', beschreibung: `Installiert ein Werkzeug systemweit bzw. für den Benutzer über eine Paketverwaltung (feste Quelle, geprüfter Paketname, kein freier Befehl): quelle = ${INSTALL_QUELLEN.join(' | ')} (apt nur Linux mit sudo ohne Passwort, brew Mac, winget/winget-system Windows, npm global, pip für den Benutzer). Dauert bis 15 min.`, autonomie: 'bestaetigen' as const, parameter: { quelle: { type: 'string', description: INSTALL_QUELLEN.join(' | ') }, paket: { type: 'string', description: 'Paketname, z. B. pnpm (npm), ffmpeg (apt/brew), Git.Git (winget)' } } }, // v1410 R3c
+        { name: 'installieren', beschreibung: `Installiert ein Werkzeug systemweit bzw. für den Benutzer über eine Paketverwaltung (feste Quelle, geprüfter Paketname, kein freier Befehl): quelle = ${INSTALL_QUELLEN.join(' | ')} (apt nur Linux mit sudo ohne Passwort, brew Mac/Linux für Werkzeuge, brew-cask Mac für Programme wie blender oder unity-hub, apple nur rosetta, winget/winget-system Windows, npm global, pip für den Benutzer). Dauert bis 30 min.`, autonomie: 'bestaetigen' as const, parameter: { quelle: { type: 'string', description: INSTALL_QUELLEN.join(' | ') }, paket: { type: 'string', description: 'Paketname, z. B. pnpm (npm), ffmpeg (apt/brew), Git.Git (winget)' } } }, // v1410 R3c
         { name: 'projekt_protokoll', beschreibung: 'Schreibt den Bericht einer Projekt-Etappe nach .alfred/laeufe/<lauf>/ und committet nur diesen Ordner, wenn das Protokoll im Projekt an ist (sonst lokal, von git ausgeschlossen). Nur vom Gehirn nach jeder Etappe benutzt', autonomie: 'auto' as const, parameter: { projekt: { type: 'string', description: 'Absoluter Pfad des Projektverzeichnisses' }, lauf: { type: 'string', description: 'Lauf-Kennung sat-…' }, nr: { type: 'number', description: 'Etappe' }, an: { type: 'boolean', description: 'mit committen' } } }, // v1425
         { name: 'projekt_anhaenge', beschreibung: 'Legt eine Datei des Owners (Screenshot, Dokument) für Claude Code im Projekt unter .alfred-anhaenge/ ab — lokal von git ausgeschlossen, überschreibt nie. Nur vom Gehirn vor Frage/Weiterarbeit benutzt', autonomie: 'auto' as const, parameter: { projekt: { type: 'string', description: 'Absoluter Pfad des Projektverzeichnisses (freigegeben, Schreibrecht)' }, ordner: { type: 'string', description: 'Unterordner (Kennung)' }, dateiName: { type: 'string', description: 'Dateiname' } } }, // v1424
         { name: 'env_schluessel', beschreibung: 'v1443 — Schlüsselnamen der Umgebung eines Projekts erkennen (.env.example, process.env.X …) — nur Namen, nie Werte; .env wird nicht gelesen', autonomie: 'auto' as const, parameter: { projekt: { type: 'string', description: 'Absoluter Projektordner (freigegeben)' } } },
@@ -368,7 +374,7 @@ export async function fuehreAus(k: GeraetKonfig, aktion: string, params: Record<
       if (!istPfadErlaubt(projekt, frei)) return { success: false, error: `Projektverzeichnis nicht freigegeben (Schreibrecht nötig): ${projekt}. Mit Schreibrecht: ${frei.join(', ')}` };
       try {
         const maxK = Number(params.max_kosten_usd);
-        const m = auftragStartenMitFortschritt({ projekt, auftrag, titel: params.titel ? String(params.titel) : undefined, beiEnde: (meta, erg) => meldeAuftragEnde(meta, erg), ...(Number.isFinite(maxK) && maxK > 0 ? { maxKostenUsd: Math.min(maxK, 100) } : {}), ...(params.git_uebernehmen === true ? { gitUebernehmen: true } : {}), ...(params.sudo_sperre === true || k.sudoSperre ? { sudoSperre: true } : {}), ...(protokollAngabe(params.protokoll) ? { protokoll: protokollAngabe(params.protokoll) } : {}) }); // v1382 R1, v1394 Budget, v1397 Git, v1409 sudo-Sperre (Projekt oder Gerät), v1425 Protokoll
+        const m = auftragStartenMitFortschritt({ projekt, auftrag, titel: params.titel ? String(params.titel) : undefined, beiEnde: (meta, erg) => meldeAuftragEnde(meta, erg), ...(Number.isFinite(maxK) && maxK > 0 ? { maxKostenUsd: Math.min(maxK, 100) } : {}), ...(params.git_uebernehmen === true ? { gitUebernehmen: true } : {}), ...(params.sudo_sperre === true || k.sudoSperre ? { sudoSperre: true } : {}), ...(params.autopilot === true ? { autopilot: true } : {}), ...(protokollAngabe(params.protokoll) ? { protokoll: protokollAngabe(params.protokoll) } : {}) }); // v1382 R1, v1394 Budget, v1397 Git, v1409 sudo-Sperre (Projekt oder Gerät), v1425 Protokoll
         return { success: true, data: { id: m.id, titel: m.titel, projekt: m.projekt, start: m.start, auftragDatei: m.auftragDatei, ...(m.git ? { git: m.git } : {}) }, display: `Auftrag ${m.id} („${m.titel}") auf ${k.name} gestartet in ${m.projekt}${m.gitAngelegt ? ' (neues Verzeichnis, als Git-Repository angelegt)' : ''}. Läuft im Hintergrund; Stand mit auftrag_stand ${m.id}, Ergebnis mit auftrag_ergebnis ${m.id}.` };
       } catch (err) { return { success: false, error: (err as Error).message }; }
     }
@@ -382,6 +388,20 @@ export async function fuehreAus(k: GeraetKonfig, aktion: string, params: Record<
       return r.ok
         ? { success: true, data: { quelle: pr.quelle, paket: pr.paket, exit: r.exit }, display: `✅ ${pr.paket} installiert (${pr.quelle}) auf ${k.name}.\n${r.ausgabe.trim().split('\n').slice(-5).join('\n')}` }
         : { success: false, error: `Installation von ${pr.paket} (${pr.quelle}) fehlgeschlagen (Exit ${r.exit ?? '–'}): ${r.ausgabe.trim().slice(-800)}` };
+    }
+    case 'testflight_hochladen':
+    case 'testflight_stand': { // v2034
+      const projekt = pfadVon(params, 'projekt', 'pfad', 'verzeichnis', ...PROJEKT_ERSATZ);
+      if (!projekt || !istPfadErlaubt(projekt, frei) || !existsSync(projekt)) return { success: false, error: `Projektverzeichnis nicht freigegeben (Schreibrecht nötig) oder fehlt: ${projekt ?? '-'}` };
+      const archiv = String(params.archiv ?? '');
+      try {
+        if (aktion === 'testflight_stand') {
+          const s = await testflightStand(projekt, archiv);
+          return { success: true, data: s, display: `${s.info.bundle} ${s.info.version} (${s.info.build}): ${s.stand}` };
+        }
+        const r = await testflightHochladen(projekt, archiv);
+        return r.ok ? { success: true, data: { info: r.info, stand: r.stand }, display: `${r.info!.bundle} ${r.info!.version} (${r.info!.build}) bei Apple: ${r.stand}` } : { success: false, error: r.owner ?? r.fehler ?? 'unbekannt', data: { ...(r.info ? { info: r.info } : {}), ...(r.owner ? { owner: r.owner } : {}), ...(r.wiederholen ? { wiederholen: true } : {}) } };
+      } catch (err) { return { success: false, error: (err as Error).message.slice(0, 1000) }; }
     }
     // v1404 — Frage zum Projekt: Claude Code nur lesend (Plan-Modus + gesperrte Schreib-/Shell-Werkzeuge), Kosten je Frage gedeckelt
     case 'projekt_protokoll': { // v1425 — Etappenbericht ins Projekt (an: mit committen)
@@ -805,6 +825,7 @@ export async function satellitCommand(opts: { starter?: boolean; einmal?: boolea
   if (!k) { console.error('Nicht gekoppelt. Zuerst: alfred pair --server https://host:3420 --code <Code>'); process.exit(1); }
   // v1294 — Realfall Office-VM: erhöht gestarteter Satellit erreicht weder Outlook (COM 80080005) noch normale Fenster (UIA)
   if (laeuftErhoeht()) console.error('WARNUNG: Der Satellit läuft mit Administratorrechten. Outlook/Excel über COM und das Bedienen normaler Fenster scheitern dann. Bitte aus einer normalen (nicht erhöhten) Eingabeaufforderung starten: alfred satellit --install');
+  process.env.PATH = ergaenzterPfad(process.env.PATH, { existiert: existsSync }); // v2034 — Homebrew & Co. auch im Dienst finden (Realfall 25.12.: spawn brew ENOENT)
   const s = starteSatellit(k, { einmal: opts.einmal, log: m => console.log(m), fehler: m => console.error(m) });
   process.on('SIGINT', () => { console.log('\nSatellit beendet.'); s.stop(); process.exit(0); });
   process.on('SIGTERM', () => { s.stop(); process.exit(0); });

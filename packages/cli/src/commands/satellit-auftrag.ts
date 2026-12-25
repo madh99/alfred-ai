@@ -118,7 +118,7 @@ function laeuft(pid: number | undefined): boolean {
 }
 
 /** Auftrag starten: Spezifikation als AUFTRAG-<id>.md ins Projekt, `claude -p` abgekoppelt, Protokoll in ~/.alfred/auftraege/<id>/. */
-export function auftragStarten(opts: { projekt: string; auftrag: string; ohneWmi?: boolean; titel?: string; beiEnde?: (meta: AuftragMeta, ergebnis: AuftragErgebnis) => void; home?: string; claude?: string; maxKostenUsd?: number; gitUebernehmen?: boolean; nurLesen?: boolean; sudoSperre?: boolean; protokoll?: ProtokollAngabe; /** v1432 — Folgefrage: Claude-Code-Sitzung fortsetzen (nur mit nurLesen) */ sitzung?: string }): AuftragMeta {
+export function auftragStarten(opts: { projekt: string; auftrag: string; ohneWmi?: boolean; titel?: string; beiEnde?: (meta: AuftragMeta, ergebnis: AuftragErgebnis) => void; home?: string; claude?: string; maxKostenUsd?: number; gitUebernehmen?: boolean; nurLesen?: boolean; sudoSperre?: boolean; /** v2034 */ autopilot?: boolean; protokoll?: ProtokollAngabe; /** v1432 — Folgefrage: Claude-Code-Sitzung fortsetzen (nur mit nurLesen) */ sitzung?: string }): AuftragMeta {
   const claude = opts.claude ?? claudePfad();
   if (!claude) throw new Error('Claude Code ist auf diesem Gerät nicht installiert (claude nicht im PATH)');
   // v1391 — Realfall 12.10.: neues Projekt in einem noch nicht vorhandenen Ordner scheiterte an Etappe 1; anlegen (Rechte prüft der Aufrufer)
@@ -148,7 +148,7 @@ export function auftragStarten(opts: { projekt: string; auftrag: string; ohneWmi
   // v1392 — stream-json: Claude Code schreibt jeden Schritt sofort ins Protokoll (Fortschritt sichtbar), die result-Zeile am Ende bleibt gleich
   // v1394 — ohne die Benutzereinstellungen (~/.claude: Hooks, MCP-Server, Umgebung des Owners; Realfall 12.10.: claude-flow-Hook vor jedem
   // Befehl bremste die Etappe) — Projekt-Einstellungen gelten weiter; optional Kostengrenze je Auftrag
-  const args = argumenteFuer({ prompt: opts.nurLesen ? fragePrompt(opts.auftrag, opts.projekt) : auftragPrompt(auftragDatei, opts.projekt), nurLesen: !!opts.nurLesen, maxKostenUsd: opts.maxKostenUsd, sudoSperre: opts.sudoSperre, ...(opts.nurLesen && opts.sitzung ? { sitzung: opts.sitzung } : {}) });
+  const args = argumenteFuer({ prompt: opts.nurLesen ? fragePrompt(opts.auftrag, opts.projekt) : auftragPrompt(auftragDatei, opts.projekt), nurLesen: !!opts.nurLesen, maxKostenUsd: opts.maxKostenUsd, sudoSperre: opts.sudoSperre, autopilot: opts.autopilot, ...(opts.nurLesen && opts.sitzung ? { sitzung: opts.sitzung } : {}) });
   const istCmd = /\.cmd$/i.test(claude);
   const befehl = istCmd ? 'cmd.exe' : claude;
   const befehlArgs = istCmd ? ['/c', claude, ...args] : args;
@@ -567,11 +567,19 @@ export const NUR_LESEN_GESPERRT = 'Edit Write MultiEdit NotebookEdit Bash';
 /** v1409 R3b — Regel, die sudo in Bau-Aufträgen sperrt (Nachweis VM 13.10. 01:06: ohne Regel legte sudo eine root-Datei an, mit Regel abgelehnt). */
 export const SUDO_GESPERRT = 'Bash(sudo:*)';
 
-export function argumenteFuer(o: { prompt: string; nurLesen: boolean; maxKostenUsd?: number; sudoSperre?: boolean; sitzung?: string }): string[] {
+/**
+ * v2034 — Autopilot: Der Lauf arbeitet ohne Rückfragen bis zum Ziel. Was dabei nie ohne den Owner geschehen darf, ist zusätzlich zur
+ * Regel im Auftrag technisch gesperrt: Veröffentlichen, öffentliche Repositories, Programme entfernen, eigener Weg zu Apple
+ * (Signieren und Hochladen macht der Satellit, satellit-testflight.ts).
+ */
+export const AUTOPILOT_GESPERRT = ['Read(~/.config/alfred/**)', 'Read(~/.ssh/**)', 'Bash(npm publish:*)', 'Bash(pnpm publish:*)', 'Bash(yarn npm publish:*)', 'Bash(yarn publish:*)', 'Bash(cargo publish:*)', 'Bash(gh release create:*)', 'Bash(gh repo create:*)', 'Bash(gh repo delete:*)', 'Bash(brew uninstall:*)', 'Bash(brew remove:*)', 'Bash(xcrun altool:*)'];
+
+export function argumenteFuer(o: { prompt: string; nurLesen: boolean; maxKostenUsd?: number; sudoSperre?: boolean; sitzung?: string; autopilot?: boolean }): string[] {
+  const gesperrt = o.nurLesen ? [NUR_LESEN_GESPERRT] : [...(o.sudoSperre ? [SUDO_GESPERRT] : []), ...(o.autopilot ? AUTOPILOT_GESPERRT : [])];
   return ['-p', o.prompt, '--output-format', 'stream-json', '--verbose',
     ...(o.sitzung && /^[0-9a-f-]{8,64}$/i.test(o.sitzung) ? ['--resume', o.sitzung] : []), // v1432 — Folgefrage
     '--permission-mode', o.nurLesen ? 'plan' : 'auto',
-    ...(o.nurLesen ? ['--disallowedTools', NUR_LESEN_GESPERRT] : o.sudoSperre ? ['--disallowedTools', SUDO_GESPERRT] : []),
+    ...(gesperrt.length ? ['--disallowedTools', ...gesperrt] : []),
     '--setting-sources', 'project,local', '--strict-mcp-config',
     ...(o.maxKostenUsd !== undefined && o.maxKostenUsd > 0 ? ['--max-budget-usd', String(o.maxKostenUsd)] : [])];
 }

@@ -65,6 +65,10 @@ export const ERLAUBTE_PROGRAMME: Record<string, (args: string[]) => boolean> = {
   cargo: mitUnterbefehl(['test', 'build', 'check', 'clippy']),
   make: () => true, flutter: mitUnterbefehl(['test', 'build', 'analyze', 'pub']), dart: mitUnterbefehl(['test', 'analyze', 'format']),
   git: mitUnterbefehl(['status', 'log', 'diff', 'show', 'add', 'commit', 'branch']),
+  // v2034 — reine Auskunft (Realfall 25.12.: Alfred fragte vor „sw_vers“ und „df“ nach)
+  sw_vers: () => true, uname: () => true, df: () => true, du: () => true, stat: () => true, file: () => true, which: () => true, shasum: () => true, sha256sum: () => true,
+  xcodebuild: (a) => a.length > 0 && a.every(x => x === '-version' || x === '-showsdks'), 'xcode-select': (a) => a.length === 1 && (a[0] === '-p' || a[0] === '--version'),
+  brew: (a) => a[0] === '--version' || mitUnterbefehl(['list', 'info'])(a),
   ls: () => true, tree: () => true, cat: () => true, head: () => true, tail: () => true, wc: () => true,
 };
 

@@ -5,6 +5,21 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Autopilot für Projekte auf Geräten (v2034)
+
+- **Ein Ja bis zum Ziel:** Die Startkarte sagt genau, was sie freigibt: Etappen, Reparaturen, Prüfbefehle, Planänderungen innerhalb des Ziels, Werkzeuge aus offiziellen Quellen und den Upload zu TestFlight. Danach fragt Alfred nur noch bei Kosten, neuen Konten oder Lizenzen, Löschen außerhalb des Projekts und öffentlicher Veröffentlichung. Realfall 25.12.: 43 Bestätigungen an einem Nachmittag für eine iOS-App. Wer Schritt für Schritt will, startet mit „ohne Autopilot“.
+- **Fester Weg zu TestFlight:** Claude Code baut nur das Archiv. Signieren, Hochladen und die Nachfrage bei Apple macht der Satellit mit dem API-Schlüssel des Geräts, ohne Xcode-Klicks und ohne Schlüsselbund-Frage. Der Schlüssel bleibt am Gerät. Es gibt keine Einreichung zur App-Store-Prüfung.
+- **Fertig heißt fertig:** Gehört TestFlight zum Ziel, endet der Lauf erst, wenn Apple den Build verarbeitet hat. Fehlt er, hängt Alfred eine Etappe an und hält danach mit „Ziel nicht erreicht“ an.
+- **Werkzeuge selbst installieren:** Blender, Unity Hub, Rosetta und andere Programme kommen aus Homebrew, winget, apt oder direkt von Apple. Homebrew wird vorher gefragt, ob es das Paket gibt. Eine gescheiterte Installation beendet den Lauf nicht mehr.
+- **Handgriffe gesammelt:** Anmeldungen und Lizenzen gelten nicht mehr als Paket, sondern kommen als eine gemeinsame Bitte. Die erste Etappe prüft dafür den Bedarf des ganzen Projekts.
+- **Prüfbefehle für jedes Projekt:** Ohne erkennbare Prüfbefehle legt die erste Etappe `tools/pruefen.sh` (Windows: `tools/pruefen.ps1`) an; der Satellit erkennt das Skript.
+- **Freigabe im Gespräch:** „Du hast alle Freigaben“ wird nicht mehr zum Projektziel. Für einen laufenden Lauf schaltet eine einzige Bestätigung den Autopiloten ein.
+
+### Fixed — Satellit und Projektläufe (v2034)
+
+- **Homebrew im Dienst gefunden:** Der Satellit am Mac läuft mit einem kurzen Suchpfad ohne `/opt/homebrew/bin`. Alle sieben Installationen scheiterten deshalb. Übliche Werkzeugordner kommen jetzt hinten an den Suchpfad.
+- **Leere Zeile nach der Abnahme:** Ein Kommentar hatte einen Filter verschluckt. Meldungen ohne Push und dev enthielten dadurch eine leere Zeile.
+
 ### Fixed — iPhone-Release unabhängig von lokalen Zertifikaten
 
 - **Cloud-Signatur bleibt erhalten:** Legt ein anderes iOS-Projekt am Mac ein lokales „Apple Distribution“ an, brach der TestFlight-Export über SSH ab (gesperrter Schlüsselbund). Der Export läuft jetzt in einem eigenen, leeren Home-Ordner und sieht keine lokalen Identitäten. Der Schlüsselbund des Benutzers bleibt unberührt.

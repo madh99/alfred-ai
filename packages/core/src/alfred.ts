@@ -15,6 +15,7 @@ import { createLogger } from '@alfred/logger';
 import { Database, ConversationRepository, UserRepository, AuditRepository, MemoryRepository, ReminderRepository, NoteRepository, EmbeddingRepository, LinkTokenRepository, BackgroundTaskRepository, ScheduledActionRepository, DocumentRepository, TodoRepository, WatchRepository, SummaryRepository, UsageRepository, CalendarNotificationRepository, ConfirmationRepository, ActivityRepository, SkillHealthRepository, WorkflowRepository, FeedbackRepository, SkillStateRepository, KnowledgeGraphRepository, BmwTelematicRepository, ServiceUsageRepository, CmdbRepository, ItsmRepository, AgentConventionsRepository, type AsyncDbAdapter } from '@alfred/storage';
 import { aktuellerKostenZweck, mitKostenZweck } from './kosten-zweck.js'; // v1506 D5, v1511
 import { FolgeAuftraege } from './projekt/folgeauftraege.js'; // v1512 P1
+import { autopilotKarte, testflightZiel, zielBereinigen } from './projekt/autopilot.js'; // v2034
 import { ConfigLoader, reloadDotenv } from '@alfred/config';
 import { ProjektFragen, FrageWarten, projektWissen, quelleZeile } from './projekt/projekt-fragen.js'; // v1432
 import { zielPruefen, zielText, zielName, nachkontrolle, DeployFreigaben, zielBestaetigt, forgeTokenFuer, tokenHinweis, aufHttps, stufenAus, stufenSpeicher, naechsteStufe, STUFEN, gitlabRepoAnlegen, repoPfad, type DeployZiel, type Stufe } from './projekt/deploy-ziel.js'; // v1437 B14, v1438
@@ -16443,6 +16444,7 @@ A clean, idiomatic scaffold matching the stack. After this, "npm run dev" (or eq
             if (!ok) this.logger.warn({ userId: ctx.userId, masterUserId: ctx.masterUserId, platform: ctx.platform }, 'v1268 Gerätezugriff eines Nicht-Owners abgewiesen');
             return ok;
           },
+          autopilotOrdner: (geraetId: string) => this.satellitProjekte?.autopilotOrdner(geraetId) ?? [], // v2034
           ownerZiel: () => ({
             platform: this.config.telegram?.enabled ? 'telegram' : this.config.discord?.enabled ? 'discord' : this.config.whatsapp?.enabled ? 'whatsapp' : 'api',
             chatId: this.config.security?.ownerUserId ?? '',
@@ -19556,7 +19558,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       nachEnde: async () => { await folgeNachruecken(); },
       // v1512 P1 — Plan freigegeben, während im Verzeichnis ein anderer Lauf läuft: in die Warteschlange statt parallel
       alsFolgeauftrag: async (s, nach) => folge.einreihen({ geraetId: s.geraetId, geraet: s.geraet, projekt: s.projekt, ziel: s.ziel, befehle: s.pruefBefehle,
-        input: { ...(s.grenzen.budgetUsd ? { budget_usd: s.grenzen.budgetUsd } : {}), ...(s.grenzen.maxStunden ? { max_stunden: s.grenzen.maxStunden } : {}) },
+        input: { ...(s.grenzen.budgetUsd ? { budget_usd: s.grenzen.budgetUsd } : {}), ...(s.grenzen.maxStunden ? { max_stunden: s.grenzen.maxStunden } : {}), autopilot: !!s.autopilot }, // v2034 — Wahl des Owners bleibt
         ...(s.herkunft ? { herkunft: { chatId: s.herkunft.chatId, platform: s.herkunft.platform } } : {}), ...(s.akteId ? { akteId: s.akteId } : {}), nach: nach.id }).position,
       // v1512 P3 — Projekt beendet: seine offenen Karten zurückziehen (Realfall 15:53: Freigabe auf eine Karte eines schon gestoppten Laufs)
       kartenZurueckziehen: async (s) => {
@@ -19626,7 +19628,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       },
       // v1434 B13 — Projekt mit Remote: nach jeder abgenommenen Etappe pushen (Token aus der Projektumgebung; Tag push-aus schaltet ab)
       nachAbnahme: async (s, opt) => {
-        const zeilen = [await this.pushNachAbnahme(s).catch((err: Error) => `⚠️ Nach der Abnahme: ${err.message}`), opt?.ohneDev ? undefined : await this.devNachEtappe(s).catch((err: Error) => `⚠️ dev: ${err.message}`)] // v1484 F1 — Owner-Abnahme: dev lief schon vor der Frage.filter((z): z is string => !!z); // v1460
+        const zeilen = [await this.pushNachAbnahme(s).catch((err: Error) => `⚠️ Nach der Abnahme: ${err.message}`), opt?.ohneDev ? undefined : await this.devNachEtappe(s).catch((err: Error) => `⚠️ dev: ${err.message}`)].filter((z): z is string => !!z); // v1460; v1484 F1 — Owner-Abnahme: dev lief schon vor der Frage
         return zeilen.length ? zeilen.join('\n') : undefined;
       },
       pruefVorschlag: async (s) => { // v1485 F2 — nur lesend am Gerät
@@ -19722,7 +19724,11 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
     };
     /** Gemeinsamer Start (start und projekt_weiter): Verzeichnis prüfen, Akte und Bestand ermitteln, Plan erstellen, Owner fragen. */
     const planeLauf = async (g: { id: string; name: string; aktionen: string[] }, o: { projekt: string; ziel: string; befehle: string[]; input: Record<string, unknown>; context: import('@alfred/types').SkillContext; name?: string; /** v1512 — aus der Warteschlange */ folge?: { hinweis?: string; ohneRueckfrage?: boolean } }) => {
-      const { projekt, ziel, befehle, input, context } = o;
+      const { projekt, befehle, input, context } = o;
+      // v2034 — „du hast alle Freigaben“ ist kein Projektziel (Realfall 25.12.: der Satz lief als Ziel eines eigenen Laufs)
+      const zb = zielBereinigen(o.ziel);
+      const ziel = zb.ziel;
+      if (zb.leer && zb.freigabe) return { success: false, error: 'Das ist eine Freigabe, kein Projektziel. Für einen laufenden Lauf: projekt_autopilot projekt=<Name> autopilot=true (der Owner bestätigt einmal). Für neue Arbeit goal mit dem eigentlichen Ziel angeben; die Startkarte gibt den Lauf dann bis zum Ziel frei.' };
       if (!g.aktionen.includes('auftrag_starten') || !g.aktionen.includes('pruefen_befehl')) return { success: false, error: `Auf ${g.name} fehlt Claude Code oder die Prüfaktion (Satellit ≥ 1383 und claude im PATH nötig)` };
       // v1512 P1 — nie zwei Läufe im selben Verzeichnis (Owner 19.10.): läuft dort einer oder warten schon Folgeaufträge, wird
       // eingereiht. Andere Verzeichnisse (auch auf demselben Gerät) bleiben frei. Die Rückmeldung ist fest (P5), nicht vom Modell.
@@ -19730,7 +19736,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
         const aktiv = projekte.aktivImVerzeichnis(g.id, projekt);
         const wartend = folge.reihe(g.id, projekt).length;
         if (aktiv || wartend) {
-          const startOpt = Object.fromEntries(Object.entries(input).filter(([k]) => ['budget_usd', 'max_stunden', 'sudo_sperre'].includes(k)));
+          const startOpt = Object.fromEntries(Object.entries(input).filter(([k]) => ['budget_usd', 'max_stunden', 'sudo_sperre', 'autopilot'].includes(k)));
           const { eintrag, position } = folge.einreihen({ geraetId: g.id, geraet: g.name, projekt, ziel, befehle, input: startOpt, ...(o.name ? { name: o.name } : {}),
             ...(context.chatId ? { herkunft: { chatId: context.chatId, platform: context.platform } } : {}), ...(aktiv?.akteId ? { akteId: aktiv.akteId } : {}), ...(aktiv ? { nach: aktiv.id } : {}) });
           const auto = aktiv?.akteId ? await this.folgeAutoAn(aktiv.akteId) : false;
@@ -19765,11 +19771,14 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       const grenzen: Record<string, number> = {};
       if (typeof input.budget_usd === 'number' && input.budget_usd > 0) grenzen.budgetUsd = Math.min(input.budget_usd, 50);
       if (typeof input.max_stunden === 'number' && input.max_stunden > 0) grenzen.maxStunden = Math.min(input.max_stunden, 24);
-      const s = await projekte.starte({ geraetId: g.id, geraet: g.name, projekt, ziel, pruefBefehle: befehle, grenzen, herkunft: context.chatId ? { chatId: context.chatId, platform: context.platform } : undefined, ownerId: owner(), verzeichnisNeu, gitUebernehmen, akteId: akte?.id, akteName, nameNeu: !akte && !o.name?.trim(), kontext, umgebung: umgebungZeile(bestand?.umgebung), vorgefunden: bestand?.offen, ...(o.folge?.ohneRueckfrage ? { ohneRueckfrage: true } : {}), ...(o.folge?.hinweis ? { hinweis: o.folge.hinweis } : {}), // v1512
+      // v2034 — Autopilot ist Standard: die Startkarte nennt genau, was das Ja umfasst. Ein Folgelauf OHNE Startkarte erbt ihn nur, wenn
+      // der vorige Lauf im Verzeichnis ihn schon hatte (sonst hat der Owner ihn nie bestätigt).
+      const autopilot = input.autopilot !== false && (!o.folge?.ohneRueckfrage || projekte.letzterImVerzeichnis(g.id, projekt)?.autopilot === true);
+      const s = await projekte.starte({ ...(autopilot ? { autopilot: { upload: g.aktionen.includes('testflight_hochladen') } } : {}), geraetId: g.id, geraet: g.name, projekt, ziel, pruefBefehle: befehle, grenzen, herkunft: context.chatId ? { chatId: context.chatId, platform: context.platform } : undefined, ownerId: owner(), verzeichnisNeu, gitUebernehmen, akteId: akte?.id, akteName, nameNeu: !akte && !o.name?.trim(), kontext, umgebung: umgebungZeile(bestand?.umgebung), vorgefunden: bestand?.offen, ...(o.folge?.ohneRueckfrage ? { ohneRueckfrage: true } : {}), ...(o.folge?.hinweis ? { hinweis: o.folge.hinweis } : {}), // v1512
         // v1409 R3b — Projekt-Option (Tag) oder Start-Option; die Geräte-Einstellung meldet der Satellit beim Lesen
         sudoSperre: akte?.sudoSperre || input.sudo_sperre === true ? 'projekt' : (lesen?.data as { sudoSperreGeraet?: boolean } | undefined)?.sudoSperreGeraet ? 'geraet' : undefined });
       if (input.sudo_sperre === true && akte && !akte.sudoSperre && ow && aktenRepo) await aktenRepo.setzeSudoSperre(ow, akte.id, true).catch(() => undefined);
-      return ergebnis(s, `Projekt ${akteName} (${s.id}) auf ${g.name} geplant (${s.plan.length} Etappen${vorherige.length ? `, Weiterarbeit nach ${vorherige.length} früheren Läufen` : ''}) — wartet auf die Bestätigung des Owners. Danach baut Claude Code Etappe für Etappe; Meldungen kommen ohne Nachfrage.`);
+      return ergebnis(s, `Projekt ${akteName} (${s.id}) auf ${g.name} geplant (${s.plan.length} Etappen${vorherige.length ? `, Weiterarbeit nach ${vorherige.length} früheren Läufen` : ''}) — wartet auf die Bestätigung des Owners. Danach baut Claude Code Etappe für Etappe; ${autopilot ? 'mit Autopilot: dieses eine Ja gilt bis zum Ziel, Alfred fragt nur bei Kosten, Konten/Lizenzen, Löschen außerhalb und öffentlicher Veröffentlichung' : 'ohne Autopilot, mit Rückfragen je Etappe'}. Meldungen kommen ohne Nachfrage.`);
     };
     const ergebnis = (s: import('./projekt/satellit-projekt.js').ProjektStand | undefined, display: string) => ({ success: !!s, data: s ? { task_id: s.id, status: s.status, etappe: s.nr, etappen: s.plan.length, kostenUsd: Number(s.kostenUsd.toFixed(2)) } : undefined, display });
     // v1512 P1 — Folgeaufträge nachrücken: je Verzeichnis ohne aktiven Lauf den ersten planen. Nach regulärem Ende Startkarte
@@ -19830,7 +19839,25 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       return { success: true, data: { folgeauftraege: l.map((e, i) => ({ id: e.id, position: i + 1, ziel: e.ziel, eingereiht: new Date(e.eingereiht).toISOString() })), ohneRueckfrage: auto },
         display: l.length ? `Folgeaufträge für ${t.akte.name}${auto ? ' (starten ohne Rückfrage)' : ''}:\n${l.map((e, i) => `${i + 1}. ${e.ziel.slice(0, 160)} (${e.id})`).join('\n')}` : `Keine Folgeaufträge für ${t.akte.name}.` };
     };
+    // v2034 — Autopilot für einen laufenden Lauf: Einschalten nur mit Bestätigung des Owners (Einmal-Kennung), Ausschalten direkt
+    const autopilotVerwalten = async (ref: string, an: boolean, bestaetigt?: string) => {
+      const t = await akteAus(ref);
+      if ('fehler' in t) return { success: false, error: t.fehler };
+      const l = laeufeVon(t.akte.id).filter(x => x.status === 'laeuft' || x.status === 'wartet_owner' || x.status === 'angehalten').sort((a, b) => a.start - b.start).at(-1);
+      if (!l) return { success: false, error: `${t.akte.name} hat keinen laufenden Lauf. Neue Läufe starten von selbst mit Autopilot; die Startkarte nennt den Umfang.` };
+      if (!an) return (await projekte.autopilotSetzen(l.id, false)) ? { success: true, display: `Autopilot für ${t.akte.name} (${l.id}) ist aus.` } : { success: false, error: 'nicht möglich' };
+      if (l.autopilot) return { success: true, display: `Autopilot für ${t.akte.name} (${l.id}) ist schon an.` };
+      if (bestaetigt) return this.deployFreigaben.loese(bestaetigt, l.id, 'autopilot') && (await projekte.autopilotSetzen(l.id, true)) ? { success: true, display: `Autopilot für ${t.akte.name} (${l.id}) ist an.${l.status === 'angehalten' ? ' Der Lauf ist angehalten und kann mit „Fortsetzen“ weitergehen.' : ''}` } : { success: false, error: 'Bestätigung ungültig, abgelaufen oder der Lauf ist zu Ende' };
+      if (!this.confirmationQueue) return { success: false, error: 'Bestätigungen nicht verfügbar' };
+      const nonce = this.deployFreigaben.stelle(l.id, 'autopilot', undefined, 24 * 3_600_000);
+      const g = gw.geraetNachName(l.geraetId);
+      const ok = await this.confirmationQueue.enqueue({ chatId: this.config.security?.ownerUserId ?? '', platform: this.config.telegram?.enabled ? 'telegram' : 'api', source: 'geraet', sourceId: `autopilot-${l.id}-${Date.now()}`,
+        description: [`🧭 Autopilot für „${t.akte.name}“ einschalten (Lauf ${l.id}, Etappe ${l.nr}/${l.plan.length} auf ${l.geraet})?`, ...autopilotKarte(testflightZiel(l.ziel) ? { testflight: g?.aktionen.includes('testflight_hochladen') ? 'bereit' : 'fehlt' } : {}).filter(z => !z.startsWith('Lieber'))].join('\n'),
+        skillName: 'project_agent', skillParams: { action: 'projekt_autopilot', projekt: t.akte.id, autopilot: true, bestaetigt: nonce }, timeoutMinutes: 720 });
+      return ok ? { success: true, data: { bestaetigung: true }, display: 'Zur Bestätigung gestellt. Nach diesem einen Ja läuft das Projekt ohne weitere Rückfragen bis zum Ziel.' } : { success: false, error: 'Bestätigung konnte nicht gestellt werden' };
+    };
     skill.setSatellit({
+      autopilot: autopilotVerwalten,
       start: async (input, context) => {
         const name = String(input.geraet ?? '').trim();
         const g = gw.geraetNachName(name);
@@ -20198,7 +20225,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
         // v1392 — laufende Etappe: was Claude Code gerade tut (Protokoll am Gerät, gekürzt, als Daten)
         let live = '';
         if (s0?.auftragId) { const st = await gw.sendeAktion(s0.geraetId, 'auftrag_stand', { id: s0.auftragId }, 20_000).catch(() => undefined); const d = String(st?.display ?? ''); const i = d.indexOf('Letzte Protokollzeilen:'); if (i >= 0) live = `\n\nAuf ${s0.geraet} gerade (Claude Code):\n${d.slice(i + 'Letzte Protokollzeilen:'.length).trim().slice(0, 1500)}`; }
-        const s = s0; return s ? ergebnis(s, `${s.id} · ${s.status}${s.grund ? ` (${s.grund})` : ''} · Etappe ${s.nr}/${s.plan.length}${s.auftragId ? ' läuft' : ''} · ${s.kostenUsd.toFixed(2)} USD${s.frage ? `\nWartet auf dich: ${s.frage.text.slice(0, 300)}` : ''}\n${s.plan.map((p, i) => `${i + 1}. ${s.erledigt.find(e => e.nr === i + 1)?.ok ? '✅' : i + 1 === s.nr ? '▶' : '·'} ${p.slice(0, 120)}`).join('\n')}${live}`) : { success: false, error: `Projekt ${id} unbekannt` };
+        const s = s0; return s ? ergebnis(s, `${s.id} · ${s.status}${s.grund ? ` (${s.grund})` : ''} · Etappe ${s.nr}/${s.plan.length}${s.auftragId ? ' läuft' : ''}${s.autopilot ? ' · Autopilot' : ''}${s.testflight?.phase === 'hochladen' ? ' · Upload zu TestFlight läuft' : s.testflight?.phase === 'verarbeitung' ? ' · Apple verarbeitet den Build' : ''} · ${s.kostenUsd.toFixed(2)} USD${s.frage ? `\nWartet auf dich: ${s.frage.text.slice(0, 300)}` : ''}\n${s.plan.map((p, i) => `${i + 1}. ${s.erledigt.find(e => e.nr === i + 1)?.ok ? '✅' : i + 1 === s.nr ? '▶' : '·'} ${p.slice(0, 120)}`).join('\n')}${live}`) : { success: false, error: `Projekt ${id} unbekannt` };
       },
       folge: (ref, input) => folgeVerwalten(ref, input), // v1512 P1
       stop: async (id, grund) => ((await projekte.stoppe(id, grund)) /* v1512 P2 */ ? { success: true, display: `Projekt ${id} gestoppt` } : { success: false, error: `Projekt ${id} läuft nicht` }),

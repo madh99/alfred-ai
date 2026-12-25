@@ -9,6 +9,7 @@ import {
   STANDARD_GRENZEN, begrenzePlan, etappenAuftrag, etappenBerichtText, fixAuftrag, grenzeErreicht, mutationAutomatisch, mutationText, planFrage, projektZeile, uhrzeit, fehlendeWerkzeuge, installVorschlag, pfadeSicher,
   type Grenzen, type MutationsArt,
 } from './satellit-projekt-regeln.js';
+import { AUTOPILOT_FIX_VERSUCHE, AUTOPILOT_MAX_ETAPPEN, AUTOPILOT_MAX_INSTALLATIONEN, AUTOPILOT_MAX_PLANAENDERUNGEN, TESTFLIGHT_ETAPPE, bekanntesWerkzeug, brauchtOwner, ownerSchritte, testflightArchiv, testflightZiel, werkzeugEinordnen } from './autopilot.js'; // v2034
 
 /**
  * v1387 (R2b/R2c, Owner-Freigabe 12.10.) — Projekt-Agent mit Ausführungsziel Satellit. Eigener schlanker Ablauf neben dem
@@ -69,11 +70,34 @@ export interface ProjektStand {
   /** v1415 — Etappe konnte nicht starten, weil das Gerät kurz weg war (Update, Neustart): startet, sobald es wieder verbunden ist */
   wartetAufGeraet?: { auftrag: string; titel: string; seit: number };
   letzterText?: string;
+  /** v2034 — der Owner hat den Lauf mit der Startkarte (oder später mit einer eigenen Bestätigung) bis zum Ziel freigegeben */
+  autopilot?: boolean;
+  /** v2034 — was seit dem letzten Versuch geschah (installiert, vom Owner erledigt); geht in den nächsten Auftrag */
+  hinweise?: string[];
+  ownerGefragt?: string[];
+  planAenderungen?: number;
+  /** v2034 — langer Schritt ohne Auftrag (Installation, Abnahme): bleibt stehen, wenn das Gerät wegbricht oder Alfred neu startet; nachholen() setzt dort fort */
+  schritt?: { art: 'installieren' | 'pruefen'; seit: number };
+  /** v2034 — fester Weg zu TestFlight; fertig ist der Lauf erst, wenn Apple den Build verarbeitet hat */
+  testflight?: TestflightStand;
+}
+export interface TestflightStand {
+  /** ein Build in TestFlight gehört zum Ziel */ noetig?: boolean;
+  /** Hochladen ist freigegeben (Startkarte mit Autopilot oder eigene Rückfrage) */ erlaubt?: boolean;
+  /** gemeldetes, noch nicht erledigtes Archiv (Pfad im Projekt) */ archiv?: string;
+  phase?: 'hochladen' | 'verarbeitung' | 'fertig'; seit?: number; versuche?: number;
+  build?: string; stand?: string; etappeErgaenzt?: boolean;
+  /** Etappe, aus der der verarbeitete Build stammt */ ausEtappe?: number;
+  /** Netzfehler beim Upload: beim nächsten Nachsehen sofort noch einmal */ wiederholen?: boolean;
 }
 /** v1398 — Kontext für den Planer bei Weiterarbeit: frühere Läufe, letzte Commits, Bestand (als Daten). */
 export interface PlanKontext { vorherige?: Array<{ goal: string; milestones: string[] }>; commits?: Array<{ sha: string; message: string; files: string[] }>; bestand?: string }
 
-export type FrageArt = 'plan' | 'weiter' | 'mutation' | 'installieren' | 'pruefung';
+/** Antworten des Gateways, wenn das Gerät nicht (mehr) verbunden ist — kein Ergebnis der Aktion. */
+const GERAET_WEG = /nicht verbunden|Gerät getrennt/i;
+const OHNE_WERKZEUG = 'Löse es projekt-lokal oder ohne dieses Werkzeug; melde FEHLT nur noch einmal, wenn es ohne wirklich nicht weitergeht.';
+
+export type FrageArt = 'plan' | 'weiter' | 'mutation' | 'installieren' | 'pruefung' | /** v2034 */ 'owner' | 'testflight';
 
 export interface Mutation { kind: MutationsArt; reasoning?: string; phaseIndices?: number[]; newPhase?: string; newPhases?: string[]; afterIndex?: number }
 type AktionsErgebnis = { success: boolean; data?: unknown; display?: string; error?: string };
@@ -123,6 +147,9 @@ const PRUEF_TIMEOUT_MS = 11 * 60_000;
 export class SatellitProjekte {
   private readonly staende = new Map<string, ProjektStand>();
   private readonly ketten = new Map<string, Promise<void>>();
+  /** v2034 — Läufe, deren Upload dieser Prozess gerade abwartet (nach einem Neustart leer → Nachfrage bei Apple) */
+  private readonly imUpload = new Set<string>();
+  private readonly imSchritt = new Set<string>();
 
   constructor(private readonly d: SatellitProjektDeps) {
     if (d.ordner) {
@@ -179,6 +206,27 @@ export class SatellitProjekte {
         await this.starteAuftrag(s, w.auftrag, w.titel);
       });
     }
+    // v2034 — Installation oder Abnahme, bei der das Gerät wegbrach bzw. Alfred neu startete
+    for (const s of this.staende.values()) {
+      if (s.status !== 'laeuft' || !s.schritt || this.imSchritt.has(s.id) || (geraetId && s.geraetId !== geraetId)) continue;
+      n++;
+      await this.seriell(s.id, async () => {
+        const w = s.schritt;
+        if (s.status !== 'laeuft' || !w || this.imSchritt.has(s.id)) return;
+        if (this.jetzt() - w.seit > 24 * 3_600_000) { s.schritt = undefined; await this.beende(s, 'angehalten', `${s.geraet} seit 24 h nicht verbunden`); return; }
+        if (w.art === 'pruefen') { await this.pruefeEtappe(s, s.plan[s.nr - 1]!, s.etappeLauf?.text ?? s.letzterText ?? '', w.seit); return; }
+        const da = await this.d.aktion(s.geraetId, 'auftraege', {}, 20_000).catch(() => undefined);
+        if (GERAET_WEG.test(da?.error ?? 'nicht verbunden') && !da?.success) return;
+        s.schritt = undefined;
+        await this.etappeNeu(s, 'nach Unterbrechung');
+      });
+    }
+    // v2034 — hochgeladene Builds: Apple verarbeitet sie meist 5 bis 30 min; hier (alle 10 min) nachfragen
+    for (const s of this.staende.values()) {
+      if (s.status !== 'laeuft' || (s.testflight?.phase !== 'hochladen' && s.testflight?.phase !== 'verarbeitung') || this.imUpload.has(s.id) || (geraetId && s.geraetId !== geraetId)) continue;
+      n++;
+      await this.seriell(s.id, () => this.testflightNachfragen(s));
+    }
     return n;
   }
 
@@ -201,17 +249,18 @@ export class SatellitProjekte {
   gehoertZuProjekt(auftragId: string): boolean { return [...this.staende.values()].some(s => s.auftragId === auftragId && s.status === 'laeuft'); }
 
   /** Start: Plan erstellen, Owner einmal fragen. Liefert die Projekt-ID sofort. */
-  async starte(o: { geraetId: string; geraet: string; projekt: string; ziel: string; pruefBefehle?: string[]; grenzen?: Partial<Grenzen>; herkunft?: Herkunft; ownerId?: string; verzeichnisNeu?: boolean; gitUebernehmen?: boolean; akteId?: string; akteName?: string; nameNeu?: boolean; kontext?: PlanKontext; umgebung?: string; sudoSperre?: 'projekt' | 'geraet'; vorgefunden?: string[]; /** v1512 — Folgeauftrag mit Schalter „ohne Rückfrage“ */ ohneRueckfrage?: boolean; /** v1512 — Zeile vor der Planfrage (z. B. voriger Lauf abgebrochen) */ hinweis?: string }): Promise<ProjektStand> {
-    const g = { ...STANDARD_GRENZEN, ...(o.grenzen ?? {}) };
+  async starte(o: { geraetId: string; geraet: string; projekt: string; ziel: string; pruefBefehle?: string[]; grenzen?: Partial<Grenzen>; herkunft?: Herkunft; ownerId?: string; verzeichnisNeu?: boolean; gitUebernehmen?: boolean; akteId?: string; akteName?: string; nameNeu?: boolean; kontext?: PlanKontext; umgebung?: string; sudoSperre?: 'projekt' | 'geraet'; vorgefunden?: string[]; /** v1512 — Folgeauftrag mit Schalter „ohne Rückfrage“ */ ohneRueckfrage?: boolean; /** v1512 — Zeile vor der Planfrage (z. B. voriger Lauf abgebrochen) */ hinweis?: string; /** v2034 — ein Ja für den ganzen Lauf; upload = das Gerät kann zu TestFlight hochladen */ autopilot?: { upload: boolean } }): Promise<ProjektStand> {
+    const g = { ...STANDARD_GRENZEN, ...(o.autopilot ? { maxFixVersuche: AUTOPILOT_FIX_VERSUCHE } : {}), ...(o.grenzen ?? {}) };
+    const tfNoetig = testflightZiel(o.ziel);
     const roh = await this.d.planen(o.ziel, o.kontext);
     if (!roh.length) throw new Error('Der Planer lieferte keine Etappen');
     const plan = begrenzePlan(roh, g.maxEtappen);
     const s: ProjektStand = {
       id: `sat-${randomUUID().slice(0, 8)}`, geraetId: o.geraetId, geraet: o.geraet, projekt: o.projekt, ziel: o.ziel,
       pruefBefehle: [...new Set((o.pruefBefehle ?? []).map(b => b.trim()).filter(Boolean))] /* v1390 doppelte (Build = Test) nur einmal */, grenzen: g, herkunft: o.herkunft, ownerId: o.ownerId,
-      ...(o.gitUebernehmen && !o.verzeichnisNeu ? { gitUebernehmen: true } : {}), ...(o.akteId ? { akteId: o.akteId } : {}), ...(o.akteName ? { akteName: o.akteName } : {}), ...(o.umgebung ? { umgebung: o.umgebung } : {}), ...(o.sudoSperre === 'projekt' ? { sudoSperre: true } : {}), ...(o.vorgefunden?.length ? { vorgefunden: pfadeSicher(o.vorgefunden) } : {}), ...(o.kontext?.vorherige?.length || o.kontext?.bestand ? { bestehend: true } : {}), grenzenStand: 1394, status: 'wartet_owner', plan, nr: 0, erledigt: [], fixVersuch: 0, kostenUsd: 0, etappeKostenUsd: 0, start: this.jetzt(), aktualisiert: this.jetzt(),
+      ...(o.gitUebernehmen && !o.verzeichnisNeu ? { gitUebernehmen: true } : {}), ...(o.akteId ? { akteId: o.akteId } : {}), ...(o.akteName ? { akteName: o.akteName } : {}), ...(o.umgebung ? { umgebung: o.umgebung } : {}), ...(o.sudoSperre ? { sudoSperre: true } : {}), ...(o.vorgefunden?.length ? { vorgefunden: pfadeSicher(o.vorgefunden) } : {}), ...(o.kontext?.vorherige?.length || o.kontext?.bestand ? { bestehend: true } : {}), grenzenStand: 1394, ...(o.autopilot ? { autopilot: true } : {}), ...(tfNoetig ? { testflight: { noetig: true, ...(o.autopilot ? { erlaubt: true } : {}) } } : {}), status: 'wartet_owner', plan, nr: 0, erledigt: [], fixVersuch: 0, kostenUsd: 0, etappeKostenUsd: 0, start: this.jetzt(), aktualisiert: this.jetzt(),
     };
-    const text = planFrage({ geraet: s.geraet, projekt: s.projekt, ziel: s.ziel, plan, pruefBefehle: s.pruefBefehle, g, gekuerzt: roh.length > plan.length, verzeichnisNeu: o.verzeichnisNeu, gitUebernehmen: s.gitUebernehmen, name: s.akteName, nameNeu: o.nameNeu, laeufeBisher: o.kontext?.vorherige?.length, umgebung: o.umgebung, sudoSperre: o.sudoSperre, vorgefunden: s.vorgefunden });
+    const text = planFrage({ geraet: s.geraet, projekt: s.projekt, ziel: s.ziel, plan, pruefBefehle: s.pruefBefehle, g, gekuerzt: roh.length > plan.length, verzeichnisNeu: o.verzeichnisNeu, gitUebernehmen: s.gitUebernehmen, name: s.akteName, nameNeu: o.nameNeu, laeufeBisher: o.kontext?.vorherige?.length, umgebung: o.umgebung, sudoSperre: o.sudoSperre, vorgefunden: s.vorgefunden, ...(o.autopilot ? { autopilot: { ...(tfNoetig ? { testflight: o.autopilot.upload ? 'bereit' as const : 'fehlt' as const } : {}) } } : {}) });
     const planText = o.hinweis ? `${o.hinweis}\n\n${text}` : text;
     if (o.ohneRueckfrage) {
       // v1512 — Schalter „Folgeaufträge ohne Rückfrage starten“ (Owner 19.10., Standard aus): Plan melden und direkt freigeben
@@ -270,8 +319,41 @@ export class SatellitProjekte {
       if (f.art === 'weiter' && f.ownerAbnahme) { await this.ownerAbnahme(s); return; } // v1484 F1
       if (f.art === 'pruefung' && f.pruefVorschlag?.length) { await this.uebernimmPruefbefehle(s, f.pruefVorschlag); return; } // v1485 F2
       s.status = 'laeuft';
+      if (f.art === 'testflight' && s.testflight?.archiv) { s.testflight.erlaubt = true; await this.testflightHochladen(s); return; } // v2034
+      if (f.art === 'owner') { // v2034 — Handgriff erledigt: Upload wiederholen bzw. Etappe neu starten
+        if (s.testflight?.archiv && s.testflight.phase === 'hochladen') { await this.testflightHochladen(s); return; }
+        s.hinweise = [...(s.hinweise ?? []), `Der Owner meldet als erledigt: ${(s.ownerGefragt ?? []).slice(-6).join(' | ')}. Prüfe es und mach weiter.`];
+        await this.etappeNeu(s, 'nach Handgriff'); return;
+      }
       await this.naechsteEtappe(s);
     }).then(() => true);
+  }
+
+  /**
+   * v2034 — Autopilot für einen laufenden Lauf ein- oder ausschalten (Einschalten nur nach einer Bestätigung des Owners, das prüft
+   * der Aufrufer). Offene Rückfragen, die der Autopilot selbst entscheiden darf, sind damit beantwortet.
+   */
+  async autopilotSetzen(id: string, an: boolean): Promise<boolean> {
+    const s = this.staende.get(id);
+    if (!s || s.status === 'fertig' || s.status === 'abgebrochen') return false;
+    s.autopilot = an || undefined;
+    if (an) s.grenzen.maxFixVersuche = Math.max(s.grenzen.maxFixVersuche, AUTOPILOT_FIX_VERSUCHE);
+    if (an && testflightZiel(s.ziel)) s.testflight = { ...(s.testflight ?? {}), noetig: true, erlaubt: true };
+    else if (s.testflight) s.testflight.erlaubt = an || undefined;
+    this.sichere(s);
+    this.d.logger.info({ id, an }, 'v2034 Autopilot geändert');
+    await this.d.melde(s, an ? '🧭 Autopilot an: Ich arbeite ohne weitere Rückfragen bis zum Ziel. Bei Kosten, neuen Konten oder Lizenzen, Löschen außerhalb des Projekts und öffentlicher Veröffentlichung frage ich weiterhin.' : '🧭 Autopilot aus: Ich frage wieder wie bisher.').catch(() => undefined);
+    const f = s.frage;
+    if (an && f && (f.ownerAbnahme || (f.art === 'pruefung' && !s.sudoSperre) || (f.art === 'installieren' && !s.sudoSperre) || f.art === 'testflight' || (f.art === 'mutation' && !(f.mutation && this.neueEtappen(f.mutation).some(brauchtOwner))))) {
+      await this.d.kartenZurueckziehen?.(s).catch(() => 0);
+      void this.antwort(id, f.nonce);
+    }
+    return true;
+  }
+
+  /** v2034 — Ordner laufender, freigegebener Autopilot-Läufe eines Geräts: Lese- und Prüfbefehle dort brauchen keine Einzelbestätigung. */
+  autopilotOrdner(geraetId: string): string[] {
+    return [...this.staende.values()].filter(s => s.autopilot && s.nr > 0 && s.geraetId === geraetId && (s.status === 'laeuft' || s.status === 'wartet_owner')).map(s => s.projekt);
   }
 
   /**
@@ -348,9 +430,47 @@ export class SatellitProjekte {
   // ── Ablauf ──────────────────────────────────────────────────
 
   private async naechsteEtappe(s: ProjektStand): Promise<void> {
-    if (s.nr >= s.plan.length) { await this.beende(s, 'fertig'); return; }
+    if (s.nr >= s.plan.length) { await this.amZiel(s); return; }
     s.nr += 1; s.fixVersuch = 0; s.etappeKostenUsd = 0; s.etappeLauf = undefined;
-    await this.starteAuftrag(s, etappenAuftrag({ ziel: s.ziel, plan: s.plan, nr: s.nr, pruefBefehle: s.pruefBefehle, bestehend: s.bestehend, vorgefunden: s.vorgefunden, umgebung: s.umgebung }), `Etappe ${s.nr}: ${s.plan[s.nr - 1]!.slice(0, 60)}`);
+    await this.etappeNeu(s);
+  }
+
+  /** v2034 — Auftrag der aktuellen Etappe (erster Start, Fortsetzen, nach Installation oder Handgriff); Hinweise gehen einmal mit. */
+  private async etappeNeu(s: ProjektStand, zusatz?: string): Promise<void> {
+    this.archivVerwerfen(s);
+    const auftrag = etappenAuftrag({ ziel: s.ziel, plan: s.plan, nr: s.nr, pruefBefehle: s.pruefBefehle, bestehend: s.bestehend, vorgefunden: s.vorgefunden, umgebung: s.umgebung, ...this.autopilotAngaben(s) });
+    s.hinweise = undefined;
+    await this.starteAuftrag(s, auftrag, zusatz ? `Etappe ${s.nr}: ${zusatz}` : `Etappe ${s.nr}: ${s.plan[s.nr - 1]!.slice(0, 60)}`);
+  }
+
+  /** Nach neuer Arbeit am Code gilt ein früher gemeldetes Archiv nicht mehr (sonst ginge der Stand vor dem Fix zu Apple). */
+  private archivVerwerfen(s: ProjektStand): void {
+    if (s.testflight?.archiv) { s.testflight.archiv = undefined; s.testflight.phase = undefined; s.testflight.stand = undefined; }
+  }
+
+  private autopilotAngaben(s: ProjektStand): { autopilot?: { testflight?: boolean; hinweise?: string[] } } {
+    return s.autopilot ? { autopilot: { ...(s.testflight?.noetig ? { testflight: true } : {}), ...(s.hinweise?.length ? { hinweise: s.hinweise } : {}) } } : {};
+  }
+
+  /**
+   * v2034 — Plan abgearbeitet. Gehört ein Build in TestFlight zum Ziel, ist der Lauf erst fertig, wenn Apple ihn verarbeitet hat
+   * (Realfall 25.12.: „5/5 fertig“, bei Apple war nichts). Fehlt er, folgt einmal eine eigene Etappe, danach ehrlich angehalten.
+   */
+  private async amZiel(s: ProjektStand): Promise<void> {
+    const tf = s.testflight;
+    // ohne Autopilot kennt Claude Code den festen Weg nicht: Ende wie bisher
+    if (s.autopilot && tf?.noetig && tf.stand !== 'VALID') {
+      if (!tf.etappeErgaenzt) {
+        tf.etappeErgaenzt = true;
+        s.plan = [...s.plan, TESTFLIGHT_ETAPPE];
+        await this.d.melde(s, '🧭 Alle geplanten Etappen sind durch, aber in TestFlight ist noch kein Build. Ich hänge eine Etappe dafür an.').catch(() => undefined);
+        await this.naechsteEtappe(s);
+        return;
+      }
+      await this.beende(s, 'angehalten', 'Ziel nicht erreicht: kein verarbeiteter Build in TestFlight');
+      return;
+    }
+    await this.beende(s, 'fertig');
   }
 
   private async starteAuftrag(s: ProjektStand, auftrag: string, titel: string): Promise<void> {
@@ -365,11 +485,11 @@ export class SatellitProjekte {
     const vor: { hinweise?: string; meldung?: string } | undefined = await this.d.vorEtappe?.(s).catch((err: Error) => ({ meldung: `⚠️ Merge Request: ${err.message}` }));
     if (vor?.hinweise) auftrag = `${auftrag}${vor.hinweise}`;
     if (vor?.meldung) await this.d.melde(s, vor.meldung).catch(() => undefined);
-    const r = await this.d.aktion(s.geraetId, 'auftrag_starten', { projekt: s.projekt, auftrag, titel, ...(rest !== undefined ? { max_kosten_usd: rest } : {}), ...(s.gitUebernehmen ? { git_uebernehmen: true } : {}), ...(s.sudoSperre ? { sudo_sperre: true } : {}), protokoll }, 150_000);
+    const r = await this.d.aktion(s.geraetId, 'auftrag_starten', { projekt: s.projekt, auftrag, titel, ...(rest !== undefined ? { max_kosten_usd: rest } : {}), ...(s.gitUebernehmen ? { git_uebernehmen: true } : {}), ...(s.sudoSperre ? { sudo_sperre: true } : {}), ...(s.autopilot ? { autopilot: true } : {}), protokoll }, 150_000);
     const id = (r.data as { id?: string } | undefined)?.id;
     // v1415 — Realfall 13.10. 01:11: Etappe 2 sollte genau starten, als der Satellit für ein Update kurz weg war → Projekt angehalten.
     // Ein nicht verbundenes Gerät hält das Projekt nicht an: die Etappe startet, sobald es wieder da ist (höchstens 24 h).
-    if (!r.success && /nicht verbunden|antwortete nicht/i.test(r.error ?? '')) {
+    if (!r.success && (GERAET_WEG.test(r.error ?? '') || /antwortete nicht/i.test(r.error ?? ''))) {
       const erstes = !s.wartetAufGeraet;
       s.wartetAufGeraet = { auftrag, titel, seit: s.wartetAufGeraet?.seit ?? this.jetzt() };
       this.sichere(s);
@@ -405,6 +525,8 @@ export class SatellitProjekte {
     const alt = s.etappeLauf;
     const dateien = [...new Set([...(alt?.dateien ?? []), ...(e.dateien ?? [])])].slice(0, 200);
     s.etappeLauf = { text: (e.text ?? '').slice(-8000) || alt?.text || '', dateien, dateienAnzahl: Math.max(dateien.length, (alt?.dateienAnzahl ?? 0) + (e.dateienAnzahl ?? 0) - (e.dateien?.filter(d => alt?.dateien.includes(d)).length ?? 0)), dauerS: (alt?.dauerS ?? 0) + (e.dauerS ?? 0) };
+    const archiv = testflightArchiv(e.text ?? ''); // v2034
+    if (archiv) s.testflight = { ...(s.testflight ?? {}), archiv, phase: undefined, stand: undefined, versuche: 0 };
     this.sichere(s);
     const etappe = s.plan[s.nr - 1]!;
     if (e.status === 'abgebrochen') { await this.beende(s, 'abgebrochen', 'Auftrag am Gerät abgebrochen'); return; }
@@ -424,11 +546,15 @@ export class SatellitProjekte {
 
     if (!s.pruefBefehle.length) {
       // v1410 R3c — auch ohne Abnahme: meldet Claude Code ein fehlendes Werkzeug, zuerst nach der Installation fragen
-      const fehltOhne = fehlendeWerkzeuge(e.text ?? '', '').filter(w => !(s.installiertGefragt ?? []).includes(w));
-      if (fehltOhne.length) { await this.frageInstallation(s, fehltOhne[0]!, etappe); return; }
+      if (await this.fehlendesBehandeln(s, etappe, e.text ?? '', '')) return;
+      // v2034 — Autopilot: ein gescheiterter Auftrag wird repariert, nicht zur Frage „weitermachen?“
+      if (s.autopilot && e.status !== 'fertig') { await this.nachRot(s, etappe, `Der Auftrag endete mit einem Fehler: ${(e.fehler ?? e.text ?? 'ohne Angabe').slice(-3000)}`); return; }
       // v1485 F2 — Prüfbefehle aus dem Projekt vorschlagen (einmal je Lauf, nur nach einer fertigen Etappe)
       if (e.status === 'fertig' && !s.pruefVorschlagAus && this.d.pruefVorschlag) {
         const v = await this.d.pruefVorschlag(s).catch(() => undefined);
+        // v2034 — Autopilot übernimmt sie selbst (steht auf der Startkarte). Bei gesperrtem sudo fragt er: das Skript stammt aus dem Lauf und
+        // liefe außerhalb der Sperren von Claude Code
+        if (v?.befehle.length && s.autopilot && !s.sudoSperre) { await this.uebernimmPruefbefehle(s, v.befehle); return; }
         if (v?.befehle.length) { await this.frageVorschlag(s, etappe, v); return; }
       }
       await this.ohnePruefbefehle(s, etappe, e.status === 'fertig');
@@ -445,6 +571,13 @@ export class SatellitProjekte {
     if (fertig) { const dz = await this.d.devNachEtappe?.(s).catch((err: Error) => `⚠️ dev: ${err.message}`); if (dz) await this.d.melde(s, dz).catch(() => undefined); }
     // v1484 F1 — Realfall 16.10. (Heizölpreis): ohne Prüfbefehle wurde nie gepusht, die Commits blieben lokal. Das Ja zu einer
     // fertigen Etappe ist jetzt die Abnahme durch den Owner (Push/MR wie bei einer geprüften Etappe); die Frage sagt das.
+    // v2034 — Autopilot: die Startkarte ist die Abnahme (bleibt als ungeprüft vermerkt), Push wie sonst
+    if (fertig && s.autopilot) {
+      const nach = await this.d.nachAbnahme?.(s, { ohneDev: true }).catch((err: Error) => `⚠️ Nach der Abnahme: ${err.message}`);
+      await this.d.melde(s, `☑️ Etappe ${s.nr}/${s.plan.length} „${etappe.slice(0, 120)}" fertig (Autopilot, noch ohne Prüfbefehle) · ${s.etappeKostenUsd.toFixed(2)} USD, gesamt ${s.kostenUsd.toFixed(2)} USD.${nach ? `\n${nach}` : ''}`);
+      await this.umplanen(s, true, 'Etappe fertig, keine Prüfbefehle eingerichtet');
+      return;
+    }
     if (fertig) {
       const letzte = s.nr >= s.plan.length;
       await this.stelleFrage(s, 'weiter', `Etappe ${s.nr}/${s.plan.length} „${etappe.slice(0, 120)}" fertig (ungeprüft: keine Prüfbefehle, ${s.etappeKostenUsd.toFixed(2)} USD).\nJa = du nimmst sie ab: wie bei einer geprüften Etappe wird gepusht bzw. der Merge Request nachgeführt (wenn ein Repo eingerichtet ist), ${letzte ? 'dann ist das Projekt fertig' : 'dann folgt die nächste Etappe'}. Nein = das Projekt hält an.\n${letzte ? 'Abnehmen und abschließen?' : 'Abnehmen und weitermachen?'}`, undefined, undefined, { ownerAbnahme: true });
@@ -454,8 +587,13 @@ export class SatellitProjekte {
   }
 
   /** Abnahme mit den Prüfbefehlen am Gerät: grün → abgenommen (Push/MR), rot → Installation oder Fix-Versuch. */
-  private async pruefeEtappe(s: ProjektStand, etappe: string, text: string): Promise<void> {
-    const p = await this.d.aktion(s.geraetId, 'pruefen_befehl', { pruefungen: s.pruefBefehle.map(b => ({ art: 'befehl', ziel: b, cwd: s.projekt, timeoutS: 600 })) }, PRUEF_TIMEOUT_MS);
+  private async pruefeEtappe(s: ProjektStand, etappe: string, text: string, seit?: number): Promise<void> {
+    s.schritt = { art: 'pruefen', seit: seit ?? this.jetzt() }; this.sichere(s); this.imSchritt.add(s.id);
+    try {
+    const p = await this.d.aktion(s.geraetId, 'pruefen_befehl', { pruefungen: s.pruefBefehle.map(b => ({ art: 'befehl', ziel: b, cwd: s.projekt, timeoutS: 600 })) }, PRUEF_TIMEOUT_MS).catch((err: Error): AktionsErgebnis => ({ success: false, error: err.message }));
+    if (s.status !== 'laeuft') { s.schritt = undefined; this.sichere(s); return; } // inzwischen gestoppt
+    if (!p.success && GERAET_WEG.test(p.error ?? '')) { this.d.logger.info({ id: s.id, etappe: s.nr }, 'v2034 Abnahme wartet auf das Gerät'); return; } // kein rotes Ergebnis
+    s.schritt = undefined;
     const ok = p.success && (p.data as { ok?: boolean } | undefined)?.ok === true;
     const protokoll = p.display ?? p.error ?? 'keine Ausgabe';
     if (ok) {
@@ -467,17 +605,19 @@ export class SatellitProjekte {
       return;
     }
     // v1410 R3c — fehlt ein Werkzeug, statt Fix-Versuch fragen, ob installiert werden soll (einmal je Werkzeug)
-    const fehlt = fehlendeWerkzeuge(text, protokoll).filter(w => !(s.installiertGefragt ?? []).includes(w));
-    if (fehlt.length) { s.letztesProtokoll = protokoll; await this.frageInstallation(s, fehlt[0]!, etappe); return; }
+    s.letztesProtokoll = protokoll;
+    if (await this.fehlendesBehandeln(s, etappe, text, protokoll)) return;
     await this.nachRot(s, etappe, protokoll);
+    } finally { this.imSchritt.delete(s.id); }
   }
 
   /** Abnahme rot: Fix-Versuch oder (nach maxFixVersuche) Rückfrage. */
   private async nachRot(s: ProjektStand, etappe: string, protokoll: string): Promise<void> {
+    this.archivVerwerfen(s); // v2034
     if (s.fixVersuch < s.grenzen.maxFixVersuche) {
       s.fixVersuch += 1;
       await this.d.melde(s, `🔧 Etappe ${s.nr}: Abnahme rot — Fix-Versuch ${s.fixVersuch}/${s.grenzen.maxFixVersuche}.`);
-      await this.starteAuftrag(s, fixAuftrag({ ziel: s.ziel, nr: s.nr, etappe, versuch: s.fixVersuch, pruefprotokoll: protokoll, vorgefunden: s.vorgefunden }), `Etappe ${s.nr}: Fix ${s.fixVersuch}`);
+      await this.starteAuftrag(s, fixAuftrag({ ziel: s.ziel, nr: s.nr, etappe, versuch: s.fixVersuch, pruefprotokoll: protokoll, vorgefunden: s.vorgefunden, umgebung: s.umgebung, ohnePruefung: !s.pruefBefehle.length, ...this.autopilotAngaben(s) }), `Etappe ${s.nr}: Fix ${s.fixVersuch}`);
       return;
     }
     await this.vermerke(s, { ok: false, geprueft: true, protokoll });
@@ -564,8 +704,9 @@ export class SatellitProjekte {
   }
 
   private async umplanen(s: ProjektStand, buildOk: boolean, protokoll: string): Promise<void> {
+    if (await this.testflightSchritt(s)) return; // v2034 — ein gemeldetes Archiv geht zuerst zu Apple
     const rest = s.plan.slice(s.nr);
-    if (!rest.length) { await this.beende(s, 'fertig'); return; }
+    if (!rest.length) { await this.amZiel(s); return; }
     let m: Mutation = { kind: 'proceed' };
     try {
       m = await this.d.bewerten({
@@ -579,6 +720,17 @@ export class SatellitProjekte {
       s.plan = [...s.plan.slice(0, s.nr), ...this.d.anwenden(rest, s.nr, m)];
       this.d.logger.info({ id: s.id, art: m.kind, etappen: s.plan.length }, 'v1387 Plan verkürzt');
       await this.d.melde(s, `Plan verkürzt (${m.kind}): ${String(m.reasoning ?? '').slice(0, 200)} — jetzt ${s.plan.length} Etappen.`);
+      await this.naechsteEtappe(s);
+      return;
+    }
+    // v2034 — Autopilot: Planänderungen innerhalb des Ziels selbst übernehmen, begrenzt in Zahl und Länge; was beim Owner bleibt, wird gefragt
+    if (s.autopilot && !this.neueEtappen(m).some(brauchtOwner)) {
+      const neu = [...s.plan.slice(0, s.nr), ...this.d.anwenden(rest, s.nr, m)];
+      if ((s.planAenderungen ?? 0) < AUTOPILOT_MAX_PLANAENDERUNGEN && neu.length <= AUTOPILOT_MAX_ETAPPEN) {
+        s.plan = neu; s.planAenderungen = (s.planAenderungen ?? 0) + 1;
+        this.d.logger.info({ id: s.id, art: m.kind, etappen: s.plan.length }, 'v2034 Planänderung im Autopilot übernommen');
+        await this.d.melde(s, `🧭 ${mutationText(m, rest).replace('Planänderung vorgeschlagen', 'Plan angepasst')}\nJetzt ${s.plan.length} Etappen.`);
+      } else this.d.logger.info({ id: s.id, art: m.kind }, 'v2034 Planänderung nicht übernommen (Grenze), Plan bleibt');
       await this.naechsteEtappe(s);
       return;
     }
@@ -601,9 +753,10 @@ export class SatellitProjekte {
     return this.seriell(id, async () => {
       s.status = 'laeuft'; s.grund = undefined;
       if (s.nr === 0) { await this.naechsteEtappe(s); return; }
+      if (s.testflight?.archiv && s.testflight.phase) { s.testflight.versuche = 0; await this.d.melde(s, '▶ Fortgesetzt mit dem Upload zu TestFlight.'); await this.testflightHochladen(s); return; } // v2034
       s.fixVersuch = 0;
       await this.d.melde(s, `▶ Fortgesetzt mit Etappe ${s.nr}/${s.plan.length}.`);
-      await this.starteAuftrag(s, etappenAuftrag({ ziel: s.ziel, plan: s.plan, nr: s.nr, pruefBefehle: s.pruefBefehle, bestehend: s.bestehend, vorgefunden: s.vorgefunden, umgebung: s.umgebung }), `Etappe ${s.nr}: ${s.plan[s.nr - 1]!.slice(0, 60)}`);
+      await this.etappeNeu(s);
     }).then(() => ({ ok: true }));
   }
 
@@ -624,30 +777,198 @@ export class SatellitProjekte {
     }).then(() => true);
   }
 
-  /** v1410 R3c — Rückfrage „Werkzeug installieren?" (Owner 13.10.: jede Installation einzeln bestätigt). */
+  private neueEtappen(m: Mutation): string[] { return m.newPhases ?? (m.newPhase ? [m.newPhase] : []); }
+
+  /**
+   * v2034 — „FEHLT: …“ und „OWNER: …“ nach einem Auftrag. Pakete: im Autopilot selbst installieren, sonst fragen. Anmeldungen und
+   * Lizenzen sind nie ein Paket (Realfall 25.12.: „brew install unity-lizenz“), sondern eine gesammelte Bitte an den Owner.
+   * Liefert true, wenn der Ablauf hier weitergeht (Frage gestellt oder Etappe neu gestartet).
+   */
+  private async fehlendesBehandeln(s: ProjektStand, etappe: string, text: string, protokoll: string): Promise<boolean> {
+    const bekannt = s.installiertGefragt ?? [];
+    const gemeldet = fehlendeWerkzeuge(text, '', 8);
+    // im Autopilot zählen Namen aus der Prüfausgabe nur, wenn sie ein festes Paket haben („page: not found“ ist kein Werkzeug)
+    const fehlt = (s.autopilot ? [...new Set([...gemeldet, ...fehlendeWerkzeuge('', protokoll, 8).filter(bekanntesWerkzeug)])] : fehlendeWerkzeuge(text, protokoll)).filter(w => !bekannt.includes(w));
+    const einordnung = fehlt.map(w => ({ w, e: werkzeugEinordnen(w, s.umgebung) }));
+    // meldet der Lauf dasselbe noch einmal, kommt er ohne es nicht weiter: wieder an den Owner, nie still als fertig werten
+    const nochmal = s.autopilot ? gemeldet.filter(w => bekannt.includes(w)).map(w => { const e = werkzeugEinordnen(w, s.umgebung); return e.art === 'owner' ? e.text : `${w} installieren (automatisch ging es nicht)`; }) : [];
+    const vomOwner = [...new Set([...ownerSchritte(text), ...einordnung.flatMap(x => x.e.art === 'owner' ? [x.e.text] : []), ...nochmal])].filter(t => s.autopilot || !(s.ownerGefragt ?? []).includes(t)).slice(0, 8);
+    const pakete = einordnung.filter(x => x.e.art === 'paket');
+    const merke = (l: string[]) => { s.installiertGefragt = [...(s.installiertGefragt ?? []), ...l]; };
+    const ohnePaket = einordnung.filter(x => x.e.art !== 'paket').map(x => x.w);
+    if (!s.autopilot) {
+      if (pakete.length) { await this.frageInstallation(s, pakete[0]!.w, etappe); return true; }
+      merke(ohnePaket);
+      if (!vomOwner.length) return false;
+      await this.frageOwner(s, vomOwner);
+      return true;
+    }
+    if (!fehlt.length && !vomOwner.length) return false;
+    // sudo gesperrt: apt (läuft mit sudo) nicht ohne Rückfrage
+    const mitSudo = s.sudoSperre ? pakete.find(x => x.e.art === 'paket' && x.e.quelle === 'apt') : undefined;
+    if (mitSudo) { await this.frageInstallation(s, mitSudo.w, etappe); return true; }
+    const hinweise: string[] = [];
+    for (const { w, e } of pakete) {
+      if (e.art !== 'paket') continue;
+      const zuViel = (s.installiertGefragt ?? []).length >= AUTOPILOT_MAX_INSTALLATIONEN;
+      const h = zuViel ? `${w} wurde nicht installiert (Grenze von ${AUTOPILOT_MAX_INSTALLATIONEN} Werkzeugen je Lauf). ${OHNE_WERKZEUG}` : await this.installiere(s, { werkzeug: w, quelle: e.quelle, paket: e.paket });
+      if (s.status !== 'laeuft') return true; // inzwischen gestoppt
+      if (h === undefined) { s.hinweise = [...(s.hinweise ?? []), ...hinweise]; this.sichere(s); return true; } // Gerät weg: nachholen() setzt fort
+      merke([w]);
+      hinweise.push(h);
+    }
+    for (const x of einordnung) if (x.e.art === 'unbekannt') hinweise.push(`Für „${x.w}“ kennt Alfred auf ${s.geraet} kein Paket. ${OHNE_WERKZEUG}`);
+    merke(ohnePaket);
+    s.hinweise = [...(s.hinweise ?? []), ...hinweise];
+    if (vomOwner.length) { await this.frageOwner(s, vomOwner); return true; }
+    await this.etappeNeu(s, 'nach Installation');
+    return true;
+  }
+
+  /** v2034 — eine gesammelte Bitte um Handgriffe, die nur der Owner machen kann. */
+  private async frageOwner(s: ProjektStand, schritte: string[]): Promise<void> {
+    s.ownerGefragt = [...(s.ownerGefragt ?? []), ...schritte];
+    this.d.logger.info({ id: s.id, etappe: s.nr, anzahl: schritte.length }, 'v2034 Handgriffe des Owners');
+    await this.stelleFrage(s, 'owner', `🙋 Etappe ${s.nr}/${s.plan.length} braucht etwas, das nur du auf ${s.geraet} erledigen kannst (Angabe aus dem Lauf):\n${schritte.map(t => `• ${t}`).join('\n')}\nJa = erledigt, ich mache weiter. Nein = der Lauf hält an und lässt sich später fortsetzen.`);
+  }
+
+  // ── v2034 TestFlight ────────────────────────────────────────
+
+  /** Gemeldetes Archiv: hochladen (freigegeben) oder einmal fragen. true = der Ablauf geht dort weiter. */
+  private async testflightSchritt(s: ProjektStand): Promise<boolean> {
+    const tf = s.testflight;
+    if (!tf?.archiv) return false;
+    if (tf.erlaubt) { await this.testflightHochladen(s); return true; }
+    await this.stelleFrage(s, 'testflight', `⬆️ Das iOS-Archiv ${tf.archiv} ist fertig. Mit dem Apple-API-Schlüssel von ${s.geraet} signieren und zu TestFlight hochladen?\nJa = hochladen (keine Einreichung zur App-Store-Prüfung). Nein = der Lauf hält an.`);
+    return true;
+  }
+
+  /** Upload anstoßen; das Warten (bis 45 min) läuft außerhalb der Schrittkette, damit „Stopp“ sofort wirkt. */
+  private async testflightHochladen(s: ProjektStand): Promise<void> {
+    const tf = s.testflight!;
+    if (this.imUpload.has(s.id)) return;
+    tf.phase = 'hochladen'; tf.seit = this.jetzt(); tf.versuche = (tf.versuche ?? 0) + 1; tf.stand = undefined;
+    this.sichere(s);
+    this.d.logger.info({ id: s.id, archiv: tf.archiv, versuch: tf.versuche }, 'v2034 Upload zu TestFlight gestartet');
+    await this.d.melde(s, `⬆️ Signiere ${tf.archiv} und lade es zu TestFlight hoch …`).catch(() => undefined);
+    await this.d.vorgang?.stand?.(s, 'Upload zu TestFlight läuft', false).catch(() => undefined);
+    const archiv = tf.archiv;
+    this.imUpload.add(s.id);
+    void this.d.aktion(s.geraetId, 'testflight_hochladen', { projekt: s.projekt, archiv }, 45 * 60_000)
+      .catch((err: Error): AktionsErgebnis => ({ success: false, error: err.message }))
+      .then(r => { this.imUpload.delete(s.id); return this.seriell(s.id, () => this.nachUpload(s, archiv!, r)); });
+  }
+
+  private async nachUpload(s: ProjektStand, archiv: string, r: AktionsErgebnis): Promise<void> {
+    const tf = s.testflight;
+    if (s.status !== 'laeuft' || tf?.phase !== 'hochladen' || tf.archiv !== archiv) return;
+    const d = r.data as { info?: { version?: string; build?: string }; stand?: string; owner?: string; wiederholen?: boolean } | undefined;
+    if (d?.info?.build) tf.build = `${d.info.version ?? '?'} (${d.info.build})`;
+    tf.wiederholen = d?.wiederholen || undefined;
+    if (r.success) { await this.testflightBewerten(s, d?.stand ?? 'PROCESSING', true); return; }
+    const fehler = String(r.error ?? 'unbekannt');
+    this.d.logger.warn({ id: s.id, fehler: fehler.slice(0, 500) }, 'v2034 Upload zu TestFlight fehlgeschlagen');
+    if (d?.owner) { this.sichere(s); await this.frageOwner(s, [d.owner]); return; } // Phase bleibt „hochladen“: nach dem Ja geht es dort weiter
+    if (d?.wiederholen || GERAET_WEG.test(fehler) || /antwortete nicht/i.test(fehler)) { this.sichere(s); return; } // Netz oder Gerät weg: Archiv bleibt, der 10-min-Job fragt nach
+    if (/unbekannte? Aktion|Aktion unbekannt|kein App-Store-Connect-API-Schlüssel/i.test(fehler)) { await this.beende(s, 'angehalten', `Hochladen zu TestFlight geht auf ${s.geraet} nicht: Apple-API-Schlüssel fehlt (~/.config/alfred/asc.env) oder der Satellit ist zu alt`); return; }
+    await this.testflightRot(s, fehler);
+  }
+
+  private async testflightNachfragen(s: ProjektStand): Promise<void> {
+    const tf = s.testflight;
+    if (s.status !== 'laeuft' || !tf?.archiv || !tf.phase || tf.phase === 'fertig' || this.imUpload.has(s.id)) return;
+    const r = await this.d.aktion(s.geraetId, 'testflight_stand', { projekt: s.projekt, archiv: tf.archiv }, 60_000).catch((err: Error): AktionsErgebnis => ({ success: false, error: err.message }));
+    if (!r.success) {
+      this.d.logger.info({ id: s.id, fehler: r.error }, 'v2034 Stand bei Apple nicht abfragbar');
+      if (this.jetzt() - (tf.seit ?? this.jetzt()) > 24 * 3_600_000) await this.beende(s, 'angehalten', 'Stand des Builds bei Apple seit 24 h nicht abfragbar');
+      return;
+    }
+    const d = r.data as { info?: { version?: string; build?: string }; stand?: string } | undefined;
+    if (d?.info?.build) tf.build = `${d.info.version ?? '?'} (${d.info.build})`;
+    await this.testflightBewerten(s, d?.stand ?? 'fehlt', false);
+  }
+
+  private async testflightBewerten(s: ProjektStand, stand: string, neu: boolean): Promise<void> {
+    const tf = s.testflight!;
+    const alter = this.jetzt() - (tf.seit ?? this.jetzt());
+    tf.stand = stand;
+    if (stand === 'VALID') {
+      tf.phase = 'fertig'; tf.archiv = undefined; tf.ausEtappe = s.nr;
+      this.sichere(s);
+      this.d.logger.info({ id: s.id, build: tf.build }, 'v2034 Build in TestFlight');
+      await this.d.melde(s, `✅ Build ${tf.build ?? ''} ist bei Apple verarbeitet und in TestFlight.`);
+      await this.d.vorgang?.schritt(s, `Build ${tf.build ?? ''} in TestFlight`).catch(() => undefined);
+      await this.umplanen(s, true, `Build ${tf.build ?? ''} ist in TestFlight verarbeitet`);
+      return;
+    }
+    if (stand === 'INVALID' || stand === 'FAILED') { await this.testflightRot(s, `Apple hat den Build ${tf.build ?? ''} abgelehnt (${stand}). Der genaue Grund steht nur in der E-Mail von Apple. Prüfe Info.plist, Symbole, Datenschutzangaben (PrivacyInfo.xcprivacy) und Entitlements und erhöhe die Buildnummer.`); return; }
+    if (stand === 'vergeben') { await this.testflightRot(s, `Version und Buildnummer ${tf.build ?? ''} gibt es bei Apple schon aus einem früheren Upload. Erhöhe die Buildnummer und baue das Archiv neu.`); return; }
+    if (stand === 'fehlt' || stand === 'keine_app') {
+      // Upload gerade erst gelaufen oder am Gerät noch unterwegs: Apple listet den Build oft erst nach Minuten
+      if (tf.phase === 'hochladen' && (tf.wiederholen || alter > 50 * 60_000)) {
+        if ((tf.versuche ?? 0) < 3) { await this.testflightHochladen(s); return; }
+        await this.beende(s, 'angehalten', 'Upload zu TestFlight dreimal ohne Ergebnis'); return;
+      }
+      if (tf.phase === 'verarbeitung' && alter > 3 * 3_600_000) { await this.testflightRot(s, 'Der Upload wurde angenommen, der Build erscheint aber seit 3 Stunden nicht bei Apple. Erhöhe die Buildnummer und baue das Archiv neu.'); return; }
+      this.sichere(s);
+      return;
+    }
+    if (tf.phase === 'hochladen') {
+      tf.phase = 'verarbeitung'; tf.seit = this.jetzt();
+      if (neu || stand === 'PROCESSING') await this.d.melde(s, `⬆️ Build ${tf.build ?? ''} ist hochgeladen. Apple verarbeitet ihn; ich frage nach und melde mich.`).catch(() => undefined);
+      await this.d.vorgang?.stand?.(s, 'Apple verarbeitet den Build', false).catch(() => undefined);
+    } else if (alter > 24 * 3_600_000) { await this.beende(s, 'angehalten', 'Apple verarbeitet den Build seit mehr als 24 h'); return; }
+    this.sichere(s);
+  }
+
+  /** Upload oder Verarbeitung gescheitert: Fix-Versuch mit dem Fehlertext (danach muss ein neues Archiv gemeldet werden). */
+  private async testflightRot(s: ProjektStand, fehler: string): Promise<void> {
+    const tf = s.testflight!;
+    tf.archiv = undefined; tf.phase = undefined; tf.stand = undefined;
+    await this.nachRot(s, s.plan[s.nr - 1]!, `TestFlight: ${fehler}`);
+  }
+
+  /** v1410 R3c — Rückfrage „Werkzeug installieren?" (ohne Autopilot jede Installation einzeln, Owner 13.10.). */
   private async frageInstallation(s: ProjektStand, werkzeug: string, etappe: string): Promise<void> {
-    const v = installVorschlag(werkzeug, s.umgebung);
+    const v = installVorschlag(werkzeug, s.umgebung)!;
     s.installiertGefragt = [...(s.installiertGefragt ?? []), werkzeug];
     this.d.logger.info({ id: s.id, etappe: s.nr, werkzeug, ...v }, 'v1410 Installation zur Rückfrage');
     await this.stelleFrage(s, 'installieren', `🧩 Etappe ${s.nr}/${s.plan.length} „${etappe.slice(0, 100)}" braucht „${werkzeug}“, das auf ${s.geraet} fehlt.\nInstallieren mit ${v.quelle}: ${v.paket}?\nJa: installieren und die Etappe neu starten · Nein / „weiter ohne Installation": normaler Fix-Versuch.`, undefined, { werkzeug, ...v });
   }
 
-  /** v1410 R3c — nach dem Ja: installieren (Geräteaktion), Ergebnis melden, Etappe neu starten; Fehlschlag hält das Projekt an. */
-  private async installiereUndWiederhole(s: ProjektStand, i: { werkzeug: string; quelle: string; paket: string }): Promise<void> {
+  /** Installieren und melden; liefert die Hinweiszeile für den nächsten Auftrag. */
+  private async installiere(s: ProjektStand, i: { werkzeug: string; quelle: string; paket: string }): Promise<string | undefined> {
+    s.schritt = { art: 'installieren', seit: this.jetzt() }; this.sichere(s); this.imSchritt.add(s.id);
     await this.d.melde(s, `🧩 Installiere ${i.paket} (${i.quelle}) auf ${s.geraet} …`);
-    const r = await this.d.aktion(s.geraetId, 'installieren', { quelle: i.quelle, paket: i.paket }, 16 * 60_000);
-    if (!r.success) { await this.beende(s, 'angehalten', `Installation von ${i.paket} fehlgeschlagen: ${String(r.error ?? '').slice(0, 300)}`); return; }
-    await this.d.melde(s, `✅ ${i.paket} installiert — Etappe ${s.nr} startet neu.`);
+    const r = await this.d.aktion(s.geraetId, 'installieren', { quelle: i.quelle, paket: i.paket }, 31 * 60_000).catch((err: Error): AktionsErgebnis => ({ success: false, error: err.message })).finally(() => this.imSchritt.delete(s.id));
+    if (s.status === 'laeuft' && !r.success && GERAET_WEG.test(r.error ?? '')) {
+      await this.d.melde(s, `⏳ ${s.geraet} ist gerade nicht verbunden — ich mache weiter, sobald es wieder da ist.`).catch(() => undefined);
+      return undefined;
+    }
+    s.schritt = undefined;
+    const fehler = String(r.error ?? 'unbekannt').slice(0, 300);
+    this.d.logger.info({ id: s.id, werkzeug: i.werkzeug, quelle: i.quelle, paket: i.paket, ok: r.success, ...(r.success ? {} : { fehler }) }, 'v2034 Installation');
+    await this.d.melde(s, r.success ? `✅ ${i.paket} installiert${s.autopilot ? '' : ` — Etappe ${s.nr} startet neu`}.` : `⚠️ ${i.paket} ließ sich nicht installieren: ${fehler}`);
+    return r.success ? `neu installiert: ${i.werkzeug} (${i.quelle}: ${i.paket})` : `Die Installation von ${i.werkzeug} (${i.quelle}: ${i.paket}) scheiterte: ${fehler}. ${OHNE_WERKZEUG}`;
+  }
+
+  /** v1410 R3c — nach dem Ja: installieren, Ergebnis melden, Etappe neu starten. v2034 — ein Fehlschlag beendet den Lauf nicht mehr. */
+  private async installiereUndWiederhole(s: ProjektStand, i: { werkzeug: string; quelle: string; paket: string }): Promise<void> {
     s.status = 'laeuft';
-    await this.starteAuftrag(s, etappenAuftrag({ ziel: s.ziel, plan: s.plan, nr: s.nr, pruefBefehle: s.pruefBefehle, bestehend: s.bestehend, vorgefunden: s.vorgefunden, umgebung: s.umgebung ? `${s.umgebung} · neu installiert: ${i.werkzeug}` : undefined }), `Etappe ${s.nr}: nach Installation`);
+    const hinweis = await this.installiere(s, i);
+    if (s.status !== 'laeuft') return;
+    if (hinweis === undefined) { s.installiertGefragt = (s.installiertGefragt ?? []).filter(w => w !== i.werkzeug); this.sichere(s); return; }
+    if (s.autopilot) { s.hinweise = [...(s.hinweise ?? []), hinweis]; await this.etappeNeu(s, 'nach Installation'); return; }
+    await this.starteAuftrag(s, etappenAuftrag({ ziel: s.ziel, plan: s.plan, nr: s.nr, pruefBefehle: s.pruefBefehle, bestehend: s.bestehend, vorgefunden: s.vorgefunden, umgebung: [s.umgebung, hinweis].filter(Boolean).join(' · ') }), `Etappe ${s.nr}: nach Installation`);
   }
 
   private async beende(s: ProjektStand, status: 'fertig' | 'abgebrochen' | 'angehalten', grund?: string, opt?: { ohneNachruecken?: boolean }): Promise<void> {
-    s.status = status; s.grund = grund; s.auftragId = undefined; s.frage = undefined;
+    s.status = status; s.grund = grund; s.auftragId = undefined; s.frage = undefined; s.schritt = undefined;
     this.sichere(s);
     await this.d.kartenZurueckziehen?.(s).catch(() => 0); // v1512 P3
     const ok = s.erledigt.filter(x => x.ok).length;
-    const text = `${status === 'fertig' ? '🏁 Projekt fertig' : status === 'angehalten' ? '⏸ Projekt angehalten' : '⏹ Projekt abgebrochen'}: „${s.ziel.slice(0, 120)}" auf ${s.geraet}${grund ? ` — ${grund}` : ''}. ${ok}/${s.plan.length} Etappen ok, ${s.kostenUsd.toFixed(2)} USD, ${Math.round((this.jetzt() - s.start) / 60_000)} min. Verzeichnis: ${s.projekt}`;
+    const ungeprueft = s.erledigt.filter(x => x.ok && !x.geprueft).length;
+    const text = `${status === 'fertig' ? '🏁 Projekt fertig' : status === 'angehalten' ? '⏸ Projekt angehalten' : '⏹ Projekt abgebrochen'}: „${s.ziel.slice(0, 120)}" auf ${s.geraet}${grund ? ` — ${grund}` : ''}. ${ok}/${s.plan.length} Etappen ok${s.autopilot && ungeprueft ? ` (${ungeprueft} ohne Prüfbefehle)` : ''}${s.testflight?.stand === 'VALID' ? `, Build ${s.testflight.build ?? ''} in TestFlight${(s.testflight.ausEtappe ?? s.nr) < s.nr ? ` (aus Etappe ${s.testflight.ausEtappe}, spätere Änderungen sind dort noch nicht enthalten)` : ''}` : ''}, ${s.kostenUsd.toFixed(2)} USD, ${Math.round((this.jetzt() - s.start) / 60_000)} min. Verzeichnis: ${s.projekt}`;
     this.d.logger.info({ id: s.id, status, grund, etappenOk: ok, etappen: s.plan.length, kostenUsd: s.kostenUsd }, 'v1387 Satelliten-Projekt beendet');
     await this.d.melde(s, text, 'ende');
     await this.d.vorgang?.abschliessen(s, text).catch(() => undefined);
