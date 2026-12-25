@@ -20212,7 +20212,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
         const t = await akteAus(ref);
         if ('fehler' in t) return { success: false, error: t.fehler };
         await aktenRepo!.setzeSudoSperre(t.o, t.akte.id, an);
-        if (an) projekte.sudoSperren(t.akte.id); // v2036
+        if (an) projekte.sudoSperren(t.akte.id); else projekte.sudoFreigeben(t.akte.id); // v2036/v2038
         return { success: true, display: `${t.akte.name}: sudo in Claude-Code-Aufträgen ${an ? 'gesperrt (gilt ab dem nächsten Auftrag, auch im laufenden Lauf)' : 'erlaubt (gilt ab dem nächsten Lauf)'}.` };
       },
       archivieren: async (ref) => {

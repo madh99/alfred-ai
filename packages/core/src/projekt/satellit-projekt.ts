@@ -55,6 +55,8 @@ export interface ProjektStand {
   umgebung?: string;
   /** v1409 R3b — sudo in den Aufträgen gesperrt (Projekt-Option); die Geräte-Einstellung wirkt am Satelliten selbst */
   sudoSperre?: boolean;
+  /** v2038 — Prüfbefehle hat der Autopilot übernommen, der Owner hat sie nie einzeln bestätigt */
+  pruefAuto?: boolean;
   /** v1453 — beim Start vorgefundene, nicht eingecheckte Änderungen (gehören dem Owner) */
   vorgefunden?: string[];
   /** v1455 — Merge-Request-Modus dieses Laufs: Zweig, Ziel, MR, gelesene Kommentare; `aus` = für diesen Lauf nicht möglich (Grund) */
@@ -149,6 +151,8 @@ export class SatellitProjekte {
   private readonly ketten = new Map<string, Promise<void>>();
   /** v2034 — Läufe, deren Upload dieser Prozess gerade abwartet (nach einem Neustart leer → Nachfrage bei Apple) */
   private readonly imUpload = new Set<string>();
+  /** v2038 — seit dem Start gesperrte Akten: eine Sperre während der Planung gilt auch für den Lauf, der gerade entsteht */
+  private readonly gesperrteAkten = new Set<string>();
   private readonly imSchritt = new Set<string>();
 
   constructor(private readonly d: SatellitProjektDeps) {
@@ -257,12 +261,17 @@ export class SatellitProjekte {
     const roh = await this.d.planen(o.ziel, o.kontext);
     if (!roh.length) throw new Error('Der Planer lieferte keine Etappen');
     const plan = begrenzePlan(roh, g.maxEtappen);
+    const sperre = o.sudoSperre ?? (o.akteId && this.gesperrteAkten.has(o.akteId) ? 'projekt' as const : undefined);
+    // ohne Startkarte hat der Owner geerbte Prüfbefehle nie gesehen; mit Sperre gelten sie dann nicht
+    const autoGeerbt = !!o.ohneRueckfrage && this.letzterImVerzeichnis(o.geraetId, o.projekt)?.pruefAuto === true;
+    const verwerfen = autoGeerbt && !!sperre;
     const s: ProjektStand = {
       id: `sat-${randomUUID().slice(0, 8)}`, geraetId: o.geraetId, geraet: o.geraet, projekt: o.projekt, ziel: o.ziel,
-      pruefBefehle: [...new Set((o.pruefBefehle ?? []).map(b => b.trim()).filter(Boolean))] /* v1390 doppelte (Build = Test) nur einmal */, grenzen: g, herkunft: o.herkunft, ownerId: o.ownerId,
-      ...(o.gitUebernehmen && !o.verzeichnisNeu ? { gitUebernehmen: true } : {}), ...(o.akteId ? { akteId: o.akteId } : {}), ...(o.akteName ? { akteName: o.akteName } : {}), ...(o.umgebung ? { umgebung: o.umgebung } : {}), ...(o.sudoSperre ? { sudoSperre: true } : {}), ...(o.vorgefunden?.length ? { vorgefunden: pfadeSicher(o.vorgefunden) } : {}), ...(o.kontext?.vorherige?.length || o.kontext?.bestand ? { bestehend: true } : {}), grenzenStand: 1394, ...(o.autopilot ? { autopilot: true } : {}), ...(tfNoetig ? { testflight: { noetig: true, ...(tfErlaubt ? { erlaubt: true } : {}) } } : {}), status: 'wartet_owner', plan, nr: 0, erledigt: [], fixVersuch: 0, kostenUsd: 0, etappeKostenUsd: 0, start: this.jetzt(), aktualisiert: this.jetzt(),
+      pruefBefehle: verwerfen ? [] : [...new Set((o.pruefBefehle ?? []).map(b => b.trim()).filter(Boolean))] /* v1390 doppelte (Build = Test) nur einmal */, grenzen: g, herkunft: o.herkunft, ownerId: o.ownerId,
+      ...(o.gitUebernehmen && !o.verzeichnisNeu ? { gitUebernehmen: true } : {}), ...(o.akteId ? { akteId: o.akteId } : {}), ...(o.akteName ? { akteName: o.akteName } : {}), ...(o.umgebung ? { umgebung: o.umgebung } : {}), ...(sperre ? { sudoSperre: true } : {}), ...(autoGeerbt && !verwerfen ? { pruefAuto: true } : {}), ...(o.vorgefunden?.length ? { vorgefunden: pfadeSicher(o.vorgefunden) } : {}), ...(o.kontext?.vorherige?.length || o.kontext?.bestand ? { bestehend: true } : {}), grenzenStand: 1394, ...(o.autopilot ? { autopilot: true } : {}), ...(tfNoetig ? { testflight: { noetig: true, ...(tfErlaubt ? { erlaubt: true } : {}) } } : {}), status: 'wartet_owner', plan, nr: 0, erledigt: [], fixVersuch: 0, kostenUsd: 0, etappeKostenUsd: 0, start: this.jetzt(), aktualisiert: this.jetzt(),
     };
-    const text = planFrage({ geraet: s.geraet, projekt: s.projekt, ziel: s.ziel, plan, pruefBefehle: s.pruefBefehle, g, gekuerzt: roh.length > plan.length, verzeichnisNeu: o.verzeichnisNeu, gitUebernehmen: s.gitUebernehmen, name: s.akteName, nameNeu: o.nameNeu, laeufeBisher: o.kontext?.vorherige?.length, umgebung: o.umgebung, sudoSperre: o.sudoSperre, vorgefunden: s.vorgefunden, ...(o.autopilot ? { autopilot: { ...(tfNoetig ? { testflight: o.autopilot.upload ? 'bereit' as const : 'fehlt' as const } : {}) } } : {}) });
+    if (verwerfen) this.pruefAusAkte(s);
+    const text = planFrage({ geraet: s.geraet, projekt: s.projekt, ziel: s.ziel, plan, pruefBefehle: s.pruefBefehle, g, gekuerzt: roh.length > plan.length, verzeichnisNeu: o.verzeichnisNeu, gitUebernehmen: s.gitUebernehmen, name: s.akteName, nameNeu: o.nameNeu, laeufeBisher: o.kontext?.vorherige?.length, umgebung: o.umgebung, sudoSperre: sperre, vorgefunden: s.vorgefunden, ...(o.autopilot ? { autopilot: { ...(tfNoetig ? { testflight: o.autopilot.upload ? 'bereit' as const : 'fehlt' as const } : {}) } } : {}) });
     const planText = o.hinweis ? `${o.hinweis}\n\n${text}` : text;
     if (o.ohneRueckfrage) {
       // v1512 — Schalter „Folgeaufträge ohne Rückfrage starten“ (Owner 19.10., Standard aus): Plan melden und direkt freigeben
@@ -358,13 +367,27 @@ export class SatellitProjekte {
    * erkennbar, ob daneben die Sperre am Gerät gilt.
    */
   sudoSperren(akteId: string): number {
+    this.gesperrteAkten.add(akteId);
     let n = 0;
     for (const s of this.staende.values()) {
       if (s.akteId !== akteId || s.sudoSperre || s.status === 'fertig' || s.status === 'abgebrochen') continue;
-      s.sudoSperre = true; this.sichere(s); n++;
+      s.sudoSperre = true; n++;
+      // v2038 — ungefragt übernommene Prüfbefehle laufen außerhalb der Sperren von Claude Code: ab jetzt entscheidet der Owner
+      if (s.pruefAuto) {
+        s.pruefBefehle = []; s.pruefAuto = undefined;
+        this.pruefAusAkte(s);
+      }
+      this.sichere(s);
     }
     return n;
   }
+
+  private pruefAusAkte(s: ProjektStand): void {
+    void this.d.pruefBefehleSetzen?.(s, []).catch((err: Error) => this.d.logger.warn({ id: s.id, err: err.message }, 'v2038 Prüfbefehle in der Akte nicht zurückgenommen'));
+  }
+
+  /** v2038 — Sperre aufgehoben: gilt für neue Läufe. */
+  sudoFreigeben(akteId: string): void { this.gesperrteAkten.delete(akteId); }
 
   /** v2034 — Ordner laufender, freigegebener Autopilot-Läufe eines Geräts: Lese- und Prüfbefehle dort brauchen keine Einzelbestätigung (v2035: nicht bei sudo-Sperre, Projektskripte liefen sonst außerhalb der Sperre). */
   autopilotOrdner(geraetId: string): string[] {
@@ -569,7 +592,7 @@ export class SatellitProjekte {
         const v = await this.d.pruefVorschlag(s).catch(() => undefined);
         // v2034 — Autopilot übernimmt sie selbst (steht auf der Startkarte). Bei gesperrtem sudo fragt er: das Skript stammt aus dem Lauf und
         // liefe außerhalb der Sperren von Claude Code
-        if (v?.befehle.length && s.autopilot && !s.sudoSperre) { await this.uebernimmPruefbefehle(s, v.befehle); return; }
+        if (v?.befehle.length && s.autopilot && !s.sudoSperre) { await this.uebernimmPruefbefehle(s, v.befehle, true); return; }
         if (v?.befehle.length) { await this.frageVorschlag(s, etappe, v); return; }
       }
       await this.ohnePruefbefehle(s, etappe, e.status === 'fertig');
@@ -603,6 +626,12 @@ export class SatellitProjekte {
 
   /** Abnahme mit den Prüfbefehlen am Gerät: grün → abgenommen (Push/MR), rot → Installation oder Fix-Versuch. */
   private async pruefeEtappe(s: ProjektStand, etappe: string, text: string, seit?: number): Promise<void> {
+    if (!s.pruefBefehle.length) { // v2038 — inzwischen zurückgenommen: nie mit leerer Liste „grün“
+      s.schritt = undefined;
+      const v = s.pruefVorschlagAus ? undefined : await this.d.pruefVorschlag?.(s).catch(() => undefined);
+      if (v?.befehle.length) await this.frageVorschlag(s, etappe, v); else await this.ohnePruefbefehle(s, etappe, true);
+      return;
+    }
     s.schritt = { art: 'pruefen', seit: seit ?? this.jetzt() }; this.sichere(s); this.imSchritt.add(s.id);
     try {
     const p = await this.d.aktion(s.geraetId, 'pruefen_befehl', { pruefungen: s.pruefBefehle.map(b => ({ art: 'befehl', ziel: b, cwd: s.projekt, timeoutS: 600 })) }, PRUEF_TIMEOUT_MS).catch((err: Error): AktionsErgebnis => ({ success: false, error: err.message }));
@@ -646,8 +675,8 @@ export class SatellitProjekte {
   }
 
   /** v1485 F2 — Ja: Prüfbefehle übernehmen (Lauf + Akte) und die fertige Etappe gleich damit abnehmen. */
-  private async uebernimmPruefbefehle(s: ProjektStand, befehle: string[]): Promise<void> {
-    s.pruefBefehle = [...befehle]; s.status = 'laeuft'; this.sichere(s);
+  private async uebernimmPruefbefehle(s: ProjektStand, befehle: string[], auto = false): Promise<void> {
+    s.pruefBefehle = [...befehle]; s.pruefAuto = auto || undefined; s.status = 'laeuft'; this.sichere(s);
     this.d.logger.info({ id: s.id, etappe: s.nr, befehle }, 'v1485 Prüfbefehle übernommen');
     const fehler = await this.d.pruefBefehleSetzen?.(s, befehle).then(() => undefined, (err: Error) => err.message);
     if (fehler) this.d.logger.warn({ id: s.id, err: fehler }, 'v1485 Prüfbefehle nicht in die Akte geschrieben');
@@ -855,7 +884,7 @@ export class SatellitProjekte {
     const tf = s.testflight;
     if (!tf?.archiv) return false;
     if (tf.erlaubt) { await this.testflightHochladen(s); return true; }
-    await this.stelleFrage(s, 'testflight', `⬆️ Das iOS-Archiv ${tf.archiv} ist fertig. Mit dem Apple-API-Schlüssel von ${s.geraet} signieren und zu TestFlight hochladen?\nJa = hochladen (keine Einreichung zur App-Store-Prüfung). Nein = der Lauf hält an.`);
+    await this.stelleFrage(s, 'testflight', `⬆️ Das iOS-Archiv ${tf.archiv} ist fertig. Mit dem Apple-API-Schlüssel von ${s.geraet} signieren und zu TestFlight hochladen?\nJa = hochladen und die Verschlüsselungsangabe vom vorigen Build der App übernehmen (keine Einreichung zur App-Store-Prüfung). Nein = der Lauf hält an.`);
     return true;
   }
 

@@ -317,6 +317,48 @@ describe('Autopilot: Umfang der Freigabe (v2035)', () => {
     await a.ende(s);
     expect(a.von('auftrag_starten')[1]!.params.sudo_sperre).toBe(true);
   });
+  it('v2038 Sperre während der Planung gilt für den entstehenden Lauf; aufgehoben gilt sie nicht mehr', async () => {
+    const a = aufbau();
+    const o = { geraetId: 'mac', geraet: 'MacBook', projekt: '/Users/x/spiel', ziel: 'Spiel', akteId: 'prj-1', autopilot: { upload: true } } as Parameters<typeof a.p.starte>[0];
+    const start = a.p.starte(o); // plant noch
+    a.p.sudoSperren('prj-1');
+    expect((await start).sudoSperre).toBe(true);
+    a.p.sudoFreigeben('prj-1');
+    expect((await a.p.starte({ ...o, projekt: '/Users/x/spiel2' })).sudoSperre).toBeUndefined();
+  });
+  it('v2038 Sperre nimmt ungefragt übernommene Prüfbefehle zurück: der Owner bestätigt sie', async () => {
+    const a = aufbau({ plan: ['A', 'B', 'C'], pruefVorschlag: async () => ({ befehle: ['bash tools/pruefen.sh'], quelle: 'tools/pruefen.sh' }) });
+    const s = await a.los({ akteId: 'prj-1' });
+    await a.ende(s);
+    expect(a.von('pruefen_befehl')).toHaveLength(1);
+    a.p.sudoSperren('prj-1');
+    await a.ende(s);
+    expect(a.von('pruefen_befehl')).toHaveLength(1);
+    expect(a.fragen.at(-1)!.text).toMatch(/tools\/pruefen\.sh/);
+    await a.p.antwort(s.id, a.fragen.at(-1)!.nonce); await a.ruhe();
+    expect(a.von('pruefen_befehl')).toHaveLength(2);
+  });
+  it('v2038 gesperrter Folgelauf ohne Startkarte erbt keine unbestätigten Prüfbefehle', async () => {
+    const a = aufbau({ plan: ['A'], pruefVorschlag: async () => ({ befehle: ['bash tools/pruefen.sh'], quelle: 'tools/pruefen.sh' }) });
+    const s = await a.los({ akteId: 'prj-1' });
+    await a.ende(s);
+    expect(a.p.hole(s.id)!.status).toBe('fertig');
+    const o = { geraetId: 'mac', geraet: 'MacBook', projekt: '/Users/x/spiel', ziel: 'Weiter', akteId: 'prj-1', pruefBefehle: ['bash tools/pruefen.sh'], autopilot: { upload: true }, ohneRueckfrage: true };
+    const t = await a.p.starte({ ...o, sudoSperre: 'projekt' } as Parameters<typeof a.p.starte>[0]); await a.ruhe();
+    expect(a.p.hole(t.id)!.pruefBefehle).toEqual([]);
+    await a.ende(t);
+    expect(a.von('pruefen_befehl')).toHaveLength(1); // nur der erste, ungesperrte Lauf
+    expect(a.p.hole(t.id)!.status).toBe('wartet_owner');
+  });
+  it('v2038 Sperre, während die Abnahme auf das Gerät wartet: nie mit leerer Prüfung grün', async () => {
+    const a = aufbau({ pruefVorschlag: async () => ({ befehle: ['bash tools/pruefen.sh'], quelle: 'tools/pruefen.sh' }), geraet: k => k === 'pruefen_befehl' ? { success: false, error: 'Gerät nicht verbunden' } : undefined });
+    const s = await a.los({ akteId: 'prj-1' });
+    await a.ende(s);
+    a.p.sudoSperren('prj-1');
+    await a.p.nachholen(); await a.ruhe();
+    expect(a.von('pruefen_befehl')).toHaveLength(1);
+    expect(a.p.hole(s.id)!).toMatchObject({ nr: 1, status: 'wartet_owner' });
+  });
   it('fehlte der Apple-Schlüssel auf der Startkarte, wird vor dem Upload gefragt; das Ja gilt nur für dieses Archiv', async () => {
     const a = aufbau({ plan: ['Spiel'] });
     const s = await a.los({ ziel: 'bis TestFlight', autopilot: { upload: false } });

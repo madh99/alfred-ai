@@ -5,6 +5,12 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — sudo-Sperre ohne Lücken (v2038)
+
+- **Sperre während der Planung:** Sie gilt auch für den Lauf, der gerade geplant wird.
+- **Prüfskripte nach einer Sperre:** Prüfbefehle, die der Autopilot selbst übernommen hat, werden zurückgenommen. Sie laufen erst wieder, wenn der Owner sie bestätigt. Auch ein Folgelauf ohne Startkarte erbt sie dann nicht.
+- **Upload-Frage:** Sie nennt jetzt auch die Übernahme der Verschlüsselungsangabe.
+
 ### Fixed — TestFlight ohne Nachfragen im Browser (v2037)
 
 - **Verschlüsselungsfrage nur noch einmal je App:** Nach dem Upload übernimmt Alfred die Exportangabe vom vorigen Build derselben App. Realfall eRolla 25.12.: Die Frage musste nach jedem Build in App Store Connect beantwortet werden. Übernommen wird nur ein „nein“. Gibt es noch keine Antwort oder war sie „ja“, trägt Alfred nichts ein und sagt es in der Meldung.
