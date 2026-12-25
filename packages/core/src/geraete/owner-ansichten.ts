@@ -6,16 +6,16 @@
  */
 
 import type { KarteOption } from '../vorgaenge/karte.js';
-import { befundSchluesselAus, nieStummschaltbar, regelText, REGEL_VORSCHLAG_AB, STUMM_TAGE, STUMM_STANDARD_TAGE } from '../vorgaenge/regeln.js';
+import { befundSchluesselAus, nieStummschaltbar, regelText, REGEL_VORSCHLAG_AB, STUMM_TAGE, STUMM_STANDARD_TAGE, standardErlaubt } from '../vorgaenge/regeln.js';
 
 /** v1362 — Spec „Entscheiden statt Abhaken" (E1) */
 export type ErgebnisArtZ = 'behoben' | 'entschieden' | 'kein_problem' | 'anders';
 const ERGEBNIS_ARTEN_Z: readonly ErgebnisArtZ[] = ['behoben', 'entschieden', 'kein_problem', 'anders'];
-export interface RegelLike { id: string; quelle: string; gegenstand: string; titel: string; wirkung: 'stumm' | 'immer_fragen'; bis?: string; begruendung?: string; herkunft: 'owner' | 'alfred'; status: string; erstellt: string }
+export interface RegelLike { id: string; quelle: string; gegenstand: string; titel: string; wirkung: 'stumm' | 'immer_fragen' | 'standard_option'; wert?: string; bis?: string; begruendung?: string; herkunft: 'owner' | 'alfred'; status: string; erstellt: string }
 export interface RegelZeile { id: string; text: string; wirkung: string; bis?: string; begruendung?: string; herkunft: string; status: string; abgelaufen: boolean; erstellt: string }
 export interface RegelnDeps {
   liste(): Promise<RegelLike[]>;
-  anlegen(e: { quelle: string; gegenstand: string; titel: string; wirkung: 'stumm' | 'immer_fragen'; bis?: string; begruendung?: string; herkunft: 'owner' | 'alfred'; vorgangId?: string }): Promise<RegelLike>;
+  anlegen(e: { quelle: string; gegenstand: string; titel: string; wirkung: 'stumm' | 'immer_fragen' | 'standard_option'; wert?: string; bis?: string; begruendung?: string; herkunft: 'owner' | 'alfred'; vorgangId?: string }): Promise<RegelLike>;
   vorschlagen(e: { quelle: string; gegenstand: string; titel: string; wirkung: 'stumm' | 'immer_fragen'; bis?: string; begruendung?: string; herkunft: 'owner' | 'alfred'; vorgangId?: string }): Promise<RegelLike | null>;
   setzeStatus(id: string, status: 'aktiv' | 'abgelehnt' | 'widerrufen', bis?: string): Promise<RegelLike | null>;
   hole(id: string): Promise<RegelLike | null>;
@@ -58,6 +58,8 @@ export interface OwnerAnsichtenDeps {
   /** v1480 — vorgeschlagene Aktion eines Vorgangs ausführen (Klick des Owners = Bestätigung) bzw. zurückstellen */
   vorgangAusfuehren?: (userId: string, id: string) => Promise<{ titel: string; erfolg: boolean; text: string } | null>;
   /** v2033 — aktuelle Entscheidungskarte eines offenen Vorgangs (null = keine) */
+  /** v2039 — Gespräch zum Vorgang öffnen (legt den Faden beim ersten Mal an) */
+  vorgangGespraech?: (userId: string, id: string) => Promise<{ titel: string; faden: string } | null>;
   vorgangKarte?: (userId: string, id: string) => Promise<{ optionen: KarteOption[] } | null>;
   vorgangZurueckstellen?: (userId: string, id: string, bis: string | null) => Promise<{ titel: string; zurueckBis?: string } | null>;
   regeln?: RegelnDeps;
@@ -409,20 +411,36 @@ export class OwnerAnsichten {
    * v2033 — gewählte Möglichkeit der Entscheidungskarte ausführen: abschließen (samt Regel) oder zurückstellen. Der Client nennt nur
    * den Text der Option; was sie bewirkt, bestimmt die aktuelle Karte am Server. Aufträge übernimmt der Client in den Chat.
    */
-  async vorgangOption(id: string, body: Record<string, unknown>): Promise<{ titel: string; ergebnis?: string; regel?: string; vorschlag?: string; zurueckBis?: string } | null> {
+  async vorgangOption(id: string, body: Record<string, unknown>): Promise<{ titel: string; ergebnis?: string; regel?: string; vorschlag?: string; zurueckBis?: string; auftrag?: string } | null> {
     if (!this.d.vorgangKarte) throw new Error('Entscheidungskarte nicht verfügbar');
     const text = typeof body.option === 'string' ? body.option : '';
     const karte = await this.d.vorgangKarte(this.d.owner, id);
     if (!karte) return null;
     const o = karte.optionen.find(x => x.text === text);
     if (!o) throw new Error('Diese Möglichkeit gibt es nicht mehr. Bitte neu laden.');
-    this.d.protokoll?.('Möglichkeit gewählt', { id, option: o.text });
-    if (o.art) return this.vorgangAbschliessen(id, {
+    // v2039 (V4) — „künftig selbst so machen“: zuerst prüfen, dann handeln, dann die Regel. Erlaubt ist nur, was der Server kennt.
+    const alsStandard = body.standard === true;
+    const v = alsStandard ? await this.d.vorgangHolen?.(this.d.owner, id) : null;
+    const schluessel = v ? befundSchluesselAus(v.dedupeKey) : null;
+    if (alsStandard && (!v || !schluessel || !this.d.regeln || !standardErlaubt(schluessel, o))) throw new Error('Das darf Alfred hier nicht selbst entscheiden');
+    this.d.protokoll?.('Möglichkeit gewählt', { id, option: o.text, alsStandard });
+    const r = o.art ? await this.vorgangAbschliessen(id, {
       ergebnis: { art: o.art, [o.art === 'behoben' ? 'massnahme' : o.art === 'entschieden' ? 'entscheidung' : 'text']: o.text },
       kuenftig: { art: o.kuenftig ?? 'wie_heute' },
-    });
-    if (o.spaeterStunden) return this.vorgangSpaeter(id, { stunden: o.spaeterStunden });
-    throw new Error('Diese Möglichkeit führt nichts aus');
+    }) : o.spaeterStunden ? await this.vorgangSpaeter(id, { stunden: o.spaeterStunden })
+      : alsStandard && o.auftrag ? { titel: v!.titel, auftrag: o.auftrag } : undefined;
+    if (r === undefined) throw new Error('Diese Möglichkeit führt nichts aus');
+    if (!r || !alsStandard) return r;
+    const rg = await this.d.regeln!.anlegen({ ...schluessel!, titel: v!.titel, wirkung: 'standard_option', wert: o.text, herkunft: 'owner', vorgangId: id, begruendung: 'beim Entscheiden gewählt' });
+    const regel = regelText(rg, this.d.jetzt?.() ?? new Date());
+    this.d.protokoll?.('Regel angelegt', { id: rg.id, regel, befund: `${schluessel!.quelle}/${schluessel!.gegenstand}` });
+    return { ...r, vorschlag: undefined, regel };
+  }
+
+  /** v2039 (V5) — „Nachfragen“ führt in das Gespräch zu genau diesem Vorgang. */
+  async vorgangGespraech(id: string): Promise<{ titel: string; faden: string } | null> {
+    if (!this.d.vorgangGespraech) throw new Error('Gespräch zum Vorgang nicht verfügbar');
+    return this.d.vorgangGespraech(this.d.owner, id);
   }
 
   /** v1480 — „Später“: stunden (3, 24, 72, 168), „morgen“ (08:00 lokal) oder „zurueck“ (wieder aufnehmen). */

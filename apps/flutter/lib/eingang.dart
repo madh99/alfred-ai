@@ -66,12 +66,13 @@ int eingangZahl({required int bestaetigungen, required List<Map<String, dynamic>
     bestaetigungen + vorgangGruppen(vorgaenge, jetzt).fuerDich.length + aufgabenFaellig + hinweiseOffen;
 
 class Eingang extends StatefulWidget {
-  const Eingang({super.key, required this.json, required this.bestaetigungen, required this.aufEntscheiden, required this.aufMeldung, this.aufNachfragen, this.aufGeaendert});
+  const Eingang({super.key, required this.json, required this.bestaetigungen, required this.aufEntscheiden, required this.aufMeldung, this.aufNachfragen, this.aufGespraech, this.aufGeaendert});
   final JsonAbruf json;
   final List<Bestaetigung> bestaetigungen;
   final Future<void> Function(Bestaetigung b, bool ja) aufEntscheiden;
   final void Function(String) aufMeldung;
   final void Function(String text)? aufNachfragen;
+  final GespraechOeffnen? aufGespraech; // 1.96.0
   /// Zähler in Navigation und Seitenleiste neu laden
   final VoidCallback? aufGeaendert;
   @override
@@ -169,7 +170,7 @@ class _EingangState extends State<Eingang> {
         final v = e.roh as Map<String, dynamic>;
         return [
           if ((v['vorschlag'] as Map<String, dynamic>?)?['ausfuehrbar'] == true) FilledButton.tonalIcon(style: dicht, onPressed: () async => _nach(await vorgangAusfuehren(context, v: v, json: widget.json, aufMeldung: widget.aufMeldung)), icon: const Icon(Icons.play_arrow, size: 16), label: const Text('Ausführen…')),
-          OutlinedButton.icon(style: dicht, onPressed: () async => _nach(await zeigeVorgang(context, v: v, schritte: schritte, json: widget.json, aufMeldung: widget.aufMeldung, aufNachfragen: widget.aufNachfragen)), icon: const Icon(Icons.open_in_new, size: 16), label: const Text('Öffnen')),
+          OutlinedButton.icon(style: dicht, onPressed: () async => _nach(await zeigeVorgang(context, v: v, schritte: schritte, json: widget.json, aufMeldung: widget.aufMeldung, aufNachfragen: widget.aufNachfragen, aufGespraech: widget.aufGespraech)), icon: const Icon(Icons.open_in_new, size: 16), label: const Text('Öffnen')),
           PopupMenuButton<String>(tooltip: 'Später: zurückstellen', onSelected: (w) async => _nach(await vorgangSpaeter(e.id, w, json: widget.json, aufMeldung: widget.aufMeldung, titel: e.titel)), itemBuilder: (_) => [for (final x in spaeterWahl.entries) PopupMenuItem(value: x.key, child: Text(x.value))],
               child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.schedule, size: 16, color: t.colorScheme.primary), const SizedBox(width: 4), Text('Später', style: t.textTheme.labelLarge?.copyWith(color: t.colorScheme.primary))]))),
         ];

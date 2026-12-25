@@ -97,6 +97,8 @@ export interface SkillContext {
   unbeaufsichtigt?: boolean;
   /** v1964 — in einer unbeaufsichtigten Runde die einzigen ausführbaren Skills (Pipeline prüft beim Aufruf, deny by default) */
   erlaubteSkills?: string[];
+  /** v2039 — nur Leseaktionen aus dem Lese-Katalog (Pipeline prüft jeden Aufruf, deny by default) */
+  nurLesen?: boolean;
   /** Whether HA cluster mode is active. */
   clusterEnabled?: boolean;
   /** Audio/image attachments from the current message (e.g. voice messages, photos). */

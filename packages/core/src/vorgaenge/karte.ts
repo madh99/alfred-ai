@@ -10,11 +10,11 @@
  *   (`spaeterStunden`) oder ein fertiger Auftrag für den Chat (`auftrag`). Den Auftrag schickt der Owner selbst ab; alles, was
  *   Geräte oder Server verändert, läuft dort weiter über die gewohnte Bestätigung. Optionen ohne Wirkung sind reine Hinweise.
  */
-import { befundSchluesselAus, nieStummschaltbar, vorgangGegenstand, ABWESENHEIT_GEGENSTAND, STUMM_STANDARD_TAGE, type BefundSchluessel } from './regeln.js';
+import { befundSchluesselAus, nieStummschaltbar, standardErlaubt, vorgangGegenstand, ABWESENHEIT_GEGENSTAND, STUMM_STANDARD_TAGE, type BefundSchluessel } from './regeln.js';
 import { quelleZuKategorie } from '../ereignisse/befunde.js';
 import type { Untersuchung } from '../nachforschen/deutung.js';
 
-export interface KarteOption { text: string; art?: 'behoben' | 'entschieden' | 'kein_problem' | 'anders'; kuenftig?: 'stumm'; spaeterStunden?: 24 | 72 | 168; auftrag?: string; folge?: string }
+export interface KarteOption { text: string; art?: 'behoben' | 'entschieden' | 'kein_problem' | 'anders'; kuenftig?: 'stumm'; spaeterStunden?: 24 | 72 | 168; auftrag?: string; /** v2039 — Auftrag liest nur */ lesend?: boolean; /** v2039 — darf Standardreaktion werden */ standard?: boolean; folge?: string }
 export interface Karte { lage: string; frage: string; optionen: KarteOption[]; vorschlag: string; diagnose?: { text: string; sicherheit: 'mittel' | 'hoch'; belege: string[] } }
 export interface KarteBefund { quelle: string; gegenstand: string; titel: string; detail?: string | null; entstanden?: string }
 
@@ -28,7 +28,7 @@ const AUFTRAG = (text: string, auftrag: string): KarteOption => ({ text, auftrag
 /** Titel stammen teils aus fremden Quellen (Gerätenamen, Meldungen): einzeilig, gekürzt und als Zitat in den Auftrag. */
 const zitat = (s: string): string => `„${s.replace(/[\s„“"]+/g, ' ').trim().slice(0, 160)}“`;
 const UNTERSUCHEN = (b: KarteBefund, text = 'Alfred die Ursache untersuchen lassen'): KarteOption =>
-  AUFTRAG(text, `Untersuche bitte die Ursache, nur lesend: ${zitat(b.titel)}. Ändere nichts und sag mir, was du gefunden hast und was du vorschlägst.`);
+  ({ ...AUFTRAG(text, `Untersuche bitte die Ursache, nur lesend: ${zitat(b.titel)}. Ändere nichts und sag mir, was du gefunden hast und was du vorschlägst.`), lesend: true });
 
 /** Was die Wahl bewirkt, in einem Satz; steht vor dem Ausführen in App und Web. */
 export function folgeText(o: KarteOption): string | undefined {
@@ -145,9 +145,10 @@ function vorlage(b: KarteBefund): Vorlage {
 export function karteFuer(b: KarteBefund, u?: Pick<Untersuchung, 'hypothese' | 'sicherheit' | 'belege'>): Karte {
   const v = vorlage(b);
   // Was nie stummgeschaltet werden darf, bekommt auch keine Option dazu
-  const nie = nieStummschaltbar({ quelle: b.quelle, gegenstand: vorgangGegenstand(b.quelle, b.gegenstand) });
+  const s = { quelle: b.quelle, gegenstand: vorgangGegenstand(b.quelle, b.gegenstand) };
+  const nie = nieStummschaltbar(s);
   const optionen = v.optionen.map(o => (nie && o.kuenftig === 'stumm' ? { text: o.text, art: o.art } : o))
-    .map(o => { const folge = folgeText(o); return folge ? { ...o, folge } : o; });
+    .map(o => { const folge = folgeText(o); return { ...o, ...(folge ? { folge } : {}), ...(standardErlaubt(s, o) ? { standard: true } : {}) }; });
   const mitDiagnose = u && u.sicherheit !== 'niedrig' && u.hypothese.trim() && u.belege.length > 0;
   return {
     lage: v.lage ?? b.titel, frage: v.frage, optionen, vorschlag: v.vorschlag,

@@ -56,10 +56,11 @@ Map<String, String> aehnlicheVorgaenge(List<Map<String, dynamic>> offene) {
 }
 
 class VorgaengeAnsicht extends StatefulWidget {
-  const VorgaengeAnsicht({super.key, required this.json, required this.aufMeldung, this.aufNachfragen, this.aufGeaendert});
+  const VorgaengeAnsicht({super.key, required this.json, required this.aufMeldung, this.aufNachfragen, this.aufGespraech, this.aufGeaendert});
   final JsonAbruf json;
   final void Function(String) aufMeldung;
   final void Function(String text)? aufNachfragen;
+  final GespraechOeffnen? aufGespraech; // 1.96.0
   /// Seitenleiste/Kachel neu laden, wenn sich etwas geändert hat
   final VoidCallback? aufGeaendert;
   @override
@@ -129,7 +130,7 @@ class _VorgaengeAnsichtState extends State<VorgaengeAnsicht> {
       margin: const EdgeInsets.only(bottom: 10),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
-        onTap: () async => _nach(await zeigeVorgang(context, v: v, schritte: schritte, json: widget.json, aufMeldung: widget.aufMeldung, aufNachfragen: widget.aufNachfragen)),
+        onTap: () async => _nach(await zeigeVorgang(context, v: v, schritte: schritte, json: widget.json, aufMeldung: widget.aufMeldung, aufNachfragen: widget.aufNachfragen, aufGespraech: widget.aufGespraech)),
         child: Padding(padding: const EdgeInsets.fromLTRB(14, 12, 10, 8), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(child: Text('${v['titel'] ?? ''}', style: t.textTheme.titleSmall?.copyWith(decoration: abgeschlossenListe ? TextDecoration.lineThrough : null))),
@@ -161,7 +162,7 @@ class _VorgaengeAnsichtState extends State<VorgaengeAnsicht> {
           ])),
           if (!abgeschlossenListe) Padding(padding: const EdgeInsets.only(top: 6), child: Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
             if (ausfuehrbar) FilledButton.tonalIcon(style: const ButtonStyle(visualDensity: VisualDensity.compact), onPressed: () async => _nach(await vorgangAusfuehren(context, v: v, json: widget.json, aufMeldung: widget.aufMeldung)), icon: const Icon(Icons.play_arrow, size: 16), label: const Text('Ausführen…')),
-            OutlinedButton.icon(style: const ButtonStyle(visualDensity: VisualDensity.compact), onPressed: () async => _nach(await zeigeVorgang(context, v: v, schritte: schritte, json: widget.json, aufMeldung: widget.aufMeldung, aufNachfragen: widget.aufNachfragen)), icon: const Icon(Icons.task_alt, size: 16), label: Text(karte != null ? 'Entscheiden…' : 'Abschließen…')),
+            OutlinedButton.icon(style: const ButtonStyle(visualDensity: VisualDensity.compact), onPressed: () async => _nach(await zeigeVorgang(context, v: v, schritte: schritte, json: widget.json, aufMeldung: widget.aufMeldung, aufNachfragen: widget.aufNachfragen, aufGespraech: widget.aufGespraech)), icon: const Icon(Icons.task_alt, size: 16), label: Text(karte != null ? 'Entscheiden…' : 'Abschließen…')),
             if (zb != null) TextButton.icon(style: const ButtonStyle(visualDensity: VisualDensity.compact), onPressed: () async => _nach(await vorgangSpaeter('${v['id']}', 'zurueck', json: widget.json, aufMeldung: widget.aufMeldung, titel: '${v['titel'] ?? ''}')), icon: const Icon(Icons.undo, size: 16), label: const Text('Wieder aufnehmen'))
             else PopupMenuButton<String>(
               tooltip: 'Später: zurückstellen',
@@ -169,7 +170,7 @@ class _VorgaengeAnsichtState extends State<VorgaengeAnsicht> {
               itemBuilder: (_) => [for (final e in spaeterWahl.entries) PopupMenuItem(value: e.key, child: Text(e.value))],
               child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.schedule, size: 16, color: t.colorScheme.primary), const SizedBox(width: 4), Text('Später', style: t.textTheme.labelLarge?.copyWith(color: t.colorScheme.primary))])),
             ),
-            if (widget.aufNachfragen != null) TextButton.icon(style: const ButtonStyle(visualDensity: VisualDensity.compact), onPressed: () => widget.aufNachfragen!('Wie steht es um „${v['titel'] ?? ''}“?'), icon: const Icon(Icons.reply_outlined, size: 16), label: const Text('Nachfragen')),
+            if (widget.aufNachfragen != null) TextButton.icon(style: const ButtonStyle(visualDensity: VisualDensity.compact), onPressed: () => vorgangGespraech(v, json: widget.json, aufGespraech: widget.aufGespraech, aufNachfragen: widget.aufNachfragen), icon: const Icon(Icons.reply_outlined, size: 16), label: const Text('Nachfragen')),
           ])),
         ])),
       ),

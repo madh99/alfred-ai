@@ -91,6 +91,38 @@ void main() {
     expect(gesendet.length, 1);
   });
 
+  testWidgets('1.96.0 — „macht Alfred selbst“ nur bei erlaubten Möglichkeiten; Nachfragen öffnet das Gespräch zum Vorgang, sonst den Chat', (t) async {
+    final gesendet = <Map<String, dynamic>>[]; final chat = <String>[]; final faeden = <(String, String?)>[]; var alt = false;
+    final v = {'id': 'v8', 'titel': 'Licht', 'status': 'offen', 'befund': {'quelle': 'licht', 'gegenstand': 'x'},
+      'karte': {'lage': 'L', 'frage': 'F?', 'vorschlag': 'V', 'optionen': [
+        {'text': 'Ja, künftig nicht melden', 'art': 'kein_problem', 'kuenftig': 'stumm', 'folge': 'Schließt.'},
+        {'text': 'Untersuchen lassen', 'auftrag': 'Nur lesend.', 'standard': true, 'folge': 'Übernimmt den Auftrag.'}]}};
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (ctx) => TextButton(onPressed: () => zeigeVorgang(ctx, v: v, schritte: const [], aufMeldung: (_) {}, aufNachfragen: chat.add, aufGespraech: (f, e) => faeden.add((f, e)),
+        json: (pfad, {methode = 'GET', koerper}) async {
+          gesendet.add(koerper!);
+          if (koerper['aktion'] == 'gespraech') { if (alt) throw Exception('HTTP 400'); return {'ok': true, 'faden': 'v-12345678'}; }
+          return {'ok': true, 'regel': 'R', 'auftrag': 'Nur lesend.'};
+        }), child: const Text('auf'))))));
+    Future<void> tippe(Finder f) async { await t.ensureVisible(f); await t.tap(f); await t.pumpAndSettle(); }
+    await tippe(find.text('auf'));
+    await tippe(find.widgetWithText(OutlinedButton, 'Ja, künftig nicht melden'));
+    expect(find.byType(CheckboxListTile), findsNothing);
+    await tippe(find.widgetWithText(OutlinedButton, 'Untersuchen lassen'));
+    expect(t.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value, isFalse);
+    await tippe(find.byType(CheckboxListTile));
+    await tippe(find.text('In den Chat übernehmen'));
+    expect(gesendet, [{'aktion': 'option', 'option': 'Untersuchen lassen', 'standard': true}, {'aktion': 'gespraech'}]);
+    expect(faeden, [('v-12345678', 'Nur lesend.')]);
+    await tippe(find.text('auf'));
+    await tippe(find.text('Nachfragen'));
+    expect(faeden.last, ('v-12345678', null));
+    expect(chat, isEmpty);
+    alt = true;
+    await tippe(find.text('auf'));
+    await tippe(find.text('Nachfragen'));
+    expect(chat.single, contains('Licht'));
+  });
+
   testWidgets('Sicherheitsbefund: „Nicht mehr melden" gesperrt; Vorgang ohne Befund: kein „Und künftig?"', (t) async {
     await oeffne(t, {'id': 'v2', 'titel': 'Rauch Gang', 'status': 'offen', 'befund': {'quelle': 'haus', 'gegenstand': 'haus:rauch:x'}, 'nieStumm': true, 'keinProblemBisher': 5});
     await t.tap(find.text('Kein Problem'));

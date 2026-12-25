@@ -1,3 +1,4 @@
+import { pruefeSchritt } from './nachforschen/rezepte.js'; // v2039
 import fs from 'node:fs';
 import path from 'node:path';
 import { bildBloeckeAusAnhaengen, ohneBilder, zuzustellen, WERKZEUG_BILD_MAX_BYTES } from './interaktion/werkzeug-bilder.js'; // v1268, v1470
@@ -97,7 +98,7 @@ const SECRET_PATTERNS = [
  * Replaces token values with [REDACTED] while preserving the key name
  * so the LLM knows a value EXISTS but cannot see or leak it.
  */
-function redactSecrets(content: string): string {
+export function redactSecrets(content: string): string {
   let result = content;
   // Redact JSON key-value patterns
   result = result.replace(SECRET_PATTERNS[0], '$1[REDACTED]$3');
@@ -393,6 +394,10 @@ export class MessagePipeline {
   /** v1432 — eigene Daten zu einem Geräte-Projekt (Etappenberichte, Commits, frühere Antworten von Claude Code) für den Projektfaden */
   private geraeteProjektWissen?: (projektId: string) => string | undefined;
   setGeraeteProjektWissen(f: (projektId: string) => string | undefined): void { this.geraeteProjektWissen = f; }
+
+  /** v2039 (V5) — Gespräch zu einem Vorgang (Faden `v-<id8>`): Karte, Lage und Schritte als Kontext, dazu passende Werkzeuge */
+  private vorgangKontext?: (id8: string) => Promise<{ text: string; werkzeuge: string[] } | undefined>;
+  setVorgangKontext(f: NonNullable<MessagePipeline['vorgangKontext']>): void { this.vorgangKontext = f; }
 
   /** v1354 — „Alfred arbeitet" an die Geräte des Owners (start/status/ende je Anfrage in einem Owner-Gespräch). */
   private beiArbeit?: (e: ArbeitsEreignis) => void;
@@ -839,6 +844,7 @@ export class MessagePipeline {
       );
       // v1964 — unbeaufsichtigte Runde (Schwachstellen A2): nur vom Code gesetzt, nie aus Nutzereingaben
       if (message.metadata?.unbeaufsichtigt === true) { baseContext.unbeaufsichtigt = true; baseContext.erlaubteSkills = Array.isArray(message.metadata.allowedSkills) ? [...message.metadata.allowedSkills] : []; }
+      if (message.metadata?.nurLesen === true) baseContext.nurLesen = true; // v2039 — Standardreaktion „untersuchen“
       // v667 — masterUserId mutable: bei Project-Chat überschreiben wir es auf den project-owner.
       let masterUserId = resolvedMasterUserId;
       // v1330 — Owner-Gespräche kanalunabhängig: Hauptgespräch/Faden statt Kanal-Chat; `/faden` ohne Modell
@@ -1303,7 +1309,9 @@ export class MessagePipeline {
         ? this.skillRegistry.getAll().map(s => s.metadata)
         : undefined;
       let skillMetas = allSkillMetas;
-      let werkzeugwahl: WerkzeugwahlGrund | 'alle' | 'erlaubt' | 'projekt' | 'projektfaden' = 'alle'; // v1300 — Messgröße im llm_request_prep
+      const vorgangKurz = /^v-([0-9a-f]{8})$/.exec(gespraech?.faden ?? '')?.[1]; // v2039 — nur Owner-Gespräche haben einen Faden
+      const vorgangFaden = vorgangKurz ? await this.vorgangKontext?.(vorgangKurz).catch((err: Error) => { this.logger.warn({ err: err.message, vorgang: vorgangKurz }, 'v2039 Vorgangskontext nicht geladen'); return undefined; }) : undefined;
+      let werkzeugwahl: WerkzeugwahlGrund | 'alle' | 'erlaubt' | 'projekt' | 'projektfaden' | 'vorgangsfaden' = 'alle'; // v1300 — Messgröße im llm_request_prep
       // v683 — Project-Chat (metadata.projectId gesetzt — NUR vom WebUI ProjectChat-
       // Komponente via HTTP-Adapter, NICHT von Telegram/Matrix/Discord/normalem Web-Chat)
       // bekommt eine kuratierte Whitelist statt der Keyword-basierten selectCategories-
@@ -1355,6 +1363,12 @@ export class MessagePipeline {
               skillMetas = [...skillMetas, ...allSkillMetas.filter(s => dazu.has(s.name) && !schon.has(s.name))];
               werkzeugwahl = 'projektfaden';
             }
+          }
+          // v2039 — im Vorgangsfaden sagt „warum?“ allein nichts über das Werkzeug: die zum Vorgang passenden kommen immer dazu
+          if (vorgangFaden) {
+            const schon = new Set(skillMetas.map(s => s.name));
+            skillMetas = [...skillMetas, ...allSkillMetas.filter(s => vorgangFaden.werkzeuge.includes(s.name) && !schon.has(s.name))];
+            werkzeugwahl = 'vorgangsfaden';
           }
         }
       }
@@ -1551,6 +1565,7 @@ export class MessagePipeline {
           this.logger.debug({ err, projectId: projectIdForChat }, 'project-chat: context injection failed (non-critical)');
         }
       }
+      if (vorgangFaden) system += `\n\n${vorgangFaden.text}`; // v2039
       tracePhase('project_chat_context', { hadProject: !!projectIdForChat });
 
       // v687 — Project-Chat: Context-Refs auflösen (Open-Items, Notes, Attachments).
@@ -2708,6 +2723,14 @@ export class MessagePipeline {
       this.logger.warn({ tool: toolCall.name }, 'v1964 Werkzeug in unbeaufsichtigter Runde gesperrt');
       return { content: `Error: ${toolCall.name} ist in der automatischen Planungsrunde nicht erlaubt`, isError: true };
     }
+    // v2039 — Nur-Lese-Runde: auch ein erlaubter Skill darf nur Aktionen aus dem Lese-Katalog (Home Assistant kann sonst schalten)
+    if (context.nurLesen === true) {
+      const verboten = leseSperre(toolCall.name, toolCall.input);
+      if (verboten) {
+        this.logger.warn({ tool: toolCall.name, grund: verboten }, 'v2039 Aufruf in der Nur-Lese-Runde gesperrt');
+        return { content: `Error: hier ist nur Lesen erlaubt — ${verboten}`, isError: true };
+      }
+    }
     const skill = this.skillRegistry?.get(toolCall.name);
     if (!skill) {
       this.logger.warn({ tool: toolCall.name }, 'Unknown skill requested');
@@ -3453,6 +3476,12 @@ export class MessagePipeline {
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
+}
+
+/** v2039 — Grund, warum ein Aufruf in der Nur-Lese-Runde gesperrt ist, sonst null; unbekannte Skills und Aktionen sind gesperrt */
+export function leseSperre(werkzeug: string, eingabe: unknown): string | null {
+  const p = (eingabe && typeof eingabe === 'object' ? eingabe : {}) as Record<string, unknown>;
+  return pruefeSchritt(werkzeug, typeof p.action === 'string' ? p.action : werkzeug === 'weather' ? 'aktuell' : '', p);
 }
 
 /** v1723 — nur Owner-Fäden werden serialisiert (dort arbeiten Bestätigungs-Fortsetzungen und neue Aufträge am selben Gegenstand) */

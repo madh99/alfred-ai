@@ -5,6 +5,18 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Alfred lernt aus deinen Entscheidungen, Gespräch zu jedem Vorgang (v2039, App 1.96.0)
+
+- **„Beim nächsten Mal macht Alfred das selbst“:** Beim Entscheiden lässt sich eine Möglichkeit als Standardreaktion festlegen. Erlaubt ist nur Harmloses: als „kein Problem“ schließen, zurückstellen, nur lesend untersuchen. Nie bei Rauch, CO, Wasser, Alarm, Abwesenheit, offenem Auto oder Alfreds eigenem Zustand. Schalten, Geld, Nachrichten nach außen und Eingriffe in die Infrastruktur brauchen weiter ein Ja.
+- **Alfred prüft nach:** Ist der Befund einen Tag nach dem selbsttätigen Schließen noch auffällig, fragt er wieder. Passt die gewählte Möglichkeit nicht mehr, fragt er ebenfalls. Jede Standardreaktion steht unter „Regeln“ und lässt sich dort widerrufen.
+- **Nur lesend heißt nur lesend:** In einer selbst gestarteten Untersuchung wird jeder Werkzeugaufruf gegen einen festen Katalog geprüft, alles andere ist gesperrt. Höchstens eine Untersuchung je Regel und Tag.
+- **Ein Gespräch je Vorgang:** „Nachfragen“ öffnet in App und Web das Gespräch zu genau diesem Vorgang. Alfred kennt dort Lage, Möglichkeiten und bisherige Schritte, kann Notizen festhalten und den Abschluss vorschlagen. Schließen kann nur der Owner. Bisher landete nur der Titel im gerade offenen Chat.
+
+### Fixed — „Jedes Mal fragen“ wirkt (v2039)
+
+- **Regel ausgewertet:** Sie wurde seit v1362 gespeichert, aber nie angewendet. Jetzt entsteht der Vorgang sofort, ohne Haltefrist und auch beim Haus-Check und bei Lichtern.
+- **Entscheidung bleibt stehen:** Verschwand ein Befund, überschrieb „von selbst erledigt“ das Ergebnis eines schon abgeschlossenen Vorgangs.
+
 ### Fixed — sudo-Sperre ohne Lücken (v2038)
 
 - **Sperre während der Planung:** Sie gilt auch für den Lauf, der gerade geplant wird.

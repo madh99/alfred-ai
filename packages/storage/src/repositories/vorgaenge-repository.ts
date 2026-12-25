@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
  */
 export type VorgangStatus = 'offen' | 'wartet' | 'erledigt' | 'verworfen';
 export type Autonomie = 'auto' | 'bestaetigen' | 'nie';
-export type SchrittArt = 'vorgeschlagen' | 'ausgefuehrt' | 'zur_bestaetigung' | 'bestaetigt' | 'abgelehnt' | 'fehlgeschlagen' | 'blockiert' | 'uebersprungen' | 'notiz' | 'abgeschlossen' | 'nachgeforscht' | 'gemeldet'; // v1372 nachgeforscht; v1428 gemeldet (Objekt-Hinweis zugestellt)
+export type SchrittArt = 'vorgeschlagen' | 'ausgefuehrt' | 'zur_bestaetigung' | 'bestaetigt' | 'abgelehnt' | 'fehlgeschlagen' | 'blockiert' | 'uebersprungen' | 'notiz' | 'abgeschlossen' | 'nachgeforscht' | 'gemeldet' | 'besprochen'; // v1372 nachgeforscht; v1428 gemeldet (Objekt-Hinweis zugestellt)
 
 /** v1362 — „Was war es?" beim Abschluss (Spec „Entscheiden statt Abhaken", Baustein C). */
 export type ErgebnisArt = 'behoben' | 'entschieden' | 'kein_problem' | 'anders';
@@ -348,6 +348,23 @@ export class VorgaengeRepository {
   async zurueckstellen(userId: string, id: string, bis: string | null): Promise<Vorgang | null> {
     const r = await this.db.execute('UPDATE vorgaenge SET zurueck_bis = ?, aktualisiert = ? WHERE user_id = ? AND id = ? AND status IN (\'offen\', \'wartet\')', [bis, new Date().toISOString(), userId, id]);
     return (r.changes ?? 0) > 0 ? this.hole(userId, id) : null;
+  }
+
+  /** v2039 — Vorgang zur Kurzkennung des Vorgangsfadens (`v-<id8>`); nur wenn sie eindeutig ist */
+  async holeKurz(userId: string, id8: string): Promise<Vorgang | null> {
+    if (!/^[0-9a-f]{8}$/.test(id8)) return null;
+    const rows = await this.db.query('SELECT * FROM vorgaenge WHERE user_id = ? AND id LIKE ? LIMIT 2', [userId, `${id8}%`]) as Record<string, unknown>[];
+    return rows.length === 1 ? this.map(rows[0]!) : null;
+  }
+
+  /** v2039 — Gespräch zum Vorgang als EIN Schritt je Tag (UTC): die jüngste Frage und Antwort ersetzen die frühere Fassung. */
+  async besprochen(userId: string, vorgangId: string, faden: string, frage: string, antwort: string): Promise<void> {
+    const kurz = (s: string, n: number) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+    const jetzt = new Date().toISOString();
+    const beschreibung = kurz(frage, 200), ergebnis = kurz(antwort, 400);
+    const alt = await this.db.queryOne("SELECT id FROM vorgang_schritte WHERE user_id = ? AND vorgang_id = ? AND art = 'besprochen' AND zeit >= ? ORDER BY zeit DESC LIMIT 1", [userId, vorgangId, jetzt.slice(0, 10)]) as { id: string } | undefined;
+    if (alt) await this.db.execute('UPDATE vorgang_schritte SET zeit = ?, beschreibung = ?, ergebnis = ? WHERE id = ?', [jetzt, beschreibung, ergebnis, alt.id]);
+    else await this.schritt({ vorgangId, userId, art: 'besprochen', aktion: `faden:${faden}`, beschreibung, ergebnis, quelle: 'gespraech' });
   }
 
   /** v1480 — Schritte eines Vorgangs, neueste zuerst (für die ausführbare Aktion). */

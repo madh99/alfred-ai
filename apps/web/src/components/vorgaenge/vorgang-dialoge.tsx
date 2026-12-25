@@ -39,8 +39,13 @@ export const SPAETER_WAHL: { key: string; label: string; w: { stunden?: number; 
   { key: '168', label: 'In einer Woche', w: { stunden: 168 } },
 ];
 
-const entwurfLink = (text: string) => `/alfred/chat/?draft=${encodeURIComponent(text)}`;
-export const chatLink = (v: VorgangDto) => `/alfred/chat/?draft=${encodeURIComponent(`Wie steht es um „${v.titel}“?`)}`;
+/** v2039 — Gespräch zu genau diesem Vorgang öffnen; ein Auftrag steht dort als Entwurf in der Eingabe. */
+export async function oeffneGespraech(client: AlfredClient, v: VorgangDto, meldung: Meldung, entwurf?: string): Promise<void> {
+  try {
+    const { faden } = await client.vorgangGespraech(v.id);
+    window.location.href = `/alfred/chat/?faden=${encodeURIComponent(faden)}${entwurf ? `&draft=${encodeURIComponent(entwurf)}` : ''}`;
+  } catch (err) { meldung(`↩ Gespräch nicht geöffnet: ${(err as Error).message}`); }
+}
 
 export const knopf = 'px-2.5 py-1 text-xs rounded border disabled:opacity-40';
 export const knopfNeutral = clsx(knopf, 'border-[#2a2a2a] text-gray-300 hover:bg-white/5');
@@ -167,8 +172,9 @@ export function VorgangDetail({ client, v, schritte, meldung, onClose, onFertig,
 
   // v2033 — Option der Karte: zuerst wählen (zeigt die Folge), dann ausführen; der Abschluss unten bleibt zum Anpassen vorgefüllt
   const [gewaehlt, setGewaehlt] = useState<VorgangKarteOption | null>(null);
+  const [selbst, setSelbst] = useState(false); // v2039 — „künftig selbst so machen“
   const waehleOption = (o: VorgangKarteOption) => {
-    setGewaehlt(o);
+    setGewaehlt(o); setSelbst(false);
     if (!o.art) { setArt(null); return; }
     waehleArt(o.art);
     if (o.kuenftig === 'stumm' && !nieStumm) setKuenftig('stumm');
@@ -180,8 +186,10 @@ export function VorgangDetail({ client, v, schritte, meldung, onClose, onFertig,
   const ausfuehrenOption = async (o: VorgangKarteOption) => {
     setSendet(true);
     try {
-      const r = await client.vorgangOption(v.id, o.text);
-      meldung(r.zurueckBis ? `⏰ Zurückgestellt bis ${datum(r.zurueckBis)}: ${v.titel}` : `📋 Abgeschlossen: ${v.titel} — ${o.text}${r.regel ? ` · Regel: ${r.regel}` : ''}${r.vorschlag ? ` · Alfred schlägt vor: ${r.vorschlag} (Befunde › Regeln)` : ''}`);
+      if (o.auftrag && !selbst) { await oeffneGespraech(client, v, meldung, o.auftrag); setSendet(false); return; }
+      const r = await client.vorgangOption(v.id, o.text, selbst && o.standard === true);
+      if (r.auftrag) { meldung(`📋 Regel: ${r.regel ?? ''}`); await oeffneGespraech(client, v, meldung, r.auftrag); setSendet(false); return; }
+      meldung(r.zurueckBis ? `⏰ Zurückgestellt bis ${datum(r.zurueckBis)}: ${v.titel}${r.regel ? ` · Regel: ${r.regel}` : ''}` : `📋 Abgeschlossen: ${v.titel} — ${o.text}${r.regel ? ` · Regel: ${r.regel}` : ''}${r.vorschlag ? ` · Alfred schlägt vor: ${r.vorschlag} (Befunde › Regeln)` : ''}`);
       onFertig();
     } catch (err) {
       meldung(`📋 Nicht ausgeführt: ${(err as Error).message}`);
@@ -238,10 +246,14 @@ export function VorgangDetail({ client, v, schritte, meldung, onClose, onFertig,
               <div className="mt-2 rounded-lg border border-sky-500/30 bg-sky-500/5 px-3 py-2">
                 <div className="text-xs text-gray-300">{gewaehlt.folge}</div>
                 {gewaehlt.auftrag && <div className="text-xs text-gray-400 mt-1 break-words select-text">{gewaehlt.auftrag}</div>}
+                {gewaehlt.standard && (
+                  <label className="mt-2 flex items-start gap-2 text-xs text-gray-300 cursor-pointer">
+                    <input type="checkbox" className="mt-0.5" checked={selbst} disabled={sendet} onChange={e => setSelbst(e.target.checked)} />
+                    <span>Beim nächsten Mal macht Alfred das selbst. Widerrufen kannst du es unter „Befunde › Regeln“.</span>
+                  </label>
+                )}
                 <div className="mt-2">
-                  {gewaehlt.auftrag
-                    ? <a href={entwurfLink(gewaehlt.auftrag)} className={knopfPrimaer}>In den Chat übernehmen</a>
-                    : <button type="button" disabled={sendet} onClick={() => ausfuehrenOption(gewaehlt)} className={knopfPrimaer}>{sendet ? 'Führt aus…' : '✓ So machen'}</button>}
+                  <button type="button" disabled={sendet} onClick={() => ausfuehrenOption(gewaehlt)} className={knopfPrimaer}>{sendet ? 'Führt aus…' : gewaehlt.auftrag ? 'In den Chat übernehmen' : '✓ So machen'}</button>
                 </div>
               </div>
             )}
@@ -313,7 +325,7 @@ export function VorgangDetail({ client, v, schritte, meldung, onClose, onFertig,
       )}
 
       <div className="flex flex-wrap items-center justify-end gap-2 mt-5">
-        <a href={chatLink(v)} className={clsx(knopfNeutral, sendet && 'pointer-events-none opacity-40')}>↩ Nachfragen</a>
+        <button disabled={sendet} onClick={() => oeffneGespraech(client, v, meldung)} className={knopfNeutral}>↩ Nachfragen</button>
         {offen && <SpaeterMenue client={client} v={v} meldung={meldung} onFertig={onFertig} disabled={sendet} />}
         {offen && v.vorschlag?.ausfuehrbar && <button disabled={sendet} onClick={() => onAusfuehren(v)} className={knopfAusfuehren}>▶ Ausführen…</button>}
         <button disabled={sendet} onClick={onClose} className={knopfNeutral}>{offen ? 'Abbrechen' : 'Schließen'}</button>

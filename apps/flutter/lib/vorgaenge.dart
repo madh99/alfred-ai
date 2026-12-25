@@ -99,19 +99,37 @@ DateTime? zurueckBis(Map<String, dynamic> v, DateTime jetzt) {
   return b != null && b.isAfter(jetzt) ? b : null;
 }
 
+/// 1.96.0 — Gespräch eines Vorgangs öffnen (Faden, optionaler Entwurf für die Eingabe).
+typedef GespraechOeffnen = void Function(String faden, String? entwurf);
+
+/// 1.96.0 — „Nachfragen“ führt in das Gespräch zu genau diesem Vorgang (Server v2039). Kann der Server das noch nicht oder schlägt
+/// es fehl, bleibt der bisherige Weg: Text in den offenen Chat.
+Future<void> vorgangGespraech(Map<String, dynamic> v, {required JsonAbruf json, GespraechOeffnen? aufGespraech, void Function(String text)? aufNachfragen, String? entwurf}) async {
+  if (aufGespraech != null) {
+    String? faden;
+    try {
+      final r = await json('/api/geraete/vorgaenge/${v['id']}', methode: 'POST', koerper: {'aktion': 'gespraech'});
+      faden = r['faden'] as String?;
+    } catch (_) { /* alter Server: unten weiter */ }
+    if (faden != null) { aufGespraech(faden, entwurf); return; }
+  }
+  aufNachfragen?.call(entwurf ?? 'Wie steht es um „${v['titel'] ?? ''}“?');
+}
+
 /// Dialog öffnen. Liefert true, wenn abgeschlossen wurde (Aufrufer lädt neu).
-Future<bool> zeigeVorgang(BuildContext context, {required Map<String, dynamic> v, required List<dynamic>? schritte, required JsonAbruf json, required void Function(String) aufMeldung, void Function(String text)? aufNachfragen}) async {
-  final r = await showDialog<bool>(context: context, builder: (ctx) => _VorgangDialog(v: v, schritte: schritteVon('${v['id']}', schritte), json: json, aufMeldung: aufMeldung, aufNachfragen: aufNachfragen));
+Future<bool> zeigeVorgang(BuildContext context, {required Map<String, dynamic> v, required List<dynamic>? schritte, required JsonAbruf json, required void Function(String) aufMeldung, void Function(String text)? aufNachfragen, GespraechOeffnen? aufGespraech}) async {
+  final r = await showDialog<bool>(context: context, builder: (ctx) => _VorgangDialog(v: v, schritte: schritteVon('${v['id']}', schritte), json: json, aufMeldung: aufMeldung, aufNachfragen: aufNachfragen, aufGespraech: aufGespraech));
   return r == true;
 }
 
 class _VorgangDialog extends StatefulWidget {
-  const _VorgangDialog({required this.v, required this.schritte, required this.json, required this.aufMeldung, this.aufNachfragen});
+  const _VorgangDialog({required this.v, required this.schritte, required this.json, required this.aufMeldung, this.aufNachfragen, this.aufGespraech});
   final Map<String, dynamic> v;
   final List<Map<String, dynamic>> schritte;
   final JsonAbruf json;
   final void Function(String) aufMeldung;
   final void Function(String text)? aufNachfragen;
+  final GespraechOeffnen? aufGespraech;
   @override
   State<_VorgangDialog> createState() => _VorgangDialogState();
 }
@@ -135,9 +153,15 @@ class _VorgangDialogState extends State<_VorgangDialog> {
   /// 1.95.0 — Option der Entscheidungskarte: wählen zeigt die Folge, „So machen“ führt sie aus (Server v2033). Der Abschluss unten
   /// bleibt zum Anpassen vorgefüllt.
   Map<String, dynamic>? gewaehlt;
+  bool selbst = false; // 1.96.0 — „künftig selbst so machen“ (Server v2039)
+  void nachfragen([String? entwurf]) {
+    final w = widget;
+    Navigator.pop(context, false);
+    vorgangGespraech(w.v, json: w.json, aufGespraech: w.aufGespraech, aufNachfragen: w.aufNachfragen, entwurf: entwurf);
+  }
   void waehleOption(Map<String, dynamic> o) {
     final a = o['art'] as String?;
-    setState(() { gewaehlt = o; if (a == null) art = null; });
+    setState(() { gewaehlt = o; selbst = false; if (a == null) art = null; });
     if (a == null) return;
     waehleArt(a);
     final t = '${o['text'] ?? ''}';
@@ -150,11 +174,17 @@ class _VorgangDialogState extends State<_VorgangDialog> {
   }
 
   Future<void> ausfuehrenOption(Map<String, dynamic> o) async {
+    if (o['auftrag'] != null && !selbst) { nachfragen('${o['auftrag']}'); return; }
     setState(() => sendet = true);
     try {
-      final r = await widget.json('/api/geraete/vorgaenge/${widget.v['id']}', methode: 'POST', koerper: {'aktion': 'option', 'option': o['text']});
+      final r = await widget.json('/api/geraete/vorgaenge/${widget.v['id']}', methode: 'POST', koerper: {'aktion': 'option', 'option': o['text'], if (selbst && o['standard'] == true) 'standard': true});
+      if (r['auftrag'] != null) {
+        widget.aufMeldung('📋 Regel: ${r['regel'] ?? ''}');
+        if (mounted) nachfragen('${r['auftrag']}');
+        return;
+      }
       final zusatz = [if (r['regel'] != null) 'Regel: ${r['regel']}', if (r['vorschlag'] != null) 'Alfred schlägt vor: ${r['vorschlag']} (Befunde › Regeln)'].join(' · ');
-      widget.aufMeldung(r['zurueckBis'] != null ? '⏰ Zurückgestellt bis ${_zeit('${r['zurueckBis']}')}: ${widget.v['titel'] ?? ''}' : '📋 Abgeschlossen: ${widget.v['titel'] ?? ''} — ${o['text']}${zusatz.isEmpty ? '' : ' · $zusatz'}');
+      widget.aufMeldung(r['zurueckBis'] != null ? '⏰ Zurückgestellt bis ${_zeit('${r['zurueckBis']}')}: ${widget.v['titel'] ?? ''}${zusatz.isEmpty ? '' : ' · $zusatz'}' : '📋 Abgeschlossen: ${widget.v['titel'] ?? ''} — ${o['text']}${zusatz.isEmpty ? '' : ' · $zusatz'}');
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       widget.aufMeldung('📋 Nicht ausgeführt: $e');
@@ -203,15 +233,21 @@ class _VorgangDialogState extends State<_VorgangDialog> {
           feld('Frage', karte['frage']),
           Text('Möglichkeiten', style: theme.textTheme.labelSmall?.copyWith(color: dim)),
           for (final o in (karte['optionen'] as List? ?? const []).whereType<Map<String, dynamic>>())
-            offen && (o['folge'] ?? o['art']) != null && (o['auftrag'] == null || widget.aufNachfragen != null)
+            offen && (o['folge'] ?? o['art']) != null && (o['auftrag'] == null || widget.aufNachfragen != null || widget.aufGespraech != null)
                 ? Padding(padding: const EdgeInsets.only(top: 4), child: SizedBox(width: double.infinity, child: OutlinedButton(style: OutlinedButton.styleFrom(alignment: Alignment.centerLeft, backgroundColor: gewaehlt?['text'] == o['text'] ? theme.colorScheme.primary.withValues(alpha: 0.12) : null), onPressed: sendet ? null : () => waehleOption(o), child: Text('${o['text']}'))))
                 : Padding(padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12), child: Text('${o['text']}')),
           if (offen && gewaehlt?['folge'] != null) Padding(padding: const EdgeInsets.only(top: 8), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('${gewaehlt!['folge']}', style: theme.textTheme.bodySmall),
             if (gewaehlt!['auftrag'] != null) Padding(padding: const EdgeInsets.only(top: 4), child: SelectableText('${gewaehlt!['auftrag']}', style: theme.textTheme.bodySmall?.copyWith(color: dim))),
+            if (gewaehlt!['standard'] == true) CheckboxListTile(
+              value: selbst, dense: true, contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading,
+              onChanged: sendet ? null : (x) => setState(() => selbst = x == true),
+              title: const Text('Beim nächsten Mal macht Alfred das selbst'),
+              subtitle: const Text('Widerrufen kannst du es unter „Befunde › Regeln“.'),
+            ),
             const SizedBox(height: 6),
             gewaehlt!['auftrag'] != null
-                ? FilledButton.icon(onPressed: sendet ? null : () { final a = '${gewaehlt!['auftrag']}'; Navigator.pop(context, false); widget.aufNachfragen!(a); }, icon: const Icon(Icons.chat_bubble_outline, size: 16), label: const Text('In den Chat übernehmen'))
+                ? FilledButton.icon(onPressed: sendet ? null : () => ausfuehrenOption(gewaehlt!), icon: const Icon(Icons.chat_bubble_outline, size: 16), label: const Text('In den Chat übernehmen'))
                 : FilledButton.icon(onPressed: sendet ? null : () => ausfuehrenOption(gewaehlt!), icon: const Icon(Icons.check, size: 16), label: const Text('So machen')),
           ])),
           const SizedBox(height: 8),
@@ -255,7 +291,7 @@ class _VorgangDialogState extends State<_VorgangDialog> {
         ],
       ]))),
       actions: [
-        if (widget.aufNachfragen != null) TextButton.icon(onPressed: sendet ? null : () { Navigator.pop(context, false); widget.aufNachfragen!('Wie steht es um „${v['titel'] ?? ''}“?'); }, icon: const Icon(Icons.reply_outlined, size: 16), label: const Text('Nachfragen')),
+        if (widget.aufNachfragen != null || widget.aufGespraech != null) TextButton.icon(onPressed: sendet ? null : nachfragen, icon: const Icon(Icons.reply_outlined, size: 16), label: const Text('Nachfragen')),
         // 1.34.0 — Später und Ausführen (Server v1480)
         if (offen) PopupMenuButton<String>(
           tooltip: 'Später: zurückstellen', enabled: !sendet,

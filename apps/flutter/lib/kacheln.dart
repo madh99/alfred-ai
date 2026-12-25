@@ -60,7 +60,7 @@ const kennzahlNamen = <String, String>{
 /// die Lage selbst (kurz, mit „mehr“ und „Warum?“), Vorgänge, Befunde (auch erledigte), Geräte, Kennzahlen und eingeklappt die
 /// Technik. Jeder Teil lädt für sich; im Hintergrund pausiert die Aktualisierung.
 class Kacheln extends StatefulWidget {
-  const Kacheln({super.key, required this.server, this.aufHinweis, this.aufMeldung, this.aufNachfragen, this.aufBefunde, this.aufVorgaenge, this.bestaetigungen = 0, this.aufEingang, this.aufSicherheit});
+  const Kacheln({super.key, required this.server, this.aufHinweis, this.aufMeldung, this.aufNachfragen, this.aufGespraech, this.aufBefunde, this.aufVorgaenge, this.bestaetigungen = 0, this.aufEingang, this.aufSicherheit});
   /// 1.90.0 — Sprung in die Ansicht „Sicherheit“ (Kachel mit Ampel und Anzahl kritisch/hoch)
   final VoidCallback? aufSicherheit;
   final VoidCallback? aufVorgaenge;
@@ -68,6 +68,7 @@ class Kacheln extends StatefulWidget {
   final Server server;
   final void Function(String)? aufMeldung;
   final void Function(String)? aufNachfragen;
+  final GespraechOeffnen? aufGespraech; // 1.96.0
   final void Function(String)? aufHinweis;
   /// 1.70.0 — offene Bestätigungen (aus der Sitzung) und Sprung in den Eingang
   final int bestaetigungen;
@@ -131,7 +132,7 @@ class _KachelnState extends State<Kacheln> with WidgetsBindingObserver {
   }
 
   Future<void> _vorgang(Map<String, dynamic> v) async {
-    final entschieden = await zeigeVorgang(context, v: v, schritte: vorgaenge?['schritte'] as List<dynamic>?, json: widget.server.json, aufMeldung: (t) => widget.aufMeldung?.call(t), aufNachfragen: widget.aufNachfragen);
+    final entschieden = await zeigeVorgang(context, v: v, schritte: vorgaenge?['schritte'] as List<dynamic>?, json: widget.server.json, aufMeldung: (t) => widget.aufMeldung?.call(t), aufNachfragen: widget.aufNachfragen, aufGespraech: widget.aufGespraech);
     if (entschieden) await _laden();
   }
 

@@ -617,6 +617,14 @@ extension _Gespraeche on _SitzungState {
     } catch (e) { _zeile(Eintrag(Art.fehler, 'Abbrechen nicht möglich: $e')); }
   }
 
+  /// 1.96.0 — Gespräch zu einem Vorgang; läuft gerade eine Antwort, bleibt es beim offenen Gespräch (Hinweis kommt von _fadenWechseln).
+  Future<void> _vorgangGespraech(String faden, String? entwurf) async {
+    await _fadenWechseln(faden);
+    if (!mounted || server?.faden != faden) return;
+    if (entwurf != null) _nachfragen(entwurf);
+    _faedenLaden();
+  }
+
   void _nachfragen(String text) { eingabe.text = text; fokus.requestFocus(); _neu(() => ansicht = Ansicht.chat); }
   // 1.42.0 D1 — _vorgangOeffnen entfällt mit dem Abschnitt „Vorgänge“; Vorgänge öffnen sich in ihrer Ansicht (Eingang/Vorgänge)
 }

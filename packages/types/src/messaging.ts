@@ -28,6 +28,8 @@ export interface NormalizedMessage {
     scheduled?: boolean;
     /** v1964 — unbeaufsichtigte Runde (Schwachstellen A2): Skills erlauben nur Lesen und Planen; nur der Code setzt das */
     unbeaufsichtigt?: boolean;
+    /** v2039 — Runde darf nur lesen: jeder Aufruf wird gegen den Lese-Katalog geprüft; nur der Code setzt das */
+    nurLesen?: boolean;
     skipHistory?: boolean;
     tier?: import('./llm.js').ModelTier;
     /** Spec Stufe ultra U3 — Auslöser, wenn tier „ultra“ nicht ausdrücklich gewählt wurde (`gegenpruefung:<change>`, `eskalation:<grund>`) */

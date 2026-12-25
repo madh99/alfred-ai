@@ -1329,7 +1329,7 @@ Dieser Abschnitt prüft das gegen alle bestehenden Bausteine und ergänzt „Ent
 **Code:**
 - Befund → Vorgang (`alfred.ts` setBefundeSync) setzt `naechsterSchritt 'Owner entscheidet'` und `autonomie 'bestaetigen'`. Eine Aktion gibt es nicht; ein Vorgang hat kein Aktionsfeld, nur seine Schritte.
 - Autonomie-Klassen wirken nur auf Aktionen, die das Modell im Reasoning vorschlägt.
-- Die Regel `immer_fragen` wird gespeichert, aber nie ausgewertet; E2-Haltefristen laufen nur beobachtend.
+- Die Regel `immer_fragen` wird gespeichert, aber nie ausgewertet; E2-Haltefristen laufen nur beobachtend. (Stand 13.10.; behoben mit v2039 und v1937.)
 
 **Hinweise 11.–13.10.:**
 - Domains noahhabel 6×, Proxmox-Replikation 4× am 13.10., Fenster Lena und MikroTik mehrfach. Jedes Mal mit neuem Schlüssel `hinweis:<Tag>:<Titel>`, weil jeder Durchlauf den Titel neu formuliert.
@@ -1437,7 +1437,8 @@ Jeder Schritt bekommt eine eigene Version und einen Live-Beweis.
 - **Neu:** ein Sammelvorgang je Abwesenheit (`haus:abwesenheit`), Ende bei der Rückkehr.
 - **V6, Teil 1:** `vorgaenge.incident_id`, Abgleich alle 10 Minuten (`vorgaenge/itsm-verweis.ts`). Eine Meldung je Gegenstand fehlt noch.
 - **v2033:** Gewählte Optionen wirken: Abschluss samt Regel, Zurückstellen oder fertiger Auftrag für den Chat (`aktion: 'option'`, Wirkung aus der Karte am Server). Geräteaktionen bleiben beim Bestätigungsweg des Chats.
-- **Offen:** Karte für Vorgänge aus freien Hinweisen (`reasoning-insight`), E4–E6, V4, V5.
+- **v2039:** `immer_fragen` wirkt (ohne Haltefrist, auch `haus-check` und `licht`). `standard_option` (V4, Teil 1): nur vom Owner beim Entscheiden gesetzt (`regeln.wert`), erlaubt sind Schließen als „kein Problem“, Zurückstellen und Untersuchen im Lese-Katalog (`standardErlaubt`); Nachprüfung nach 24 h. **Abweichung:** ohne Autonomie-Klasse je Möglichkeit, die Grenze steht fest im Code. E4/V5: Faden `v-<id8>` mit Karte und Schritten als Kontext, Skill `vorgang`, Schritt `besprochen` je Tag aus dem Code.
+- **Offen:** Karte für Vorgänge aus freien Hinweisen (`reasoning-insight`), Schwellen- und Normalwert-Regeln (E5), Verlauf einer Hinweis-Aktion (E6), Telegram-Knopf an der Möglichkeit (V4), eine Meldung je Gegenstand (V6), Diagnose-Meldung statt Sofort-Hinweis in der Haltefrist.
 
 ### Umsetzungsstand
 

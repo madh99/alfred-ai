@@ -74,7 +74,7 @@ import {
 import { ConversationManager } from './conversation-manager.js';
 import { AgentBusyRegistry } from './projects/agent-busy-registry.js';
 import { resolveAgentForRun } from './projects/resolve-agent.js';
-import { MessagePipeline } from './message-pipeline.js';
+import { redactSecrets, MessagePipeline } from './message-pipeline.js';
 import { ReminderScheduler } from './reminder-scheduler.js';
 import { SpeechTranscriber } from './speech-transcriber.js';
 import { SpeechSynthesizer } from './speech-synthesizer.js';
@@ -460,6 +460,8 @@ export class Alfred {
   private befundeRepo?: import('@alfred/storage').BefundeRepository;
   /** v1937 — E2 scharf: Vorgänge für offene Befunde mit abgelaufener Haltefrist anlegen */
   private befundeFaellig?: (owner: string) => Promise<void>;
+  /** v2039 — Quellen ohne eigene Vorgänge (haus-check, licht): Regel „Jedes Mal fragen“/Standardreaktion anwenden, Vorgang mit dem Befund schließen */
+  private befundeNachRegel?: (owner: string, quelle: string, neu: import('@alfred/storage').Befund[], erledigt: import('@alfred/storage').Befund[]) => Promise<void>;
   /** v1362 — Regeln des Owners (Spec „Entscheiden statt Abhaken") */
   private regelnRepo?: import('@alfred/storage').RegelnRepository;
   /** v1224 — Geräte-Gateway (Satelliten). */
@@ -915,18 +917,20 @@ export class Alfred {
         const { RegelnRepository } = await import('@alfred/storage');
         const regelnRepo = new RegelnRepository(adapter);
         this.regelnRepo = regelnRepo;
-        const { haltefristMin, nieStummschaltbar, vorgangFaellig, faelligOhneVorgang, vorgangGegenstand, ABWESENHEIT_GEGENSTAND, wecktZurueckgestellten } = await import('./vorgaenge/regeln.js');
+        const { haltefristMin, nieStummschaltbar, vorgangFaellig, faelligOhneVorgang, faelligMitRegel, vorgangGegenstand, ABWESENHEIT_GEGENSTAND, wecktZurueckgestellten } = await import('./vorgaenge/regeln.js');
+        const { standardAnwenden, nachpruefungFaellig, STANDARD_AKTION } = await import('./vorgaenge/standardreaktion.js'); // v2039
         const abwesenheitSchluessel = `befund:haus:${ABWESENHEIT_GEGENSTAND}`; // v2032
         const log = this.logger.child({ component: 'befunde' });
         // v1937 — E2 scharf (Owner 23.11.): Vorgang erst nach der Haltefrist; Sicherheit sofort, Haus-Check nie
-        const vorgangZuBefund = async (owner: string, quelle: string, b: { id: string; gegenstand: string; titel: string; detail?: string | null; entstanden: string }, anlass: 'neu' | 'frist') => {
+        const vorgangZuBefund = async (owner: string, quelle: string, b: { id: string; gegenstand: string; titel: string; detail?: string | null; entstanden: string }, anlass: 'neu' | 'frist' | 'regel' | 'nachpruefung') => {
           const schluessel = { quelle, gegenstand: b.gegenstand };
           const regel = await regelnRepo.wirksam(owner, quelle, b.gegenstand).catch(() => null);
           if (regel?.wirkung === 'stumm' && !nieStummschaltbar(schluessel)) {
             if (anlass === 'neu') log.info({ quelle, gegenstand: b.gegenstand, regel: regel.id.slice(0, 8), bis: regel.bis }, 'v1362 Regel: Befund ohne Vorgang (nicht mehr melden)');
             return;
           }
-          const f = vorgangFaellig(schluessel, b.entstanden, Date.now());
+          // v2039 — „Jedes Mal fragen“ überspringt die Haltefrist
+          const f = anlass === 'nachpruefung' ? 'faellig' : faelligMitRegel(vorgangFaellig(schluessel, b.entstanden, Date.now()), regel?.wirkung, anlass === 'regel');
           if (f === 'nie') return;
           if (f === 'warten') { log.info({ quelle, gegenstand: b.gegenstand, haltefristMin: haltefristMin(schluessel) }, 'v1937 E2 Haltefrist läuft — noch kein Vorgang'); return; }
           {
@@ -941,16 +945,57 @@ export class Alfred {
               if (quelle === 'haus' && vorgangGegenstand(quelle, b.gegenstand) === ABWESENHEIT_GEGENSTAND) {
                 await vorgaengeRepoB.schritt({ vorgangId: v.id, userId: owner, art: 'notiz', aktion: 'abwesenheit', beschreibung: b.titel, quelle: 'weltmodell' }).catch(() => undefined);
               }
-              log.info({ quelle, gegenstand: b.gegenstand, titel: b.titel.slice(0, 100), vorgang: v.id.slice(0, 8), fortgeschrieben: v.erstellt !== v.aktualisiert, anlass }, anlass === 'neu' ? 'v1217 Befund neu → Vorgang' : 'v1937 E2 Haltefrist abgelaufen → Vorgang');
+              log.info({ quelle, gegenstand: b.gegenstand, titel: b.titel.slice(0, 100), vorgang: v.id.slice(0, 8), fortgeschrieben: v.erstellt !== v.aktualisiert, anlass }, anlass === 'neu' ? 'v1217 Befund neu → Vorgang' : anlass === 'frist' ? 'v1937 E2 Haltefrist abgelaufen → Vorgang' : anlass === 'regel' ? 'v2039 Regel → Vorgang' : 'v2039 Nach der Standardreaktion noch auffällig → Vorgang');
+              if (anlass === 'nachpruefung') {
+                await vorgaengeRepoB.schritt({ vorgangId: v.id, userId: owner, art: 'notiz', aktion: 'nachpruefung', beschreibung: 'Einen Tag nach deiner Standardreaktion ist das noch auffällig. Deshalb frage ich diesmal.', quelle: 'regel' }).catch(() => undefined);
+              } else if (regel?.wirkung === 'standard_option' && v.erstellt === v.aktualisiert && v.dedupeKey === `befund:${quelle}:${b.gegenstand}`) {
+                // v2039 (V4) — nur am eigenen, gerade angelegten Vorgang: ein fortgeschriebener kann ein anderes Thema tragen
+                const w = await standardAnwenden(regel, { ...b, quelle }, v.id, {
+                  schliessen: (id, ergebnis) => vorgaengeRepoB.setzeStatus(owner, id, 'erledigt', ergebnis),
+                  zurueckstellen: async (id, bis) => { await vorgaengeRepoB.zurueckstellen(owner, id, bis); },
+                  schritt: async (id, text, params) => { await vorgaengeRepoB.schritt({ vorgangId: id, userId: owner, art: 'notiz', aktion: STANDARD_AKTION, params, beschreibung: text, quelle: 'regel' }); },
+                  schonUntersucht: async (regelId) => (await vorgaengeRepoB.schritte(owner, 1, 500)).some(s => s.aktion === STANDARD_AKTION && s.params?.regel === regelId && s.params?.wirkung === 'untersuchen'),
+                  untersuche: (id, auftrag) => { void this.vorgangUntersuchen(owner, id, auftrag); },
+                });
+                log.info({ quelle, gegenstand: b.gegenstand, vorgang: v.id.slice(0, 8), regel: regel.id.slice(0, 8), option: regel.wert, ergebnis: w }, 'v2039 Standardreaktion');
+              }
             }
           }
         };
         // v1937 — offene Befunde ohne Vorgang, deren Haltefrist abgelaufen ist (bei jedem Sync und im 10-min-Job)
         // v1938 — nur Quellen aus diesem Weltmodell-Weg; licht/cmdb-umgebung/beobachter legen bewusst nie Vorgänge an (Realfall 91b2204d, 99ef9198)
         const weltmodellQuellen = new Set<string>();
+        // v1223 / v2039 — Vorgang mit seinem letzten Befund schließen. Ein schon entschiedener Vorgang bleibt, wie er entschieden wurde
+        // (bis v2038 überschrieb „von selbst erledigt“ die Entscheidung des Owners).
+        const vorgangMitBefundSchliessen = async (owner: string, b: { id: string; vorgangId?: string }) => {
+          if (!b.vorgangId) return;
+          const v = await vorgaengeRepoB.hole(owner, b.vorgangId).catch(() => null);
+          if (v && v.status !== 'offen' && v.status !== 'wartet') return;
+          const andere = (await befundeRepo.offene(owner).catch(() => [])).filter(x => x.vorgangId === b.vorgangId && x.id !== b.id);
+          if (andere.length === 0) {
+            await vorgaengeRepoB.setzeStatus(owner, b.vorgangId, 'erledigt', 'von selbst erledigt: im Weltmodell nicht mehr auffällig').catch(() => undefined);
+          } else {
+            log.info({ vorgang: b.vorgangId.slice(0, 8), weitereBefunde: andere.map(x => x.gegenstand) }, 'v1223 Vorgang bleibt offen — weitere Befunde hängen daran');
+          }
+        };
+        this.befundeNachRegel = async (owner, quelle, neu, erledigt) => {
+          for (const b of neu) {
+            try {
+              const regel = await regelnRepo.wirksam(owner, quelle, b.gegenstand);
+              if (regel?.wirkung === 'immer_fragen' || regel?.wirkung === 'standard_option') await vorgangZuBefund(owner, quelle, b, 'regel');
+            } catch (err) { log.warn({ err: (err as Error).message, quelle, gegenstand: b.gegenstand }, 'v2039 Regel nicht angewendet'); }
+          }
+          for (const b of erledigt) await vorgangMitBefundSchliessen(owner, b);
+        };
         const faelligeBefunde = async (owner: string) => {
-          for (const b of faelligOhneVorgang(await befundeRepo.offene(owner).catch(() => []), weltmodellQuellen, Date.now())) {
+          const offene = await befundeRepo.offene(owner).catch(() => []);
+          for (const b of faelligOhneVorgang(offene, weltmodellQuellen, Date.now())) {
             try { await vorgangZuBefund(owner, b.quelle, b, 'frist'); } catch (err) { log.warn({ err: (err as Error).message, quelle: b.quelle, gegenstand: b.gegenstand }, 'v1937 Vorgang nach Haltefrist nicht angelegt'); }
+          }
+          // v2039 — nachprüfen: selbst geschlossen und einen Tag später noch auffällig → diesmal fragen
+          for (const b of offene) {
+            if (!b.vorgangId || !nachpruefungFaellig(await vorgaengeRepoB.hole(owner, b.vorgangId).catch(() => null))) continue;
+            try { await vorgangZuBefund(owner, b.quelle, b, 'nachpruefung'); } catch (err) { log.warn({ err: (err as Error).message, quelle: b.quelle, gegenstand: b.gegenstand }, 'v2039 Nachprüfung nicht möglich'); }
           }
         };
         this.befundeFaellig = faelligeBefunde;
@@ -975,12 +1020,7 @@ export class Alfred {
               // wenn kein anderer offener Befund mehr daran hängt.
               // v2032 — der Sammelvorgang einer Abwesenheit endet mit der Rückkehr, nicht mit der einzelnen Bewegung
               if (quelle === 'haus' && (await vorgaengeRepoB.hole(owner, b.vorgangId).catch(() => null))?.dedupeKey === abwesenheitSchluessel) continue;
-              const andere = (await befundeRepo.offene(owner).catch(() => [])).filter(x => x.vorgangId === b.vorgangId && x.id !== b.id);
-              if (andere.length === 0) {
-                await vorgaengeRepoB.setzeStatus(owner, b.vorgangId, 'erledigt', 'von selbst erledigt: im Weltmodell nicht mehr auffällig').catch(() => undefined);
-              } else {
-                log.info({ vorgang: b.vorgangId.slice(0, 8), weitereBefunde: andere.map(x => x.gegenstand) }, 'v1223 Vorgang bleibt offen — weitere Befunde hängen daran');
-              }
+              await vorgangMitBefundSchliessen(owner, b); // v2039
             }
           }
           await faelligeBefunde(owner); // v1937
@@ -3131,6 +3171,7 @@ export class Alfred {
           // Abgleich nur nach vollständigem Lauf — sonst gälten nicht gelesene Punkte als erledigt
           if (!c.vollstaendig) { this.logger.warn({ anlass, punkte: c.befunde.length }, 'v1359 Haus-Check unvollständig — kein Abgleich'); return { ok: false, fehler: 'unvollständig, kein Abgleich' }; }
           const r = await this.befundeRepo.sync(owner, 'haus-check', c.befunde.map(b => ({ gegenstand: b.gegenstand, titel: b.titel, detail: b.detail })));
+          await this.befundeNachRegel?.(owner, 'haus-check', r.neu, r.erledigt); // v2039
           const offen = r.neu.length + r.weiter.length;
           this.logger.info({ anlass, neu: r.neu.length, offen, erledigt: r.erledigt.length, neuBeispiele: r.neu.slice(0, 5).map(b => b.gegenstand) }, 'v1359 Haus-Check abgeglichen');
           void this.aktualisiereLage();
@@ -3151,6 +3192,7 @@ export class Alfred {
             if (!ha || !owner || !this.befundeRepo) return { ok: false, fehler: 'Home Assistant, Owner oder Befunde nicht bereit' };
             const c = await ha.lichtDauerPruefung();
             const r = await this.befundeRepo.sync(owner, 'licht', c.befunde);
+            await this.befundeNachRegel?.(owner, 'licht', r.neu, r.erledigt); // v2039
             this.logger.info({ geprueft: c.geprueft, neu: r.neu.length, offen: r.neu.length + r.weiter.length, erledigt: r.erledigt.length, beispiele: c.befunde.slice(0, 5).map(b => b.titel) }, 'v1371 Licht-Dauer geprüft');
             void this.aktualisiereLage();
             return { ok: true, zaehler: { geprueft: c.geprueft, auffaellig: c.befunde.length } };
@@ -9624,12 +9666,15 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
           if (e.phase !== 'status') this.logger.info({ arbeit: e.arbeit, phase: e.phase, faden: e.faden, kanal, geraete: n }, 'v1354 Arbeit an Geräte');
         })().catch(() => { /* Komfort */ });
       });
+      this.pipeline.setVorgangKontext((id8) => this.vorgangGespraechKontext(id8)); // v2039
+      await this.vorgangSkillAnmelden(); // v2039
       this.pipeline.setGespraeche(
         this.gespraechsOptionen(),
         { store: this.fadenStoreRef, liste: () => this.ownerFaeden(), loeschen: (f) => this.ownerFadenLoeschen(f), umbenennen: (f, t) => this.ownerFadenUmbenennen(f, t), setzen: (f, a) => this.ownerFadenSetzen(f, a), geraetName: (id) => this.geraeteGateway?.nameVon(id) },
         (e) => {
           const n = this.geraeteGateway?.sendeAnAlle({ typ: 'gespraech', faden: e.faden, von: e.von.chatId }) ?? 0;
           this.logger.debug({ faden: e.faden, von: e.von.chatId, geraete: n }, 'v1330 Gespräch geändert');
+          if (e.faden?.startsWith('v-')) void this.vorgangBesprochen(e.faden, e.frage, e.antwort); // v2039
           // v1334 — Spiegelung (Owner-Freigabe, Standard aus): Frage und Antwort aus App/Web/Terminal auch in den Owner-Chat
           const o = this.gespraechsOptionen();
           const ausOwnerChat = e.von.platform === o.ownerPlatform && e.von.chatId === o.ownerChatId;
@@ -18576,6 +18621,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
         const { karteZuVorgang, befundZuVorgang } = await import('./vorgaenge/karte.js');
         return karteZuVorgang(v, befundZuVorgang(v, this.befundeRepo ? await this.befundeRepo.offene(u) : [])) ?? null;
       },
+      vorgangGespraech: (u, id) => this.vorgangGespraechOeffnen(u, id), // v2039
       vorgangZurueckstellen: async (u, id, bis) => { const v = await new VorgaengeRepository(db).zurueckstellen(u, id, bis); if (v) void this.aktualisiereLage(); return v ? { titel: v.titel, zurueckBis: v.zurueckBis } : null; },
       regeln: this.regelnRepo ? {
         liste: () => this.regelnRepo!.liste(owner),
@@ -20726,6 +20772,96 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
     this.logger.info({}, 'v1429 Beobachter bereit');
   }
 
+  // ── v2039 — Gespräch zum Vorgang (Faden v-<id8>) ──────────────────────────────
+
+  private async vorgangRepo(): Promise<import('@alfred/storage').VorgaengeRepository | undefined> {
+    if (!this.database) return undefined;
+    const { VorgaengeRepository } = await import('@alfred/storage');
+    return new VorgaengeRepository(this.database.getAdapter());
+  }
+
+  /** Karte wie in App und Web, samt Diagnose des Nachforschens. */
+  private async vorgangMitKarte(owner: string, v: import('@alfred/storage').Vorgang): Promise<{ karte?: import('./vorgaenge/karte.js').Karte; detail?: string; quelle?: string }> {
+    const { karteZuVorgang, befundZuVorgang, untersuchungAus } = await import('./vorgaenge/karte.js');
+    const { befundSchluesselAus } = await import('./vorgaenge/regeln.js');
+    const { SkillStateRepository } = await import('@alfred/storage');
+    const b = this.befundeRepo ? befundZuVorgang(v, await this.befundeRepo.offene(owner)) : undefined;
+    const u = b && this.database ? untersuchungAus(await new SkillStateRepository(this.database.getAdapter()).get(owner, 'nachforschen', `ergebnis:${b.id}`).catch(() => null), b.entstanden) : undefined;
+    return { karte: karteZuVorgang(v, b, u), detail: b?.detail ?? undefined, quelle: befundSchluesselAus(v.dedupeKey)?.quelle };
+  }
+
+  private async vorgangGespraechKontext(id8: string): Promise<{ text: string; werkzeuge: string[] } | undefined> {
+    const owner = this.tryOwner(); const repo = await this.vorgangRepo();
+    const v = owner && repo ? await repo.holeKurz(owner, id8) : null;
+    if (!v || !owner || !repo) return undefined;
+    const { kontextText, werkzeugeZuQuelle } = await import('./vorgaenge/vorgang-gespraech.js');
+    const k = await this.vorgangMitKarte(owner, v);
+    // „besprochen“ steht im Verlauf dieses Gesprächs schon; hier würde es den Systemtext bei jeder Antwort ändern und den Cache entwerten
+    const schritte = (await repo.schritteVon(owner, v.id, 20)).filter(s => s.art !== 'besprochen');
+    return { text: kontextText(v, k.karte, schritte, k.detail), werkzeuge: werkzeugeZuQuelle(k.quelle) };
+  }
+
+  /** Faden öffnen; beim ersten Mal mit Titel und Lage anlegen (ohne Modell). */
+  private async vorgangGespraechOeffnen(owner: string, id: string): Promise<{ titel: string; faden: string } | null> {
+    const v = await (await this.vorgangRepo())?.hole(owner, id);
+    if (!v || !this.conversationRepo) return null;
+    const { vorgangFaden, eroeffnung } = await import('./vorgaenge/vorgang-gespraech.js');
+    const { fadenSchluessel } = await import('./gespraeche.js');
+    const faden = vorgangFaden(v.id); const k = fadenSchluessel(faden);
+    const da = await this.conversationRepo.findByPlatformChat(k.platform, k.chatId);
+    if (!da || da.deletedAt) {
+      if (!(await this.ownerFadenUmbenennen(faden, `📋 ${v.titel}`))) return null;
+      const c = await this.conversationRepo.findByPlatformChat(k.platform, k.chatId);
+      if (c) await this.conversationRepo.addMessage(c.id, 'assistant', eroeffnung(v, (await this.vorgangMitKarte(owner, v)).karte), undefined, 'meldung');
+      this.logger.info({ vorgang: v.id.slice(0, 8), faden }, 'v2039 Gespräch zum Vorgang angelegt');
+    }
+    return { titel: v.titel, faden };
+  }
+
+  private async vorgangBesprochen(faden: string, frage: string, antwort: string): Promise<void> {
+    try {
+      const { VORGANG_FADEN } = await import('./vorgaenge/vorgang-gespraech.js');
+      const id8 = VORGANG_FADEN.exec(faden)?.[1]; const owner = this.tryOwner(); const repo = await this.vorgangRepo();
+      const v = id8 && owner && repo ? await repo.holeKurz(owner, id8) : null;
+      if (v) await repo!.besprochen(owner!, v.id, faden, redactSecrets(frage), redactSecrets(antwort));
+    } catch (err) { this.logger.warn({ err: (err as Error).message, faden }, 'v2039 Schritt „besprochen“ nicht gespeichert'); }
+  }
+
+  /** Standardreaktion „untersuchen“: Modellrunde im Vorgangsfaden, in der jeder Aufruf gegen den Lese-Katalog geprüft wird. */
+  private async vorgangUntersuchen(owner: string, id: string, auftrag: string): Promise<void> {
+    try {
+      const { LESE_KATALOG } = await import('./nachforschen/rezepte.js');
+      const g = await this.vorgangGespraechOeffnen(owner, id);
+      const ok = g ? await this.fortsetzungImOwnerChat(auftrag, { id: `vorgang-${id.slice(0, 8)}`, platform: 'api', chatId: `owner:faden:${g.faden}`, userId: owner, unbeaufsichtigt: true, nurLesen: true, allowedSkills: Object.keys(LESE_KATALOG) }) : false;
+      if (!ok) throw new Error('kein Ergebnis');
+      this.logger.info({ vorgang: id.slice(0, 8), faden: g?.faden }, 'v2039 Untersuchung nach Standardreaktion');
+    } catch (err) {
+      this.logger.warn({ err: (err as Error).message, vorgang: id.slice(0, 8) }, 'v2039 Untersuchung nach Standardreaktion fehlgeschlagen');
+      await (await this.vorgangRepo())?.schritt({ vorgangId: id, userId: owner, art: 'fehlgeschlagen', beschreibung: 'Die Untersuchung nach deiner Regel ist fehlgeschlagen. Bitte entscheide selbst.', quelle: 'regel' }).catch(() => undefined);
+    }
+  }
+
+  private async vorgangSkillAnmelden(): Promise<void> {
+    const { VorgangSkill } = await import('./vorgaenge/vorgang-skill.js');
+    this.skillRegistry.register(new VorgangSkill({
+      // wie beim Fernzugriff: eine in Telegram bestätigte Aktion läuft unter der Plattform-Kennung des Owners
+      istOwner: (ctx) => {
+        const owner = new Set([this.ownerMasterUserId, this.tryOwner(), this.config.security?.ownerUserId].filter((x): x is string => !!x));
+        return [ctx.masterUserId, ctx.userId, ...(ctx.linkedPlatformUserIds ?? [])].some(id => !!id && owner.has(id));
+      },
+      zeigen: async (id8) => (await this.vorgangGespraechKontext(id8))?.text,
+      hole: async (id8) => { const o = this.tryOwner(); return o ? (await (await this.vorgangRepo())?.holeKurz(o, id8)) ?? null : null; },
+      notiz: async (id, text) => { const o = this.tryOwner(); if (o) await (await this.vorgangRepo())?.schritt({ vorgangId: id, userId: o, art: 'notiz', beschreibung: text, quelle: 'gespraech' }); },
+      abschliessen: async (id, body) => (await this.ownerAnsichten(WEB_OWNER_QUELLE))?.vorgangAbschliessen(id, body) ?? null,
+      bestaetigung: async (frage, herkunft) => {
+        const chatId = this.config.security?.ownerUserId ?? '';
+        if (!this.confirmationQueue || !chatId) return false;
+        const platform = this.config.telegram?.enabled ? 'telegram' : 'api';
+        return (await this.confirmationQueue.enqueue({ chatId, platform, source: 'geraet', sourceId: `vorgang-${String(frage.params.vorgang)}-${Date.now()}`, description: frage.description, skillName: 'vorgang', skillParams: frage.params, timeoutMinutes: 60, ...(herkunft && herkunft.chatId !== chatId ? { herkunft } : {}) })) !== false;
+      },
+    }));
+  }
+
   private async meldeInFaden(faden: string, text: string): Promise<void> {
     await this.meldungSpeichern(text, { platform: 'api', chatId: `owner:faden:${faden}` }).catch((err: Error) => this.logger.warn({ err: err.message, faden }, 'v1419 Faden-Meldung nicht gespeichert'));
     const gw = this.geraeteGateway; const istOwner = this.istOwnerGeraetGemerkt;
@@ -20755,7 +20891,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
     await this.conversationRepo.addMessage(c.id, 'assistant', text, undefined, 'meldung');
   }
 
-  private async fortsetzungImOwnerChat(text: string, opts: { id: string; allowedSkills?: string[]; platform?: string; chatId?: string; userId?: string; unbeaufsichtigt?: boolean; tier?: import('@alfred/types').ModelTier; herkunft?: { chatId: string; platform: string; userId: string }; ablageAnhaenge?: import('@alfred/types').SkillResultAttachment[] }): Promise<boolean> {
+  private async fortsetzungImOwnerChat(text: string, opts: { id: string; allowedSkills?: string[]; platform?: string; chatId?: string; userId?: string; unbeaufsichtigt?: boolean; nurLesen?: boolean; tier?: import('@alfred/types').ModelTier; herkunft?: { chatId: string; platform: string; userId: string }; ablageAnhaenge?: import('@alfred/types').SkillResultAttachment[] }): Promise<boolean> {
     const ownerPlatform = (opts.platform ?? (this.config.telegram?.enabled ? 'telegram' : this.config.discord?.enabled ? 'discord' : this.config.whatsapp?.enabled ? 'whatsapp' : 'api')) as Platform;
     const ownerChatId = opts.chatId ?? this.config.security?.ownerUserId ?? '';
     // v1324 — kam der Auftrag aus einer anderen Sitzung (Desktop-App, Terminal), läuft die Fortsetzung dort: die Antwort steht in
@@ -20767,7 +20903,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
     try {
       const result = await this.pipeline.process({
         id: `${opts.id}-${Date.now()}`, platform, chatId, chatType: 'dm', userId: h?.userId ?? opts.userId ?? chatId, userName: 'owner', // userId: A2 — Runde direkt in einem Owner-Faden
-        text, timestamp: new Date(), metadata: { scheduled: true, originalChatId: chatId, ...(opts.unbeaufsichtigt ? { unbeaufsichtigt: true } : {}), ...(opts.allowedSkills ? { allowedSkills: opts.allowedSkills } : {}), ...(opts.tier ? { tier: opts.tier } : {}), ...(opts.ablageAnhaenge?.length ? { ablageAnhaenge: opts.ablageAnhaenge } : {}) }, // v1295 — Tier für Vorhaben; v1347 Anhänge der Freigabe ablegen
+        text, timestamp: new Date(), metadata: { scheduled: true, originalChatId: chatId, ...(opts.unbeaufsichtigt ? { unbeaufsichtigt: true } : {}), ...(opts.nurLesen ? { nurLesen: true } : {}), ...(opts.allowedSkills ? { allowedSkills: opts.allowedSkills } : {}), ...(opts.tier ? { tier: opts.tier } : {}), ...(opts.ablageAnhaenge?.length ? { ablageAnhaenge: opts.ablageAnhaenge } : {}) }, // v1295 — Tier für Vorhaben; v1347 Anhänge der Freigabe ablegen
       } as NormalizedMessage);
       if (!result?.text) return false;
       const ziele: Array<{ platform: Platform; chatId: string }> = [{ platform, chatId }];

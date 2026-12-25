@@ -5,11 +5,12 @@ import { randomUUID } from 'node:crypto';
  * v1362 — Spec „Entscheiden statt Abhaken" (Baustein D, Stufe E1): Regeln sind Entscheidungen des Owners für die Zukunft
  * — wie mit einem Befund (Quelle + Gegenstand) umgegangen wird. E1 kennt zwei Wirkungen:
  *   stumm         — aus diesem Befund entsteht bis `bis` kein Vorgang (der Befund selbst bleibt sichtbar)
- *   immer_fragen  — aus diesem Befund entsteht immer sofort ein Vorgang (gegen künftige Haltefristen, E2)
+ *   immer_fragen  — aus diesem Befund entsteht immer sofort ein Vorgang (ohne Haltefrist, wirksam seit v2039)
+ *   standard_option (v2039, V4) — Alfred wählt beim nächsten Auftreten selbst die Möglichkeit `wert`; nur vom Owner setzbar
  * Herkunft owner (beim Abschluss gewählt) oder alfred (Vorschlag nach dreimal „kein Problem" — wird erst durch
  * „Übernehmen" aktiv). Widerrufbar; abgelaufene Regeln wirken nicht mehr.
  */
-export type RegelWirkung = 'stumm' | 'immer_fragen';
+export type RegelWirkung = 'stumm' | 'immer_fragen' | 'standard_option';
 export type RegelStatus = 'aktiv' | 'vorgeschlagen' | 'widerrufen' | 'abgelehnt';
 
 export interface Regel {
@@ -20,6 +21,8 @@ export interface Regel {
   /** Titel des Befunds bei Anlage (zur Anzeige) */
   titel: string;
   wirkung: RegelWirkung;
+  /** v2039 — Text der Möglichkeit bei standard_option */
+  wert?: string;
   bis?: string;
   begruendung?: string;
   herkunft: 'owner' | 'alfred';
@@ -30,7 +33,7 @@ export interface Regel {
 }
 
 export interface RegelEingang {
-  quelle: string; gegenstand: string; titel: string; wirkung: RegelWirkung; bis?: string;
+  quelle: string; gegenstand: string; titel: string; wirkung: RegelWirkung; wert?: string; bis?: string;
   begruendung?: string; herkunft: 'owner' | 'alfred'; vorgangId?: string;
 }
 
@@ -53,6 +56,8 @@ export class RegelnRepository {
   }
 
   private async speichere(userId: string, e: RegelEingang, status: RegelStatus): Promise<Regel> {
+    // v2039 — eine Standardreaktion setzt nur der Owner, und nie ohne Möglichkeit
+    if (e.wirkung === 'standard_option' && (e.herkunft !== 'owner' || status !== 'aktiv' || !e.wert?.trim())) throw new Error('Eine Standardreaktion legt nur der Owner fest');
     const jetzt = new Date().toISOString();
     if (status === 'aktiv') {
       await this.db.execute(
@@ -62,9 +67,9 @@ export class RegelnRepository {
     }
     const r: Regel = { id: randomUUID(), userId, ...e, status, erstellt: jetzt, geaendert: jetzt };
     await this.db.execute(
-      `INSERT INTO regeln (id, user_id, quelle, gegenstand, titel, wirkung, bis, begruendung, herkunft, status, vorgang_id, erstellt, geaendert)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [r.id, userId, r.quelle, r.gegenstand, r.titel.slice(0, 300), r.wirkung, r.bis ?? null, r.begruendung?.slice(0, 500) ?? null, r.herkunft, r.status, r.vorgangId ?? null, jetzt, jetzt],
+      `INSERT INTO regeln (id, user_id, quelle, gegenstand, titel, wirkung, bis, begruendung, herkunft, status, vorgang_id, erstellt, geaendert, wert)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [r.id, userId, r.quelle, r.gegenstand, r.titel.slice(0, 300), r.wirkung, r.bis ?? null, r.begruendung?.slice(0, 500) ?? null, r.herkunft, r.status, r.vorgangId ?? null, jetzt, jetzt, r.wert ?? null],
     );
     return r;
   }
@@ -111,7 +116,7 @@ export class RegelnRepository {
   private map(r: Record<string, unknown>): Regel {
     return {
       id: r.id as string, userId: r.user_id as string, quelle: r.quelle as string, gegenstand: r.gegenstand as string,
-      titel: (r.titel as string | null) ?? '', wirkung: r.wirkung as RegelWirkung, bis: (r.bis as string | null) ?? undefined,
+      titel: (r.titel as string | null) ?? '', wirkung: r.wirkung as RegelWirkung, wert: (r.wert as string | null) ?? undefined, bis: (r.bis as string | null) ?? undefined,
       begruendung: (r.begruendung as string | null) ?? undefined, herkunft: r.herkunft as 'owner' | 'alfred',
       status: r.status as RegelStatus, vorgangId: (r.vorgang_id as string | null) ?? undefined,
       erstellt: r.erstellt as string, geaendert: r.geaendert as string,

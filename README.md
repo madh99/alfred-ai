@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2038-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2039-blue" alt="Version">
   <img src="https://img.shields.io/badge/node-%3E%3D20-green" alt="Node">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/typescript-5.7+-blue" alt="TypeScript">
@@ -203,6 +203,7 @@ Native client in `apps/flutter`, one code base for desktop and iPhone:
 - **Chat & threads** — one conversation across all channels plus named threads; pin, archive, group by project, export as Markdown. Replies go back to the channel the question came from.
 - **Voice** — push-to-talk and a custom on-device wake word (ONNX model).
 - **Inbox** — confirmations, tracked cases, tasks and notices in one place; live view of what Alfred is currently doing for requests from other channels.
+- **Cases you decide once** — a case shows the situation, the question and the options with their consequence. For harmless options you can tick "Alfred does this himself next time"; he checks a day later and asks again if the finding is still there. Safety findings, switching devices, money and infrastructure changes always need your yes. "Ask back" opens a conversation about exactly that case.
 - **Files** — drag & drop, attachments, clipboard, file transfer between device and server.
 - **Projects** — dev / deploy / environment views for Claude Code projects (per-stage settings stored encrypted).
 - **Desktop extras** — tray, global hotkeys, quick-ask window (Ctrl+Alt+A), native notifications. Admin pages (CMDB, ITSM, changes, devices …) open the web UI instead of being duplicated.

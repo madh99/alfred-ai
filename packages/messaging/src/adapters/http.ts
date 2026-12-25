@@ -261,6 +261,7 @@ export interface GeraetOwnerAnsichten {
   vorgangAusfuehren?(id: string): Promise<unknown | null>; // v1480
   vorgangSpaeter?(id: string, body: Record<string, unknown>): Promise<unknown | null>; // v1480
   vorgangOption?(id: string, body: Record<string, unknown>): Promise<unknown | null>; // v2033
+  vorgangGespraech?(id: string): Promise<unknown | null>; // v2039
   regeln(): Promise<unknown>; // v1362
   regelAendern(id: string, aktion: unknown): Promise<unknown | null>; // v1362
   beobachter?(): Promise<unknown>; // v1429 R4a
@@ -7347,6 +7348,7 @@ export class HttpAdapter extends MessagingAdapter {
       // v1480 — Ausführen (vorgeschlagene Aktion) und Später (zurückstellen)
       if (bereich === 'vorgaenge' && id && m === 'POST' && body.aktion === 'ausfuehren' && a.vorgangAusfuehren) { const v = await a.vorgangAusfuehren(id); antwort(v ? 200 : 404, v ? { ok: true, ...(v as object) } : { error: 'nicht gefunden' }); return; }
       if (bereich === 'vorgaenge' && id && m === 'POST' && body.aktion === 'spaeter' && a.vorgangSpaeter) { const v = await a.vorgangSpaeter(id, body); antwort(v ? 200 : 404, v ? { ok: true, ...(v as object) } : { error: 'nicht gefunden' }); return; }
+      if (bereich === 'vorgaenge' && id && m === 'POST' && body.aktion === 'gespraech' && a.vorgangGespraech) { const v = await a.vorgangGespraech(id); antwort(v ? 200 : 404, v ? { ok: true, ...(v as object) } : { error: 'nicht gefunden' }); return; }
       if (bereich === 'vorgaenge' && id && m === 'POST' && body.aktion === 'option' && a.vorgangOption) { const v = await a.vorgangOption(id, body); antwort(v ? 200 : 404, v ? { ok: true, ...(v as object) } : { error: 'nicht gefunden' }); return; } // v2033
       if (bereich === 'vorgaenge' && id && m === 'POST' && body.ergebnis) { const v = await a.vorgangAbschliessen(id, body); antwort(v ? 200 : 404, v ? { ok: true, ...(v as object) } : { error: 'nicht gefunden' }); return; }
       if (bereich === 'beobachter' && !id && m === 'GET' && a.beobachter) { antwort(200, await a.beobachter()); return; } // v1429

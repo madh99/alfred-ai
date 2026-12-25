@@ -14,7 +14,7 @@ import { useConfig } from '@/context/ConfigContext';
 import { ABGLEICH_MS, AbgleichHinweis, kurz, mitNeuen, verschwundeneIds } from '@/components/abgleich/Abgleich'; // v1494
 import type { VorgaengeStatus, VorgangDto, VorgangSchrittDto } from '@/lib/alfred-client';
 import {
-  AusfuehrenDialog, SpaeterMenue, VorgangDetail, chatLink, datum, knopfAusfuehren, knopfNeutral, knopfPrimaer, zurueckBis,
+  AusfuehrenDialog, SpaeterMenue, VorgangDetail, oeffneGespraech, datum, knopfAusfuehren, knopfNeutral, knopfPrimaer, zurueckBis,
 } from '@/components/vorgaenge/vorgang-dialoge';
 
 function alter(iso?: string | null): string {
@@ -206,7 +206,7 @@ export function VorgaengePage() {
             {zb
               ? <button disabled={busy} onClick={() => wiederAufnehmen(v)} className={knopfNeutral}>↩ Wieder aufnehmen</button>
               : <SpaeterMenue client={client} v={v} meldung={meldung} onFertig={load} disabled={busy} />}
-            <a href={chatLink(v)} className={knopfNeutral}>↩ Nachfragen</a>
+            <button disabled={busy} onClick={() => oeffneGespraech(client, v, meldung)} className={knopfNeutral}>↩ Nachfragen</button>
           </div>
         )}
       </div>

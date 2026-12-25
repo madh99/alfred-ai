@@ -2705,4 +2705,11 @@ export const PG_MIGRATIONS: PgMigration[] = [
       await db.execute('ALTER TABLE vorgaenge ADD COLUMN IF NOT EXISTS incident_id TEXT', []);
     },
   },
+  {
+    version: 170,
+    description: 'v2039 — regeln.wert: Möglichkeit der Standardreaktion (PG-Spiegel zu SQLite v166).',
+    async up(db) {
+      await db.execute('ALTER TABLE regeln ADD COLUMN IF NOT EXISTS wert TEXT', []);
+    },
+  },
 ];

@@ -3401,4 +3401,12 @@ export const MIGRATIONS: Migration[] = [
       if (!spalten.has('incident_id')) db.exec('ALTER TABLE vorgaenge ADD COLUMN incident_id TEXT');
     },
   },
+  {
+    version: 166,
+    description: 'v2039 — regeln.wert: Möglichkeit der Standardreaktion (SQLite-Spiegel zu PG v170).',
+    up(db) {
+      const spalten = new Set((db.prepare('PRAGMA table_info(regeln)').all() as Array<{ name: string }>).map(s => s.name));
+      if (!spalten.has('wert')) db.exec('ALTER TABLE regeln ADD COLUMN wert TEXT');
+    },
+  },
 ];

@@ -98,8 +98,34 @@ export const REGEL_VORSCHLAG_AB = 3;
 export const STUMM_TAGE = [7, 30, 90] as const;
 export const STUMM_STANDARD_TAGE = 30;
 
+/**
+ * v2039 — „Jedes Mal fragen“ wirkt: Der Vorgang entsteht sofort, ohne Haltefrist und auch für Quellen, die sonst nie einen anlegen.
+ * Bis dahin war die Regel nur gespeichert. Eine Standardreaktion braucht den Vorgang nur bei Quellen ohne eigenen Weg sofort;
+ * sonst bleibt die Haltefrist, weil sich vieles von selbst erledigt.
+ */
+export function faelligMitRegel(f: ReturnType<typeof vorgangFaellig>, wirkung: string | undefined, quelleOhneVorgaenge = false): ReturnType<typeof vorgangFaellig> {
+  if (f === 'sofort') return f;
+  return wirkung === 'immer_fragen' || (wirkung === 'standard_option' && quelleOhneVorgaenge) ? 'faellig' : f;
+}
+
+export type StandardWirkung = 'schliessen' | 'spaeter' | 'untersuchen';
+/**
+ * v2039 (V4) — was Alfred beim nächsten Auftreten selbst tun darf; null = immer fragen. Erlaubt sind nur harmlose Wirkungen im
+ * eigenen Buch: als „kein Problem“ schließen, zurückstellen, nur lesend untersuchen. Nie bei Sicherheit, Abwesenheit, offenem
+ * Auto oder Haus und Alfreds eigenem Zustand. Einen ausgefallenen Host schließt er nie selbst. „Behoben“ behauptet er nie, und
+ * Aufträge mit Wirkung schickt weiter der Owner ab.
+ */
+export function standardErlaubt(s: BefundSchluessel, o: { art?: string; kuenftig?: string; spaeterStunden?: number; auftrag?: string; lesend?: boolean }): StandardWirkung | null {
+  if (nieStummschaltbar(s) || /bei-abwesenheit|offen|entriegelt|unverriegelt/i.test(s.gegenstand)) return null;
+  if (o.auftrag) return o.lesend === true ? 'untersuchen' : null;
+  if (o.spaeterStunden) return 'spaeter';
+  if (o.art !== 'kein_problem' || o.kuenftig) return null;
+  return /^proxmox:.+:offline$/.test(s.gegenstand) ? null : 'schliessen';
+}
+
 /** Regel in einem Satz (App, Lage, Logzeile). */
-export function regelText(r: { titel: string; wirkung: 'stumm' | 'immer_fragen'; bis?: string }, jetzt = new Date()): string {
+export function regelText(r: { titel: string; wirkung: 'stumm' | 'immer_fragen' | 'standard_option'; wert?: string; bis?: string }, jetzt = new Date()): string {
+  if (r.wirkung === 'standard_option') return `${r.titel}: Alfred macht das künftig selbst: „${r.wert ?? '?'}“`;
   if (r.wirkung === 'immer_fragen') return `${r.titel}: jedes Mal fragen`;
   if (!r.bis) return `${r.titel}: nicht melden`;
   const bis = new Date(r.bis);
