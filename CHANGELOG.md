@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Freigaben im Autopilot genau begrenzt (v2036)
+
+- **sudo-Sperre wirkt sofort:** Wird sie während eines Laufs gesetzt, gilt sie auch für diesen Lauf. Bisher erst für den nächsten.
+- **Ein Ja zum Upload gilt für ein Archiv:** Wer nur auf die einzelne Upload-Frage antwortet, gibt damit keine späteren Uploads frei. Für den ganzen Lauf gilt die Freigabe nur, wenn die Karte den Upload genannt hat.
+
 ### Fixed — Autopilot übernimmt nur, was auf der Karte stand (v2035)
 
 - **Gesperrtes sudo gilt weiter:** In solchen Projekten ist der Projektordner nicht als vertraut eingestuft. Befehle dort brauchen wie bisher eine Bestätigung.

@@ -253,7 +253,7 @@ export class SatellitProjekte {
     const g = { ...STANDARD_GRENZEN, ...(o.autopilot ? { maxFixVersuche: AUTOPILOT_FIX_VERSUCHE } : {}), ...(o.grenzen ?? {}) };
     const tfNoetig = testflightZiel(o.ziel);
     // v2035 — Folgelauf ohne Startkarte: hochladen nur, wenn der Owner das beim vorigen Lauf im Verzeichnis freigegeben hat
-    const tfErlaubt = !!o.autopilot && (!o.ohneRueckfrage || this.letzterImVerzeichnis(o.geraetId, o.projekt)?.testflight?.erlaubt === true);
+    const tfErlaubt = !!o.autopilot?.upload && (!o.ohneRueckfrage || this.letzterImVerzeichnis(o.geraetId, o.projekt)?.testflight?.erlaubt === true);
     const roh = await this.d.planen(o.ziel, o.kontext);
     if (!roh.length) throw new Error('Der Planer lieferte keine Etappen');
     const plan = begrenzePlan(roh, g.maxEtappen);
@@ -321,7 +321,7 @@ export class SatellitProjekte {
       if (f.art === 'weiter' && f.ownerAbnahme) { await this.ownerAbnahme(s); return; } // v1484 F1
       if (f.art === 'pruefung' && f.pruefVorschlag?.length) { await this.uebernimmPruefbefehle(s, f.pruefVorschlag); return; } // v1485 F2
       s.status = 'laeuft';
-      if (f.art === 'testflight' && s.testflight?.archiv) { s.testflight.erlaubt = true; await this.testflightHochladen(s); return; } // v2034
+      if (f.art === 'testflight' && s.testflight?.archiv) { await this.testflightHochladen(s); return; } // v2036 — gilt nur für dieses Archiv, nicht für den Lauf oder Folgeläufe
       if (f.art === 'owner') { // v2034 — Handgriff erledigt: Upload wiederholen bzw. Etappe neu starten
         if (s.testflight?.archiv && s.testflight.phase === 'hochladen') { await this.testflightHochladen(s); return; }
         s.hinweise = [...(s.hinweise ?? []), `Der Owner meldet als erledigt: ${(s.ownerGefragt ?? []).slice(-6).join(' | ')}. Prüfe es und mach weiter.`];
@@ -335,12 +335,12 @@ export class SatellitProjekte {
    * v2034 — Autopilot für einen laufenden Lauf ein- oder ausschalten (Einschalten nur nach einer Bestätigung des Owners, das prüft
    * der Aufrufer). Offene Rückfragen, die der Autopilot selbst entscheiden darf, sind damit beantwortet.
    */
-  async autopilotSetzen(id: string, an: boolean): Promise<boolean> {
+  async autopilotSetzen(id: string, an: boolean, /** v2036 — die bestätigte Karte nannte den Upload zu TestFlight */ upload = false): Promise<boolean> {
     const s = this.staende.get(id);
     if (!s || s.status === 'fertig' || s.status === 'abgebrochen') return false;
     s.autopilot = an || undefined;
     if (an) s.grenzen.maxFixVersuche = Math.max(s.grenzen.maxFixVersuche, AUTOPILOT_FIX_VERSUCHE);
-    if (an && testflightZiel(s.ziel)) s.testflight = { ...(s.testflight ?? {}), noetig: true, erlaubt: true };
+    if (an && testflightZiel(s.ziel)) s.testflight = { ...(s.testflight ?? {}), noetig: true, erlaubt: upload || undefined };
     else if (s.testflight) s.testflight.erlaubt = undefined; // v2035 — steht der Upload nicht auf der Karte, bleibt er eine eigene Frage
     this.sichere(s);
     this.d.logger.info({ id, an }, 'v2034 Autopilot geändert');
@@ -351,6 +351,19 @@ export class SatellitProjekte {
       void this.antwort(id, f.nonce);
     }
     return true;
+  }
+
+  /**
+   * v2036 — sudo-Sperre des Projekts gilt sofort auch für laufende Läufe. Aufheben wirkt erst beim nächsten Lauf: hier ist nicht
+   * erkennbar, ob daneben die Sperre am Gerät gilt.
+   */
+  sudoSperren(akteId: string): number {
+    let n = 0;
+    for (const s of this.staende.values()) {
+      if (s.akteId !== akteId || s.sudoSperre || s.status === 'fertig' || s.status === 'abgebrochen') continue;
+      s.sudoSperre = true; this.sichere(s); n++;
+    }
+    return n;
   }
 
   /** v2034 — Ordner laufender, freigegebener Autopilot-Läufe eines Geräts: Lese- und Prüfbefehle dort brauchen keine Einzelbestätigung (v2035: nicht bei sudo-Sperre, Projektskripte liefen sonst außerhalb der Sperre). */

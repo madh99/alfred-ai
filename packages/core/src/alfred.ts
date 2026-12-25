@@ -19847,12 +19847,14 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       if (!l) return { success: false, error: `${t.akte.name} hat keinen laufenden Lauf. Neue Läufe starten von selbst mit Autopilot; die Startkarte nennt den Umfang.` };
       if (!an) return (await projekte.autopilotSetzen(l.id, false)) ? { success: true, display: `Autopilot für ${t.akte.name} (${l.id}) ist aus.` } : { success: false, error: 'nicht möglich' };
       if (l.autopilot) return { success: true, display: `Autopilot für ${t.akte.name} (${l.id}) ist schon an.` };
-      if (bestaetigt) return this.deployFreigaben.loese(bestaetigt, l.id, 'autopilot') && (await projekte.autopilotSetzen(l.id, true)) ? { success: true, display: `Autopilot für ${t.akte.name} (${l.id}) ist an.${l.status === 'angehalten' ? ' Der Lauf ist angehalten und kann mit „Fortsetzen“ weitergehen.' : ''}` } : { success: false, error: 'Bestätigung ungültig, abgelaufen oder der Lauf ist zu Ende' };
+      const frei = bestaetigt ? this.deployFreigaben.loese(bestaetigt, l.id, 'autopilot') : undefined;
+      if (bestaetigt) return frei && (await projekte.autopilotSetzen(l.id, true, frei.wert === 'upload')) ? { success: true, display: `Autopilot für ${t.akte.name} (${l.id}) ist an.${l.status === 'angehalten' ? ' Der Lauf ist angehalten und kann mit „Fortsetzen“ weitergehen.' : ''}` } : { success: false, error: 'Bestätigung ungültig, abgelaufen oder der Lauf ist zu Ende' };
       if (!this.confirmationQueue) return { success: false, error: 'Bestätigungen nicht verfügbar' };
-      const nonce = this.deployFreigaben.stelle(l.id, 'autopilot', undefined, 24 * 3_600_000);
       const g = gw.geraetNachName(l.geraetId);
+      const tf = testflightZiel(l.ziel) ? (g?.aktionen.includes('testflight_hochladen') ? 'bereit' as const : 'fehlt' as const) : undefined;
+      const nonce = this.deployFreigaben.stelle(l.id, 'autopilot', undefined, 24 * 3_600_000, undefined, undefined, tf === 'bereit' ? 'upload' : undefined); // v2036 — Umfang der Karte
       const ok = await this.confirmationQueue.enqueue({ chatId: this.config.security?.ownerUserId ?? '', platform: this.config.telegram?.enabled ? 'telegram' : 'api', source: 'geraet', sourceId: `autopilot-${l.id}-${Date.now()}`,
-        description: [`🧭 Autopilot für „${t.akte.name}“ einschalten (Lauf ${l.id}, Etappe ${l.nr}/${l.plan.length} auf ${l.geraet})?`, ...autopilotKarte(testflightZiel(l.ziel) ? { testflight: g?.aktionen.includes('testflight_hochladen') ? 'bereit' : 'fehlt' } : {}).filter(z => !z.startsWith('Lieber'))].join('\n'),
+        description: [`🧭 Autopilot für „${t.akte.name}“ einschalten (Lauf ${l.id}, Etappe ${l.nr}/${l.plan.length} auf ${l.geraet})?`, ...autopilotKarte(tf ? { testflight: tf } : {}).filter(z => !z.startsWith('Lieber'))].join('\n'),
         skillName: 'project_agent', skillParams: { action: 'projekt_autopilot', projekt: t.akte.id, autopilot: true, bestaetigt: nonce }, timeoutMinutes: 720 });
       return ok ? { success: true, data: { bestaetigung: true }, display: 'Zur Bestätigung gestellt. Nach diesem einen Ja läuft das Projekt ohne weitere Rückfragen bis zum Ziel.' } : { success: false, error: 'Bestätigung konnte nicht gestellt werden' };
     };
@@ -20210,7 +20212,8 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
         const t = await akteAus(ref);
         if ('fehler' in t) return { success: false, error: t.fehler };
         await aktenRepo!.setzeSudoSperre(t.o, t.akte.id, an);
-        return { success: true, display: `${t.akte.name}: sudo in Claude-Code-Aufträgen ${an ? 'gesperrt' : 'erlaubt'} (gilt ab dem nächsten Auftrag).` };
+        if (an) projekte.sudoSperren(t.akte.id); // v2036
+        return { success: true, display: `${t.akte.name}: sudo in Claude-Code-Aufträgen ${an ? 'gesperrt (gilt ab dem nächsten Auftrag, auch im laufenden Lauf)' : 'erlaubt (gilt ab dem nächsten Lauf)'}.` };
       },
       archivieren: async (ref) => {
         const t = await akteAus(ref);

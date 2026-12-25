@@ -266,6 +266,24 @@ describe('Autopilot: Umfang der Freigabe (v2035)', () => {
     await a.los({ sudoSperre: 'projekt' });
     expect(a.p.autopilotOrdner('mac')).toEqual([]);
   });
+  it('sudo-Sperre während des Laufs wirkt sofort', async () => {
+    const a = aufbau();
+    const s = await a.los({ akteId: 'prj-1' });
+    expect(a.p.autopilotOrdner('mac')).toHaveLength(1);
+    expect(a.p.sudoSperren('prj-1')).toBe(1);
+    expect(a.p.autopilotOrdner('mac')).toEqual([]);
+    await a.ende(s);
+    expect(a.von('auftrag_starten')[1]!.params.sudo_sperre).toBe(true);
+  });
+  it('fehlte der Apple-Schlüssel auf der Startkarte, wird vor dem Upload gefragt; das Ja gilt nur für dieses Archiv', async () => {
+    const a = aufbau({ plan: ['Spiel'] });
+    const s = await a.los({ ziel: 'bis TestFlight', autopilot: { upload: false } });
+    await a.ende(s, 'TESTFLIGHT: a.xcarchive');
+    expect(a.von('testflight_hochladen')).toHaveLength(0);
+    await a.p.antwort(s.id, a.fragen.at(-1)!.nonce); await a.ruhe();
+    expect(a.von('testflight_hochladen')).toHaveLength(1);
+    expect(a.p.hole(s.id)!.testflight!.erlaubt).toBeUndefined();
+  });
   it('Einschalten ohne TestFlight im Ziel beantwortet die Upload-Frage nicht', async () => {
     const a = aufbau({ plan: ['Spiel'] });
     const s = await a.los({ autopilot: undefined, pruefBefehle: ['x'] });
@@ -289,7 +307,9 @@ describe('Autopilot nachträglich', () => {
     const a = aufbau();
     const s = await a.los({ ziel: 'Spiel bis TestFlight', autopilot: undefined });
     a.p.hole(s.id)!.testflight = undefined;
-    await a.p.autopilotSetzen(s.id, true);
+    await a.p.autopilotSetzen(s.id, true); // Karte ohne Upload (Schlüssel fehlte)
+    expect(a.p.hole(s.id)!.testflight).toEqual({ noetig: true });
+    await a.p.autopilotSetzen(s.id, true, true);
     expect(a.p.hole(s.id)!.testflight).toMatchObject({ noetig: true, erlaubt: true });
   });
   it('Einschalten beantwortet die offene Abnahmefrage, Ordner gilt nur während des Laufs', async () => {
