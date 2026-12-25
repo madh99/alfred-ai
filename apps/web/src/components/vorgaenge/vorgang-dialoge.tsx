@@ -39,6 +39,7 @@ export const SPAETER_WAHL: { key: string; label: string; w: { stunden?: number; 
   { key: '168', label: 'In einer Woche', w: { stunden: 168 } },
 ];
 
+const entwurfLink = (text: string) => `/alfred/chat/?draft=${encodeURIComponent(text)}`;
 export const chatLink = (v: VorgangDto) => `/alfred/chat/?draft=${encodeURIComponent(`Wie steht es um „${v.titel}“?`)}`;
 
 export const knopf = 'px-2.5 py-1 text-xs rounded border disabled:opacity-40';
@@ -164,14 +165,28 @@ export function VorgangDetail({ client, v, schritte, meldung, onClose, onFertig,
 
   const waehleArt = (a: VorgangErgebnisEingabe['art']) => { setArt(a); setKuenftig(kuenftigVorauswahl(a, v)); };
 
-  // v2032 — Option der Karte: füllt nur den Abschluss vor, führt nichts aus
+  // v2033 — Option der Karte: zuerst wählen (zeigt die Folge), dann ausführen; der Abschluss unten bleibt zum Anpassen vorgefüllt
+  const [gewaehlt, setGewaehlt] = useState<VorgangKarteOption | null>(null);
   const waehleOption = (o: VorgangKarteOption) => {
-    if (!o.art) return;
+    setGewaehlt(o);
+    if (!o.art) { setArt(null); return; }
     waehleArt(o.art);
     if (o.kuenftig === 'stumm' && !nieStumm) setKuenftig('stumm');
     setMassnahme(o.art === 'behoben' ? o.text : '');
     setEntscheidung(o.art === 'entschieden' ? o.text : '');
     setText(o.art === 'kein_problem' || o.art === 'anders' ? o.text : '');
+  };
+
+  const ausfuehrenOption = async (o: VorgangKarteOption) => {
+    setSendet(true);
+    try {
+      const r = await client.vorgangOption(v.id, o.text);
+      meldung(r.zurueckBis ? `⏰ Zurückgestellt bis ${datum(r.zurueckBis)}: ${v.titel}` : `📋 Abgeschlossen: ${v.titel} — ${o.text}${r.regel ? ` · Regel: ${r.regel}` : ''}${r.vorschlag ? ` · Alfred schlägt vor: ${r.vorschlag} (Befunde › Regeln)` : ''}`);
+      onFertig();
+    } catch (err) {
+      meldung(`📋 Nicht ausgeführt: ${(err as Error).message}`);
+      setSendet(false);
+    }
   };
 
   const abschliessen = async () => {
@@ -205,7 +220,7 @@ export function VorgangDetail({ client, v, schritte, meldung, onClose, onFertig,
       </div>
       {v.incident && (
         <div className="mb-3 text-sm text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2 break-words select-text">
-          Wird im Incident {v.incident.id.slice(0, 8)} bearbeitet: {v.incident.titel}. Der Vorgang schließt sich mit ihm.
+          Wird im Incident {v.incident.id.slice(0, 8)} bearbeitet: {v.incident.titel}
         </div>
       )}
       {v.karte ? (
@@ -215,10 +230,21 @@ export function VorgangDetail({ client, v, schritte, meldung, onClose, onFertig,
           <Feld name="Frage" wert={v.karte.frage} />
           <div className="mb-2">
             <div className="text-[11px] text-gray-500 mb-1">Möglichkeiten</div>
-            {v.karte.optionen.map(o => (offen && o.art
-              ? <button key={o.text} type="button" disabled={sendet} onClick={() => waehleOption(o)} title="Füllt den Abschluss unten vor"
-                  className="block w-full text-left text-sm text-sky-200 border border-[#2a2a2a] hover:border-sky-500/50 rounded-lg px-3 py-1.5 mb-1 disabled:opacity-40">{o.text}</button>
+            {v.karte.optionen.map(o => (offen && o.folge
+              ? <button key={o.text} type="button" disabled={sendet} onClick={() => waehleOption(o)} title={o.folge}
+                  className={clsx('block w-full text-left text-sm text-sky-200 border hover:border-sky-500/50 rounded-lg px-3 py-1.5 mb-1 disabled:opacity-40', gewaehlt?.text === o.text ? 'border-sky-500/60 bg-sky-500/10' : 'border-[#2a2a2a]')}>{o.text}</button>
               : <div key={o.text} className="text-sm text-gray-200 border border-transparent px-3 py-1.5 mb-1">{o.text}</div>))}
+            {offen && gewaehlt?.folge && (
+              <div className="mt-2 rounded-lg border border-sky-500/30 bg-sky-500/5 px-3 py-2">
+                <div className="text-xs text-gray-300">{gewaehlt.folge}</div>
+                {gewaehlt.auftrag && <div className="text-xs text-gray-400 mt-1 break-words select-text">{gewaehlt.auftrag}</div>}
+                <div className="mt-2">
+                  {gewaehlt.auftrag
+                    ? <a href={entwurfLink(gewaehlt.auftrag)} className={knopfPrimaer}>In den Chat übernehmen</a>
+                    : <button type="button" disabled={sendet} onClick={() => ausfuehrenOption(gewaehlt)} className={knopfPrimaer}>{sendet ? 'Führt aus…' : '✓ So machen'}</button>}
+                </div>
+              </div>
+            )}
           </div>
           <Feld name="Vorschlag" wert={v.karte.vorschlag} />
         </>

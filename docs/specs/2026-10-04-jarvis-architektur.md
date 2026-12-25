@@ -1436,7 +1436,8 @@ Jeder Schritt bekommt eine eigene Version und einen Live-Beweis.
 - **E3/V2, Teil 1:** Karte (Lage, Frage, Optionen, Vorschlag) aus Vorlagen je Befundart (`vorgaenge/karte.ts`), beim Abruf berechnet, nicht gespeichert. **Abweichung:** Die Diagnose füllt nicht Frage und Optionen, sie ergänzt nur die Lage, und das erst ab „mittel“ (91 von 149 Diagnosen waren „niedrig“).
 - **Neu:** ein Sammelvorgang je Abwesenheit (`haus:abwesenheit`), Ende bei der Rückkehr.
 - **V6, Teil 1:** `vorgaenge.incident_id`, Abgleich alle 10 Minuten (`vorgaenge/itsm-verweis.ts`). Eine Meldung je Gegenstand fehlt noch.
-- **Offen:** Ausführen einer gewählten Option (V3), Karte für Vorgänge aus freien Hinweisen (`reasoning-insight`), E4–E6, V4, V5.
+- **v2033:** Gewählte Optionen wirken: Abschluss samt Regel, Zurückstellen oder fertiger Auftrag für den Chat (`aktion: 'option'`, Wirkung aus der Karte am Server). Geräteaktionen bleiben beim Bestätigungsweg des Chats.
+- **Offen:** Karte für Vorgänge aus freien Hinweisen (`reasoning-insight`), E4–E6, V4, V5.
 
 ### Umsetzungsstand
 

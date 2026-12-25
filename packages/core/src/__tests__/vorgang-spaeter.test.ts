@@ -24,6 +24,29 @@ describe('v1480 Vorgänge: Später und Ausführen', () => {
     await expect(a.vorgangSpaeter('v1', { stunden: 5 })).rejects.toThrow('stunden');
   });
 
+  it('v2033 — Möglichkeit wählen: Regel, Zurückstellen, Auftrag, unbekannt; die Wirkung bestimmt der Server', async () => {
+    const abschluss: unknown[] = [], regeln: Array<{ bis?: string; wirkung: string }> = [];
+    const o = new OwnerAnsichten({
+      ...deps,
+      vorgangHolen: async () => ({ titel: 'MacBook getrennt', dedupeKey: 'befund:geraete:geraet:MacBook:getrennt', status: 'offen' }) as never,
+      vorgangAbschliessen: async (_u, _id, e) => { abschluss.push(e); return { titel: 'MacBook getrennt', ergebnis: 'Kein Problem' }; },
+      regeln: { liste: async () => [], vorschlagen: async () => null, setzeStatus: async () => null, hole: async () => null, anlegen: async (e: { bis?: string; wirkung: string }) => { regeln.push(e); return { ...e, id: 'r', status: 'aktiv', erstellt: '' } as never; } } as never,
+      vorgangKarte: async (_u, id) => (id === 'v1' ? { optionen: [{ text: 'Nie', art: 'kein_problem', kuenftig: 'stumm' }, { text: 'Fertig', art: 'behoben' }, { text: 'Später', spaeterStunden: 168 }, { text: 'Untersuchen', auftrag: 'x' }, { text: 'Hinweis' }] } : null),
+    });
+    expect((await o.vorgangOption('v1', { option: 'Nie' }))?.regel).toContain('nicht melden bis');
+    expect(regeln).toHaveLength(1);
+    expect(regeln[0]).toMatchObject({ wirkung: 'stumm', bis: '2026-11-15T10:00:00.000Z' });
+    await o.vorgangOption('v1', { option: 'Fertig', kuenftig: { art: 'stumm' }, ergebnis: { art: 'anders' } }); // Zusätze des Clients zählen nicht
+    expect(regeln).toHaveLength(1);
+    expect(abschluss).toMatchObject([{ art: 'kein_problem', text: 'Nie' }, { art: 'behoben', massnahme: 'Fertig' }]);
+    expect((await o.vorgangOption('v1', { option: 'Später' }))?.zurueckBis).toBe('2026-10-23T10:00:00.000Z');
+    await expect(o.vorgangOption('v1', { option: 'Untersuchen' })).rejects.toThrow('führt nichts aus');
+    await expect(o.vorgangOption('v1', { option: 'Hinweis' })).rejects.toThrow('führt nichts aus');
+    await expect(o.vorgangOption('v1', { option: 'gibt es nicht' })).rejects.toThrow('neu laden');
+    expect(abschluss).toHaveLength(2);
+    expect(await o.vorgangOption('v9', { option: 'Nie' })).toBeNull();
+  });
+
   it('Ausführen gibt das Ergebnis durch; unbekannt → null', async () => {
     expect(await a.vorgangAusfuehren('v1')).toEqual({ titel: 'Domain', erfolg: true, text: 'Erinnerung gesetzt' });
     expect(await a.vorgangAusfuehren('v9')).toBeNull();

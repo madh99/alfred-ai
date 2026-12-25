@@ -6,13 +6,15 @@
  *   Diagnosen waren „niedrig"). Frage, Optionen und Vorschlag bleiben immer die der Vorlage.
  * - Die Frage enthält keine Messwerte: sie steht als „nächster Schritt" am Vorgang und ist Teil der Hinweis-Signatur —
  *   ein wechselnder Wert würde denselben Hinweis erneut zustellen.
- * - Optionen führen nichts aus. `art`/`kuenftig` füllen nur den Abschluss-Dialog vor.
+ * - v2033 — eine gewählte Option wirkt, und `folge` sagt vorher wie: Abschluss (`art`, dazu `kuenftig`), Zurückstellen
+ *   (`spaeterStunden`) oder ein fertiger Auftrag für den Chat (`auftrag`). Den Auftrag schickt der Owner selbst ab; alles, was
+ *   Geräte oder Server verändert, läuft dort weiter über die gewohnte Bestätigung. Optionen ohne Wirkung sind reine Hinweise.
  */
-import { befundSchluesselAus, nieStummschaltbar, vorgangGegenstand, ABWESENHEIT_GEGENSTAND, type BefundSchluessel } from './regeln.js';
+import { befundSchluesselAus, nieStummschaltbar, vorgangGegenstand, ABWESENHEIT_GEGENSTAND, STUMM_STANDARD_TAGE, type BefundSchluessel } from './regeln.js';
 import { quelleZuKategorie } from '../ereignisse/befunde.js';
 import type { Untersuchung } from '../nachforschen/deutung.js';
 
-export interface KarteOption { text: string; art?: 'behoben' | 'entschieden' | 'kein_problem' | 'anders'; kuenftig?: 'stumm' }
+export interface KarteOption { text: string; art?: 'behoben' | 'entschieden' | 'kein_problem' | 'anders'; kuenftig?: 'stumm'; spaeterStunden?: 24 | 72 | 168; auftrag?: string; folge?: string }
 export interface Karte { lage: string; frage: string; optionen: KarteOption[]; vorschlag: string; diagnose?: { text: string; sicherheit: 'mittel' | 'hoch'; belege: string[] } }
 export interface KarteBefund { quelle: string; gegenstand: string; titel: string; detail?: string | null; entstanden?: string }
 
@@ -21,7 +23,20 @@ interface Vorlage { titel?: string; lage?: string; frage: string; optionen: Kart
 const BEHOBEN = (text: string): KarteOption => ({ text, art: 'behoben' });
 const BEWUSST = (text: string): KarteOption => ({ text, art: 'kein_problem', kuenftig: 'stumm' });
 const OK = (text: string): KarteOption => ({ text, art: 'kein_problem' });
-const ENTSCHIEDEN = (text: string): KarteOption => ({ text, art: 'entschieden' });
+const SPAETER = (text: string, spaeterStunden: 24 | 72 | 168): KarteOption => ({ text, spaeterStunden });
+const AUFTRAG = (text: string, auftrag: string): KarteOption => ({ text, auftrag });
+/** Titel stammen teils aus fremden Quellen (Gerätenamen, Meldungen): einzeilig, gekürzt und als Zitat in den Auftrag. */
+const zitat = (s: string): string => `„${s.replace(/[\s„“"]+/g, ' ').trim().slice(0, 160)}“`;
+const UNTERSUCHEN = (b: KarteBefund, text = 'Alfred die Ursache untersuchen lassen'): KarteOption =>
+  AUFTRAG(text, `Untersuche bitte die Ursache, nur lesend: ${zitat(b.titel)}. Ändere nichts und sag mir, was du gefunden hast und was du vorschlägst.`);
+
+/** Was die Wahl bewirkt, in einem Satz; steht vor dem Ausführen in App und Web. */
+export function folgeText(o: KarteOption): string | undefined {
+  if (o.art) return o.kuenftig === 'stumm' ? `Schließt den Vorgang und meldet das ${STUMM_STANDARD_TAGE} Tage nicht mehr.` : 'Schließt den Vorgang.';
+  if (o.spaeterStunden) return `Stellt den Vorgang ${o.spaeterStunden === 24 ? 'einen Tag' : o.spaeterStunden === 72 ? '3 Tage' : 'eine Woche'} zurück.`;
+  if (o.auftrag) return 'Übernimmt den Auftrag in den Chat. Du schickst ihn selbst ab.';
+  return undefined;
+}
 
 /** Das ⚠️-Segment zu einem Laufwerk aus dem Abschnitt („⚠️ F: 371 GB frei von 3815"). */
 function laufwerkWert(name: string, text: string): string | undefined {
@@ -56,7 +71,7 @@ function vorlage(b: KarteBefund): Vorlage {
 
   if (/^sensorbatterie:.*:(leer|niedrig)$/.test(g)) return {
     frage: 'Wann wird die Batterie getauscht?',
-    optionen: [BEHOBEN('Batterie getauscht'), { text: 'Später tauschen: über „Später“ zurückstellen' }, BEWUSST('Der Sensor wird nicht mehr gebraucht')],
+    optionen: [BEHOBEN('Batterie getauscht'), SPAETER('In einer Woche wieder erinnern', 168), BEWUSST('Der Sensor wird nicht mehr gebraucht')],
     vorschlag: g.endsWith(':leer') ? 'Batterie jetzt tauschen, der Sensor fällt sonst aus.' : 'Beim nächsten Rundgang tauschen.',
   };
   if (/^sensorbatterie:.*:offline$/.test(g)) return {
@@ -68,17 +83,17 @@ function vorlage(b: KarteBefund): Vorlage {
   if (b.quelle === 'energie') {
     if (g === 'hausbatterie:niedrig') return {
       frage: 'Soll die Batterie aus dem Netz geladen werden, oder auf Sonne warten?',
-      optionen: [OK('Auf Sonne warten'), ENTSCHIEDEN('Aus dem Netz laden, wenn der Strom günstig ist'), BEWUSST('Im Winter normal: nicht mehr melden')],
+      optionen: [OK('Auf Sonne warten'), AUFTRAG('Aus dem Netz laden, wenn der Strom günstig ist', 'Die Hausbatterie ist niedrig. Such bitte das günstigste Zeitfenster zum Laden aus dem Netz und schlag es mir vor. Lade erst, wenn ich zustimme.'), BEWUSST('Im Winter normal: nicht mehr melden')],
       vorschlag: 'Auf Sonne warten, solange kein Stromausfall zu überbrücken ist.',
     };
     if (g === 'hausbatterie:vollladung') return {
       frage: 'Soll die Batterie einmal voll geladen werden?',
-      optionen: [ENTSCHIEDEN('Voll laden, im günstigsten Zeitfenster'), OK('Auf den nächsten sonnigen Tag warten')],
+      optionen: [AUFTRAG('Voll laden, im günstigsten Zeitfenster', 'Die Hausbatterie braucht eine Vollladung. Such bitte das günstigste Zeitfenster und schlag es mir vor. Lade erst, wenn ich zustimme.'), OK('Auf den nächsten sonnigen Tag warten')],
       vorschlag: 'Voll laden. Ohne Vollladung wird die Ladestandsanzeige ungenau.',
     };
     if (/:baseline$/.test(g)) return {
       frage: 'Gibt es eine bekannte Erklärung für den ungewöhnlichen Wert?',
-      optionen: [OK('Ja, der Wert ist erklärbar'), BEWUSST('Das ist ab jetzt normal'), { text: 'Nein: Gerät oder Sensor prüfen' }],
+      optionen: [OK('Ja, der Wert ist erklärbar'), BEWUSST('Das ist ab jetzt normal'), UNTERSUCHEN(b, 'Nein: Alfred die Ursache untersuchen lassen')],
       vorschlag: 'Prüfen, ob Wetter oder geänderte Nutzung den Wert erklärt.',
     };
   }
@@ -87,30 +102,30 @@ function vorlage(b: KarteBefund): Vorlage {
     if (/offen|unverriegelt/.test(g)) return { frage: 'Steht das Auto absichtlich offen?', optionen: [BEHOBEN('Geschlossen und verriegelt'), OK('Absichtlich, wird gerade benutzt')], vorschlag: 'Nachsehen und verriegeln.' };
     if (/reifendruck/.test(g)) return { frage: 'Wird der Reifendruck angepasst?', optionen: [BEHOBEN('Druck angepasst'), OK('Die Abweichung ist unkritisch')], vorschlag: 'Beim nächsten Tanken oder Laden anpassen.' };
     if (/soc/.test(g)) return { frage: 'Reicht die Ladung für die nächste Fahrt?', optionen: [OK('Ja, reicht'), BEHOBEN('Auto ist angesteckt')], vorschlag: 'Heute noch anstecken.' };
-    if (/rest|stream|mqtt|oauth|token/.test(g)) return { frage: 'Soll die Verbindung zu BMW erneuert werden?', optionen: [ENTSCHIEDEN('Ja: Alfred im Gespräch sagen „BMW-Anmeldung erneuern“'), BEWUSST('Vorerst ohne BMW-Daten')], vorschlag: 'Erneuern. Bis dahin sind alle BMW-Angaben veraltet.' };
+    if (/rest|stream|mqtt|oauth|token/.test(g)) return { frage: 'Soll die Verbindung zu BMW erneuert werden?', optionen: [AUFTRAG('Ja, Anmeldung erneuern', 'Bitte starte die BMW-Anmeldung neu und gib mir den Link zum Bestätigen.'), BEWUSST('Vorerst ohne BMW-Daten')], vorschlag: 'Erneuern. Bis dahin sind alle BMW-Angaben veraltet.' };
   }
 
   if ((t = g.match(/^geraet:(.+):getrennt$/))) return { frage: `Soll ${t[1]} verbunden sein?`, optionen: [OK('Ist ausgeschaltet oder unterwegs'), BEHOBEN('Alfred-App dort wieder gestartet'), BEWUSST('Wird selten benutzt: nicht mehr melden')], vorschlag: 'Nichts tun, wenn das Gerät aus ist. Sonst die Alfred-App dort starten.' };
   if ((t = g.match(/^geraet:(.+):laufwerk:(.+)$/))) {
     const wert = laufwerkWert(t[2], b.detail ?? '');
-    return { titel: `${t[1]}: Laufwerk ${t[2]} wird voll`, lage: `${t[1]}: Laufwerk ${t[2]} wird voll${wert ? ` (${wert})` : ''}.`, frage: 'Platz schaffen, oder reicht es so?', optionen: [BEHOBEN('Platz geschafft'), BEWUSST('Der Platz reicht')], vorschlag: 'Große und alte Dateien auf dem Laufwerk ansehen.' };
+    return { titel: `${t[1]}: Laufwerk ${t[2]} wird voll`, lage: `${t[1]}: Laufwerk ${t[2]} wird voll${wert ? ` (${wert})` : ''}.`, frage: 'Platz schaffen, oder reicht es so?', optionen: [AUFTRAG('Alfred große und alte Dateien suchen lassen', `Such bitte auf ${zitat(t[1])}, Laufwerk ${t[2]}, die größten und ältesten Dateien und Ordner. Nur auflisten, nichts löschen.`), BEHOBEN('Platz geschafft'), BEWUSST('Der Platz reicht')], vorschlag: 'Große und alte Dateien auf dem Laufwerk ansehen.' };
   }
   if ((t = g.match(/^geraet:(.+):akku$/))) return { frage: `Wird ${t[1]} bald angesteckt?`, optionen: [BEHOBEN('Angesteckt'), OK('Wird gerade nicht gebraucht')], vorschlag: 'Anstecken.' };
-  if ((t = g.match(/^geraet:(.+):verbindungsschleife$/))) return { frage: `Soll die Alfred-App auf ${t[1]} neu gestartet werden?`, optionen: [BEHOBEN('App neu gestartet'), { text: 'Alfred die Ursache untersuchen lassen: über „Nachfragen“' }], vorschlag: 'App auf dem Gerät beenden und neu starten.' };
+  if ((t = g.match(/^geraet:(.+):verbindungsschleife$/))) return { frage: `Soll die Alfred-App auf ${t[1]} neu gestartet werden?`, optionen: [BEHOBEN('App neu gestartet'), UNTERSUCHEN(b)], vorschlag: 'App auf dem Gerät beenden und neu starten.' };
 
   if (/^mikrotik:.*:neu-down$/.test(g)) return { frage: 'Wurde dort ein Kabel oder Gerät absichtlich entfernt?', optionen: [OK('Ja, absichtlich'), BEHOBEN('Kabel oder Gerät wieder angeschlossen')], vorschlag: 'Kabel und Gegenstelle prüfen.' };
   if ((t = g.match(/^(?:proxmox|arbeitsspeicher):(.+?)(?::ram)?$/)) && (/:ram$/.test(g) || g.startsWith('arbeitsspeicher:'))) return {
     frage: `Braucht ${t[1]} mehr Arbeitsspeicher?`,
-    optionen: [{ text: 'Alfred einen Change für mehr Arbeitsspeicher planen lassen: über „Nachfragen“' }, { text: 'Weiter beobachten' }, BEWUSST('Die Auslastung ist dort normal')],
+    optionen: [AUFTRAG('Alfred einen Change für mehr Arbeitsspeicher planen lassen', `Prüf bitte den Arbeitsspeicher von ${zitat(t[1])} im Gast. Wenn er wirklich knapp ist, plane einen Change für mehr. Nur planen, nichts ausführen.`), SPAETER('Drei Tage weiter beobachten', 72), BEWUSST('Die Auslastung ist dort normal')],
     vorschlag: 'Zuerst die Auslastung im Gast ansehen. Proxmox zählt bei vielen Gästen auch den Zwischenspeicher mit.',
   };
   if ((t = g.match(/^(?:proxmox:(.+):disk|speicher:([^:]+):(.+))$/))) {
     const wo = t[1] ?? `${t[2]} ${t[3]}`;
-    return { frage: `Aufräumen oder vergrößern: ${wo}?`, optionen: [{ text: 'Alfred aufschlüsseln lassen, was den Platz belegt: über „Nachfragen“' }, ENTSCHIEDEN('Datenträger vergrößern'), BEWUSST('Der Platz reicht')], vorschlag: 'Zuerst aufschlüsseln lassen, was den Platz belegt.' };
+    return { frage: `Aufräumen oder vergrößern: ${wo}?`, optionen: [AUFTRAG('Alfred aufschlüsseln lassen, was den Platz belegt', `Schlüssle bitte auf, was den Platz auf ${zitat(wo)} belegt. Nur lesend, nichts löschen.`), AUFTRAG('Alfred das Vergrößern planen lassen', `Plane bitte einen Change, um ${zitat(wo)} zu vergrößern. Nur planen, nichts ausführen.`), BEWUSST('Der Platz reicht')], vorschlag: 'Zuerst aufschlüsseln lassen, was den Platz belegt.' };
   }
-  if ((t = g.match(/^proxmox:(.+):offline$/))) return { frage: `Ist ${t[1]} absichtlich ausgeschaltet?`, optionen: [OK('Ja, absichtlich'), { text: 'Nein: Host und Netz prüfen' }], vorschlag: 'Sofort prüfen, ob der Host erreichbar ist.' };
+  if ((t = g.match(/^proxmox:(.+):offline$/))) return { frage: `Ist ${t[1]} absichtlich ausgeschaltet?`, optionen: [OK('Ja, absichtlich'), UNTERSUCHEN(b, 'Nein: Alfred Host und Netz prüfen lassen')], vorschlag: 'Sofort prüfen, ob der Host erreichbar ist.' };
   if ((t = g.match(/^unifi:device:(.+)$/))) return { frage: `Soll ${t[1]} in Betrieb sein?`, optionen: [BEHOBEN('Strom oder Netzwerkkabel wieder angeschlossen'), BEWUSST('Gerät ist bewusst aus')], vorschlag: 'Stromversorgung und Netzwerkkabel prüfen.' };
-  if (/^unifi:/.test(g)) return { frage: 'Gibt es gerade Probleme mit Internet oder WLAN?', optionen: [OK('Nein, läuft'), { text: 'Ja: Alfred die UniFi-Protokolle ansehen lassen, über „Nachfragen“' }], vorschlag: 'Die offene Meldung in UniFi ansehen.' };
+  if (/^unifi:/.test(g)) return { frage: 'Gibt es gerade Probleme mit Internet oder WLAN?', optionen: [OK('Nein, läuft'), UNTERSUCHEN(b, 'Ja: Alfred die UniFi-Protokolle ansehen lassen')], vorschlag: 'Die offene Meldung in UniFi ansehen.' };
   if (/health-check-failed/.test(g)) return { frage: 'Ist der Dienst selbst gestört oder nur die Abfrage?', optionen: [BEHOBEN('Dienst läuft wieder'), OK('Einzelner Aussetzer')], vorschlag: 'Oberfläche des Dienstes öffnen. Lädt sie, ist es nur die Abfrage.' };
   if (/^homeassistant:.*unavailable/.test(g)) return { frage: 'Sind diese Geräte ausgeschaltet oder gestört?', optionen: [OK('Absichtlich aus'), BEHOBEN('Integration neu geladen oder Gerät wieder verbunden'), BEWUSST('Bleibt so')], vorschlag: 'Prüfen, ob alle betroffenen Entitäten zu einer Integration gehören.' };
 
@@ -120,10 +135,10 @@ function vorlage(b: KarteBefund): Vorlage {
     if (r === 'A2' || r === 'A3') return { frage: 'Wird die Automation noch gebraucht?', optionen: [BEHOBEN('Automation gelöscht'), BEWUSST('Bewusst behalten')], vorschlag: r === 'A3' ? 'Löschen, wenn sie niemand vermisst.' : 'Zuerst prüfen, ob der Auslöser noch lebt.' };
     if (r === 'B1' || r === 'B2') return { frage: 'Ist das Gerät noch in Betrieb?', optionen: [BEHOBEN('Wieder verbunden'), BEHOBEN('In Home Assistant entfernt'), BEWUSST('Bewusst aus')], vorschlag: 'Gibt es das Gerät nicht mehr, in Home Assistant entfernen.' };
   }
-  if (b.quelle === 'licht') return { frage: 'Ist die geänderte Einschaltdauer gewollt?', optionen: [BEWUSST('Ja, so gewollt'), { text: 'Nein: Automation oder Melder prüfen' }], vorschlag: 'Prüfen, ob sich die Nutzung des Raums geändert hat.' };
-  if (b.quelle === 'lebenszeichen') return { frage: 'Behindert dich dieser Ausfall gerade?', optionen: [{ text: 'Alfred die Ursache untersuchen lassen: über „Nachfragen“' }, BEHOBEN('Läuft wieder')], vorschlag: 'Die Ursache untersuchen lassen.' };
+  if (b.quelle === 'licht') return { frage: 'Ist die geänderte Einschaltdauer gewollt?', optionen: [BEWUSST('Ja, so gewollt'), UNTERSUCHEN(b, 'Nein: Alfred Automation und Melder prüfen lassen')], vorschlag: 'Prüfen, ob sich die Nutzung des Raums geändert hat.' };
+  if (b.quelle === 'lebenszeichen') return { frage: 'Behindert dich dieser Ausfall gerade?', optionen: [UNTERSUCHEN(b), BEHOBEN('Läuft wieder')], vorschlag: 'Die Ursache untersuchen lassen.' };
 
-  return { frage: 'Ist das ein Problem?', optionen: [BEHOBEN('Ja, und es ist behoben'), { text: 'Alfred die Ursache untersuchen lassen: über „Nachfragen“' }, BEWUSST('Nein, das ist normal')], vorschlag: 'Die Ursache untersuchen lassen, wenn es nicht erklärbar ist.' };
+  return { frage: 'Ist das ein Problem?', optionen: [BEHOBEN('Ja, und es ist behoben'), UNTERSUCHEN(b), BEWUSST('Nein, das ist normal')], vorschlag: 'Die Ursache untersuchen lassen, wenn es nicht erklärbar ist.' };
 }
 
 /** Karte zu einem Befund; `u` ist das Ergebnis des Nachforschens zu DIESEM Auftreten. */
@@ -131,7 +146,8 @@ export function karteFuer(b: KarteBefund, u?: Pick<Untersuchung, 'hypothese' | '
   const v = vorlage(b);
   // Was nie stummgeschaltet werden darf, bekommt auch keine Option dazu
   const nie = nieStummschaltbar({ quelle: b.quelle, gegenstand: vorgangGegenstand(b.quelle, b.gegenstand) });
-  const optionen = v.optionen.map(o => (nie && o.kuenftig === 'stumm' ? { text: o.text, art: o.art } : o));
+  const optionen = v.optionen.map(o => (nie && o.kuenftig === 'stumm' ? { text: o.text, art: o.art } : o))
+    .map(o => { const folge = folgeText(o); return folge ? { ...o, folge } : o; });
   const mitDiagnose = u && u.sicherheit !== 'niedrig' && u.hypothese.trim() && u.belege.length > 0;
   return {
     lage: v.lage ?? b.titel, frage: v.frage, optionen, vorschlag: v.vorschlag,

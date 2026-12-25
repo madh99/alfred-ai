@@ -5,6 +5,7 @@
  * Gerätetoken soll aber nie fremde Einträge ändern können.
  */
 
+import type { KarteOption } from '../vorgaenge/karte.js';
 import { befundSchluesselAus, nieStummschaltbar, regelText, REGEL_VORSCHLAG_AB, STUMM_TAGE, STUMM_STANDARD_TAGE } from '../vorgaenge/regeln.js';
 
 /** v1362 — Spec „Entscheiden statt Abhaken" (E1) */
@@ -56,6 +57,8 @@ export interface OwnerAnsichtenDeps {
   keinProblemAnzahl?: (userId: string, dedupeKey: string) => Promise<number>;
   /** v1480 — vorgeschlagene Aktion eines Vorgangs ausführen (Klick des Owners = Bestätigung) bzw. zurückstellen */
   vorgangAusfuehren?: (userId: string, id: string) => Promise<{ titel: string; erfolg: boolean; text: string } | null>;
+  /** v2033 — aktuelle Entscheidungskarte eines offenen Vorgangs (null = keine) */
+  vorgangKarte?: (userId: string, id: string) => Promise<{ optionen: KarteOption[] } | null>;
   vorgangZurueckstellen?: (userId: string, id: string, bis: string | null) => Promise<{ titel: string; zurueckBis?: string } | null>;
   regeln?: RegelnDeps;
   /** v1359 — Befunde (Schicht 3) des Owners: offene und kürzlich erledigte */
@@ -400,6 +403,26 @@ export class OwnerAnsichten {
     const r = await this.d.vorgangAusfuehren(this.d.owner, id);
     if (r) this.d.protokoll?.('Vorgang ausgeführt', { id, erfolg: r.erfolg, titel: r.titel.slice(0, 80), text: r.text.slice(0, 160) });
     return r;
+  }
+
+  /**
+   * v2033 — gewählte Möglichkeit der Entscheidungskarte ausführen: abschließen (samt Regel) oder zurückstellen. Der Client nennt nur
+   * den Text der Option; was sie bewirkt, bestimmt die aktuelle Karte am Server. Aufträge übernimmt der Client in den Chat.
+   */
+  async vorgangOption(id: string, body: Record<string, unknown>): Promise<{ titel: string; ergebnis?: string; regel?: string; vorschlag?: string; zurueckBis?: string } | null> {
+    if (!this.d.vorgangKarte) throw new Error('Entscheidungskarte nicht verfügbar');
+    const text = typeof body.option === 'string' ? body.option : '';
+    const karte = await this.d.vorgangKarte(this.d.owner, id);
+    if (!karte) return null;
+    const o = karte.optionen.find(x => x.text === text);
+    if (!o) throw new Error('Diese Möglichkeit gibt es nicht mehr. Bitte neu laden.');
+    this.d.protokoll?.('Möglichkeit gewählt', { id, option: o.text });
+    if (o.art) return this.vorgangAbschliessen(id, {
+      ergebnis: { art: o.art, [o.art === 'behoben' ? 'massnahme' : o.art === 'entschieden' ? 'entscheidung' : 'text']: o.text },
+      kuenftig: { art: o.kuenftig ?? 'wie_heute' },
+    });
+    if (o.spaeterStunden) return this.vorgangSpaeter(id, { stunden: o.spaeterStunden });
+    throw new Error('Diese Möglichkeit führt nichts aus');
   }
 
   /** v1480 — „Später“: stunden (3, 24, 72, 168), „morgen“ (08:00 lokal) oder „zurueck“ (wieder aufnehmen). */

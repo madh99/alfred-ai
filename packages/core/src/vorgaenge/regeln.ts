@@ -75,6 +75,14 @@ export function vorgangFaellig(s: BefundSchluessel, entstanden: string, jetzt: n
 }
 
 /**
+ * v2033 — Zurückgestellt heißt „später daran denken“, nicht „nichts mehr davon hören“: Eine NEUE Sicherheitsmeldung (sofort fällig)
+ * holt den Vorgang zurück. Sonst läge Bewegung bei Abwesenheit oder Rauch bis zu einer Woche verdeckt unter „Zurückgestellt“.
+ */
+export function wecktZurueckgestellten(faellig: ReturnType<typeof vorgangFaellig>, zurueckBis: string | undefined, jetzt: number): boolean {
+  return faellig === 'sofort' && !!zurueckBis && !(Date.parse(zurueckBis) <= jetzt);
+}
+
+/**
  * v1938 — offene Befunde, für die nach der Haltefrist jetzt ein Vorgang fällig ist. Nur Quellen aus dem Weltmodell-Weg
  * (`weltmodellQuellen`, beim Sync gesammelt): licht, cmdb-umgebung, beobachter u. a. legen bewusst nie Vorgänge an.
  * Leere Menge (frisch nach Neustart) → nichts fällig, bis die Quelle einmal synchronisiert hat.

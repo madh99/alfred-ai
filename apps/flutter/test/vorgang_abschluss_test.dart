@@ -64,6 +64,33 @@ void main() {
     expect(find.widgetWithText(TextField, 'Der Sensor ist bewusst weg'), findsOneWidget);
   });
 
+  testWidgets('1.95.0 — Möglichkeit wählen zeigt die Folge; „So machen“ sendet nur den Text, ein Auftrag geht in den Chat', (t) async {
+    final gesendet = <Map<String, dynamic>>[]; final meldungen = <String>[]; String? chat;
+    final v = {'id': 'v7', 'titel': 'MacBook getrennt', 'status': 'offen', 'befund': {'quelle': 'geraete', 'gegenstand': 'x'}, 'nieStumm': false,
+      'karte': {'lage': 'L', 'frage': 'F?', 'vorschlag': 'V', 'optionen': [
+        {'text': 'Selten benutzt', 'art': 'kein_problem', 'kuenftig': 'stumm', 'folge': 'Schließt den Vorgang und meldet das 30 Tage nicht mehr.'},
+        {'text': 'Untersuchen lassen', 'auftrag': 'Untersuche bitte, nur lesend.', 'folge': 'Übernimmt den Auftrag in den Chat. Du schickst ihn selbst ab.'},
+        {'text': 'Nur Hinweis'}]}};
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (ctx) => TextButton(onPressed: () => zeigeVorgang(ctx, v: v, schritte: const [], aufMeldung: meldungen.add, aufNachfragen: (s) => chat = s,
+        json: (pfad, {methode = 'GET', koerper}) async { gesendet.add(koerper!); return {'ok': true, 'regel': 'MacBook: nicht melden bis 24.01.'}; }), child: const Text('auf'))))));
+    Future<void> tippe(Finder f) async { await t.ensureVisible(f); await t.tap(f); await t.pumpAndSettle(); }
+    await tippe(find.text('auf'));
+    expect(find.text('So machen'), findsNothing);
+    expect(find.widgetWithText(OutlinedButton, 'Nur Hinweis'), findsNothing);
+    await tippe(find.widgetWithText(OutlinedButton, 'Selten benutzt'));
+    expect(find.textContaining('30 Tage nicht mehr'), findsOneWidget);
+    expect(gesendet, isEmpty); // Wählen allein führt nichts aus
+    await tippe(find.text('So machen'));
+    expect(gesendet, [{'aktion': 'option', 'option': 'Selten benutzt'}]);
+    expect(meldungen.single, contains('Regel: MacBook'));
+    await tippe(find.text('auf'));
+    await tippe(find.widgetWithText(OutlinedButton, 'Untersuchen lassen'));
+    expect(find.text('Untersuche bitte, nur lesend.'), findsOneWidget);
+    await tippe(find.text('In den Chat übernehmen'));
+    expect(chat, 'Untersuche bitte, nur lesend.');
+    expect(gesendet.length, 1);
+  });
+
   testWidgets('Sicherheitsbefund: „Nicht mehr melden" gesperrt; Vorgang ohne Befund: kein „Und künftig?"', (t) async {
     await oeffne(t, {'id': 'v2', 'titel': 'Rauch Gang', 'status': 'offen', 'befund': {'quelle': 'haus', 'gegenstand': 'haus:rauch:x'}, 'nieStumm': true, 'keinProblemBisher': 5});
     await t.tap(find.text('Kein Problem'));

@@ -5,6 +5,14 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Möglichkeiten eines Vorgangs direkt ausführen (v2033, App 1.95.0)
+
+- **Wählen, Folge lesen, ausführen:** Jede Möglichkeit der Entscheidungskarte sagt vorher, was sie bewirkt. „So machen“ schließt den Vorgang, legt bei „nicht mehr melden“ die Regel für 30 Tage an oder stellt ihn zurück. Bisher füllte ein Klick nur den Abschluss vor.
+- **Aufträge an Alfred:** „Ursache untersuchen lassen“, „Change planen lassen“ und ähnliche Möglichkeiten übernehmen einen fertigen Auftrag in den Chat. Abgeschickt wird er vom Owner. Änderungen an Geräten und Servern laufen weiter über die gewohnte Bestätigung.
+- **Die Wirkung bestimmt der Server:** App und Web nennen nur die gewählte Möglichkeit. Hat sich die Karte inzwischen geändert, wird nichts ausgeführt.
+- **Zurückgestellt verdeckt keine Gefahr:** Eine neue Sicherheitsmeldung (Bewegung bei Abwesenheit, Rauch, Wasser, Alarm) holt einen zurückgestellten Vorgang sofort zurück.
+- **Incident geschlossen:** Automatisch schließt sich nur ein Vorgang mit demselben Alarm-Schlüssel. Wer nur über den Titel zugeordnet war, kommt mit der Lösung des Incidents zur Prüfung zurück. Sicherheitsmeldungen werden nicht über den Titel zugeordnet.
+
 ### Added — Vorgänge sagen, was zu entscheiden ist (v2032, App 1.94.0)
 
 - **Entscheidungskarte:** Jeder Vorgang aus einer Auffälligkeit nennt Lage, Frage, Möglichkeiten und einen Vorschlag. Alles kommt aus festen Vorlagen je Befundart, ohne Modell. Bisher stand dort nur „Owner entscheidet“. Ein Klick auf eine Möglichkeit füllt den Abschluss vor, ausgeführt wird nichts.

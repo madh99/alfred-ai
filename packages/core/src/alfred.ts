@@ -914,7 +914,7 @@ export class Alfred {
         const { RegelnRepository } = await import('@alfred/storage');
         const regelnRepo = new RegelnRepository(adapter);
         this.regelnRepo = regelnRepo;
-        const { haltefristMin, nieStummschaltbar, vorgangFaellig, faelligOhneVorgang, vorgangGegenstand, ABWESENHEIT_GEGENSTAND } = await import('./vorgaenge/regeln.js');
+        const { haltefristMin, nieStummschaltbar, vorgangFaellig, faelligOhneVorgang, vorgangGegenstand, ABWESENHEIT_GEGENSTAND, wecktZurueckgestellten } = await import('./vorgaenge/regeln.js');
         const abwesenheitSchluessel = `befund:haus:${ABWESENHEIT_GEGENSTAND}`; // v2032
         const log = this.logger.child({ component: 'befunde' });
         // v1937 — E2 scharf (Owner 23.11.): Vorgang erst nach der Haltefrist; Sicherheit sofort, Haus-Check nie
@@ -932,6 +932,10 @@ export class Alfred {
             {
               const v = await vorgaengeRepoB.anlegen(befundVorgangFelder(owner, { ...b, quelle }, 'neu auffällig (Weltmodell)')); // v2032 — Frage aus der Vorlage statt „Owner entscheidet"
               await befundeRepo.setzeVorgang(b.id, v.id);
+              if (wecktZurueckgestellten(f, v.zurueckBis, Date.now())) { // v2033
+                await vorgaengeRepoB.zurueckstellen(owner, v.id, null);
+                await vorgaengeRepoB.schritt({ vorgangId: v.id, userId: owner, art: 'notiz', beschreibung: `Wieder aufgenommen, neue Meldung: ${b.titel}`.slice(0, 480), quelle: 'weltmodell' }).catch(() => undefined);
+              }
               // v2032 — jede Meldung einer Abwesenheit steht als Schritt im gemeinsamen Vorgang
               if (quelle === 'haus' && vorgangGegenstand(quelle, b.gegenstand) === ABWESENHEIT_GEGENSTAND) {
                 await vorgaengeRepoB.schritt({ vorgangId: v.id, userId: owner, art: 'notiz', aktion: 'abwesenheit', beschreibung: b.titel, quelle: 'weltmodell' }).catch(() => undefined);
@@ -16966,7 +16970,7 @@ A clean, idiomatic scaffold matching the stack. After this, "npm run dev" (or eq
           const bf = s ? befundZuVorgang(v, offeneBefunde) : undefined;
           const karte = s ? karteZuVorgang(v, bf, bf ? untersuchungAus(await zustandK.get(owner, 'nachforschen', `ergebnis:${bf.id}`).catch(() => null), bf.entstanden) : undefined) : undefined;
           // Apps vor 1.94 kennen die Karte nicht: sie zeigen den nächsten Schritt — dort stehen Frage und Vorschlag
-          const naechsterSchritt = incident ? `Wird im Incident ${incident.id.slice(0, 8)} bearbeitet und schließt sich mit ihm.` : karte ? `${karte.frage} Vorschlag: ${karte.vorschlag}` : v.naechsterSchritt;
+          const naechsterSchritt = incident ? `Wird im Incident ${incident.id.slice(0, 8)} bearbeitet.` : karte ? `${karte.frage} Vorschlag: ${karte.vorschlag}` : v.naechsterSchritt;
           const basis = { ...v, naechsterSchritt, ...(vorschlag ? { vorschlag } : {}), ...(incident ? { incident } : {}), ...(karte ? { karte } : {}) };
           return s ? { ...basis, befund: s, nieStumm: nieStummschaltbar(s), keinProblemBisher: keinProblem.get(v.dedupeKey!) ?? 0 } : basis;
         }));
@@ -18563,6 +18567,13 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       keinProblemAnzahl: async (u, k) => (await new VorgaengeRepository(db).keinProblemJeSchluessel(u)).get(k) ?? 0,
       // v1480 — Ausführen und Später aus der App
       vorgangAusfuehren: (u, id) => this.vorgangVomOwnerAusfuehren(u, id),
+      // v2033 — die Karte wird beim Wählen neu berechnet, nicht vom Client übernommen
+      vorgangKarte: async (u, id) => {
+        const v = await new VorgaengeRepository(db).hole(u, id);
+        if (!v || (v.status !== 'offen' && v.status !== 'wartet')) return null;
+        const { karteZuVorgang, befundZuVorgang } = await import('./vorgaenge/karte.js');
+        return karteZuVorgang(v, befundZuVorgang(v, this.befundeRepo ? await this.befundeRepo.offene(u) : [])) ?? null;
+      },
       vorgangZurueckstellen: async (u, id, bis) => { const v = await new VorgaengeRepository(db).zurueckstellen(u, id, bis); if (v) void this.aktualisiereLage(); return v ? { titel: v.titel, zurueckBis: v.zurueckBis } : null; },
       regeln: this.regelnRepo ? {
         liste: () => this.regelnRepo!.liste(owner),

@@ -67,11 +67,22 @@ describe('v2032 Vorgang ↔ Incident', () => {
     return { r, log };
   };
 
-  it('verweist einmal, schließt mit dem Incident und übernimmt dessen Lösung', async () => {
+  it('v2033 — über Wörter zugeordnet: kommt nach dem Incident zur Prüfung zurück, wird nie still geschlossen', async () => {
     const x = OFFEN[8][0];
     expect((await lauf(x, INC[1])).log).toEqual(['verweis:0f3ee596', 'schritt:Gehört zu Incident 0f3ee596: Commvault Backup-Status unbekannt (fetch failed)']);
     expect((await lauf({ ...x, incidentId: '0f3ee596' }, INC[1])).log).toEqual([]);
-    expect((await lauf({ ...x, incidentId: '0f3ee596' }, { ...INC[1], status: 'closed', resolution: 'Monitoring abgeschaltet' })).log).toEqual(['zu:mit Incident 0f3ee596 geschlossen: Monitoring abgeschaltet']);
+    expect((await lauf({ ...x, incidentId: '0f3ee596' }, { ...INC[1], status: 'closed', resolution: 'Monitoring abgeschaltet' })).log).toEqual(['verweis:null', 'schritt:Incident 0f3ee596 ist geschlossen: Monitoring abgeschaltet. Bitte prüfen, ob damit auch dieser Vorgang erledigt ist.']);
+  });
+
+  it('gleicher Alarm-Schlüssel: schließt mit dem Incident und übernimmt dessen Lösung', async () => {
+    const b = { ...v('a', 'proxmox: dc01 RAM usage 96.0%', 'befund:infra:proxmox:dc01:ram'), incidentId: 'i1' };
+    const i = { id: 'i1', status: 'closed', title: 'proxmox: dc01 RAM usage 95.1%', resolution: 'RAM erhöht' };
+    expect((await lauf(b, i)).log).toEqual(['zu:mit Incident i1 geschlossen: RAM erhöht']);
+    expect((await lauf(b, i, true)).r.geloest).toBe(1);
+  });
+
+  it('v2033 — Sicherheitsmeldungen bekommen keinen Wort-Verweis', () => {
+    expect(gehoertZuIncident(v('a', 'Wasseraustritt im Keller unbekannt'), { id: 'i', status: 'open', title: 'Wasseraustritt im Keller unbekannt' })).toBe(false);
   });
 
   it('bleibt offen, wenn der Befund noch besteht; ein gelöschter Incident löst nur den Verweis', async () => {

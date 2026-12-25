@@ -132,9 +132,12 @@ class _VorgangDialogState extends State<_VorgangDialog> {
 
   void waehleArt(String a) => setState(() { art = a; kuenftig = kuenftigVorauswahl(art: a, befund: befund, nieStumm: nieStumm, keinProblemBisher: keinProblemBisher); });
 
-  /// 1.94.0 — Option der Entscheidungskarte: füllt nur den Abschluss vor, führt nichts aus (Server v2032).
+  /// 1.95.0 — Option der Entscheidungskarte: wählen zeigt die Folge, „So machen“ führt sie aus (Server v2033). Der Abschluss unten
+  /// bleibt zum Anpassen vorgefüllt.
+  Map<String, dynamic>? gewaehlt;
   void waehleOption(Map<String, dynamic> o) {
     final a = o['art'] as String?;
+    setState(() { gewaehlt = o; if (a == null) art = null; });
     if (a == null) return;
     waehleArt(a);
     final t = '${o['text'] ?? ''}';
@@ -144,6 +147,19 @@ class _VorgangDialogState extends State<_VorgangDialog> {
       entscheidung.text = a == 'entschieden' ? t : '';
       text.text = a == 'kein_problem' || a == 'anders' ? t : '';
     });
+  }
+
+  Future<void> ausfuehrenOption(Map<String, dynamic> o) async {
+    setState(() => sendet = true);
+    try {
+      final r = await widget.json('/api/geraete/vorgaenge/${widget.v['id']}', methode: 'POST', koerper: {'aktion': 'option', 'option': o['text']});
+      final zusatz = [if (r['regel'] != null) 'Regel: ${r['regel']}', if (r['vorschlag'] != null) 'Alfred schlägt vor: ${r['vorschlag']} (Befunde › Regeln)'].join(' · ');
+      widget.aufMeldung(r['zurueckBis'] != null ? '⏰ Zurückgestellt bis ${_zeit('${r['zurueckBis']}')}: ${widget.v['titel'] ?? ''}' : '📋 Abgeschlossen: ${widget.v['titel'] ?? ''} — ${o['text']}${zusatz.isEmpty ? '' : ' · $zusatz'}');
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      widget.aufMeldung('📋 Nicht ausgeführt: $e');
+      if (mounted) setState(() => sendet = false);
+    }
   }
 
   Future<void> abschliessen() async {
@@ -180,16 +196,24 @@ class _VorgangDialogState extends State<_VorgangDialog> {
       content: SizedBox(width: 640, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text([vorgangStatusName('${v['status'] ?? ''}'), if (v['besitzer'] == 'user') 'bei dir' else 'bei Alfred', if (v['quelle'] != null) '${v['quelle']}', if (v['erstellt'] != null) 'seit ${_zeit('${v['erstellt']}')}'].join(' · '), style: theme.textTheme.labelMedium?.copyWith(color: dim)),
         const SizedBox(height: 10),
-        if (incident != null) feld('Incident', 'Wird im Incident ${'${incident['id']}'.split('-').first} bearbeitet: ${incident['titel'] ?? ''}. Der Vorgang schließt sich mit ihm.'),
+        if (incident != null) feld('Incident', 'Wird im Incident ${'${incident['id']}'.split('-').first} bearbeitet: ${incident['titel'] ?? ''}'),
         if (karte != null) ...[
           feld('Lage', karte['lage']),
           if (diagnose != null) feld('Diagnose (Sicherheit ${diagnose['sicherheit']})', ['${diagnose['text']}', for (final b in (diagnose['belege'] as List? ?? const [])) '• $b'].join('\n')),
           feld('Frage', karte['frage']),
           Text('Möglichkeiten', style: theme.textTheme.labelSmall?.copyWith(color: dim)),
           for (final o in (karte['optionen'] as List? ?? const []).whereType<Map<String, dynamic>>())
-            offen && o['art'] != null
-                ? Padding(padding: const EdgeInsets.only(top: 4), child: SizedBox(width: double.infinity, child: OutlinedButton(style: OutlinedButton.styleFrom(alignment: Alignment.centerLeft), onPressed: sendet ? null : () => waehleOption(o), child: Text('${o['text']}'))))
+            offen && (o['folge'] ?? o['art']) != null && (o['auftrag'] == null || widget.aufNachfragen != null)
+                ? Padding(padding: const EdgeInsets.only(top: 4), child: SizedBox(width: double.infinity, child: OutlinedButton(style: OutlinedButton.styleFrom(alignment: Alignment.centerLeft, backgroundColor: gewaehlt?['text'] == o['text'] ? theme.colorScheme.primary.withValues(alpha: 0.12) : null), onPressed: sendet ? null : () => waehleOption(o), child: Text('${o['text']}'))))
                 : Padding(padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12), child: Text('${o['text']}')),
+          if (offen && gewaehlt?['folge'] != null) Padding(padding: const EdgeInsets.only(top: 8), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${gewaehlt!['folge']}', style: theme.textTheme.bodySmall),
+            if (gewaehlt!['auftrag'] != null) Padding(padding: const EdgeInsets.only(top: 4), child: SelectableText('${gewaehlt!['auftrag']}', style: theme.textTheme.bodySmall?.copyWith(color: dim))),
+            const SizedBox(height: 6),
+            gewaehlt!['auftrag'] != null
+                ? FilledButton.icon(onPressed: sendet ? null : () { final a = '${gewaehlt!['auftrag']}'; Navigator.pop(context, false); widget.aufNachfragen!(a); }, icon: const Icon(Icons.chat_bubble_outline, size: 16), label: const Text('In den Chat übernehmen'))
+                : FilledButton.icon(onPressed: sendet ? null : () => ausfuehrenOption(gewaehlt!), icon: const Icon(Icons.check, size: 16), label: const Text('So machen')),
+          ])),
           const SizedBox(height: 8),
           feld('Vorschlag', karte['vorschlag']),
         ] else ...[

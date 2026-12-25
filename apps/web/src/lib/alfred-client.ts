@@ -1762,6 +1762,8 @@ export class AlfredClient {
   vorgangAusfuehren(id: string): Promise<{ ok: boolean; titel: string; erfolg: boolean; text: string }> { return this.ownerAbruf(`vorgaenge/${encodeURIComponent(id)}`, { aktion: 'ausfuehren' }); }
   /** Vorgang zurückstellen: stunden (3, 72, 168) oder bis 'morgen' | 'zurueck' (wieder aufnehmen) */
   vorgangSpaeter(id: string, w: { stunden?: number; bis?: 'morgen' | 'zurueck' }): Promise<{ ok: boolean; titel: string; zurueckBis?: string }> { return this.ownerAbruf(`vorgaenge/${encodeURIComponent(id)}`, { aktion: 'spaeter', ...w }); }
+  /** v2033 — Möglichkeit der Entscheidungskarte ausführen (Wirkung bestimmt der Server) */
+  vorgangOption(id: string, option: string): Promise<{ ok: boolean; titel: string; ergebnis?: string; regel?: string; vorschlag?: string; zurueckBis?: string }> { return this.ownerAbruf(`vorgaenge/${encodeURIComponent(id)}`, { aktion: 'option', option }); }
   /** Vorgang abschließen mit Ergebnis und Regel für künftig */
   vorgangAbschliessen(id: string, e: { ergebnis: VorgangErgebnisEingabe; kuenftig?: { art: 'wie_heute' | 'stumm' | 'immer_fragen'; tage?: number } }): Promise<{ ok: boolean; titel: string; ergebnis?: string; regel?: string; vorschlag?: string }> { return this.ownerAbruf(`vorgaenge/${encodeURIComponent(id)}`, e as unknown as Record<string, unknown>); }
   fetchBefunde(): Promise<{ offen: BefundZeile[]; erledigt: BefundZeile[] }> { return this.ownerAbruf('befunde'); }
@@ -3373,7 +3375,7 @@ export interface VorgangDto { id: string; titel: string; ziel?: string; besitzer
   vorschlag?: { ausfuehrbar: boolean; text: string; grund?: string }; zurueckBis?: string; befund?: string; nieStumm?: boolean; keinProblemBisher?: number;
   /** v2032 — Entscheidungskarte (feste Vorlage je Befundart) und führender Incident */
   karte?: VorgangKarte; incident?: { id: string; titel: string; status: string } }
-export interface VorgangKarteOption { text: string; art?: VorgangErgebnisEingabe['art']; kuenftig?: 'stumm' }
+export interface VorgangKarteOption { text: string; art?: VorgangErgebnisEingabe['art']; kuenftig?: 'stumm'; spaeterStunden?: number; auftrag?: string; folge?: string }
 export interface VorgangKarte { lage: string; frage: string; optionen: VorgangKarteOption[]; vorschlag: string; diagnose?: { text: string; sicherheit: 'mittel' | 'hoch'; belege: string[] } }
 /** v1487 — Abschluss eines Vorgangs (wie App): was war es? */
 export interface VorgangErgebnisEingabe { art: 'behoben' | 'entschieden' | 'kein_problem' | 'anders'; ursache?: string; massnahme?: string; entscheidung?: string; text?: string }

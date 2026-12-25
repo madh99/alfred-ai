@@ -3,10 +3,11 @@
  * selben Gegenstand wie ein offener Incident verweist auf ihn und schließt sich mit ihm. Realfall 25.12.: Commvault,
  * SMART pve2 und Home Assistant standen je einmal als Incident und ein- bis zweimal als Vorgang offen.
  *
- * Zuordnung ohne Modell und im Zweifel gar nicht: ein falscher Verweis würde einen Vorgang mit einem fremden Incident schließen.
+ * Zuordnung ohne Modell und im Zweifel gar nicht. v2033 — automatisch geschlossen wird nur bei gleichem Alarm-Schlüssel; wer nur
+ * über Wörter zugeordnet ist, kommt nach dem Incident zur Prüfung zurück. Sicherheitsmeldungen bekommen keinen Wort-Verweis.
  */
 import { themenGleich, titelAehnlichkeit } from '@alfred/storage';
-import { befundSchluesselAus } from './regeln.js';
+import { befundSchluesselAus, istSicherheitsText } from './regeln.js';
 import { festerAlarmSchluessel } from '../ereignisse/befunde.js';
 
 export interface IncidentKurz { id: string; title: string; status: string; resolution?: string }
@@ -33,6 +34,13 @@ function gegenstandAus(titel: string): string | undefined {
   return t?.[1].trim().toLowerCase();
 }
 
+/** Infra-Befund und Monitor-Incident mit demselben festen Schlüssel: sicher derselbe Gegenstand. */
+export function gleicherSchluessel(v: VorgangKurz, i: IncidentKurz): boolean {
+  const s = befundSchluesselAus(v.dedupeKey);
+  const alarm = i.title.match(/^([a-z][a-z-]*): (.+)$/s);
+  return s?.quelle === 'infra' && !!alarm && festerAlarmSchluessel({ source: alarm[1], message: alarm[2] }) === s.gegenstand;
+}
+
 export function gehoertZuIncident(v: VorgangKurz, i: IncidentKurz): boolean {
   const s = befundSchluesselAus(v.dedupeKey);
   const alarm = i.title.match(/^([a-z][a-z-]*): (.+)$/s);
@@ -42,6 +50,7 @@ export function gehoertZuIncident(v: VorgangKurz, i: IncidentKurz): boolean {
   // Übrige Befunde (Haus, Auto, Energie, Geräte, Sensoren) haben keinen Incident als Gegenstück
   if (s && s.quelle !== 'infra') return false;
   const text = `${v.titel}\n${v.ziel ?? ''}`;
+  if (istSicherheitsText(text)) return false;
   const kv = kennungen(text), ki = kennungen(i.title);
   if (ki.size > 0 && ![...ki].some(k => kv.has(k))) return false;
   if (themenGleich(v.titel, i.title) || titelAehnlichkeit(v.titel, i.title) >= 1) return true;
@@ -78,9 +87,12 @@ export async function gleicheIncidentsAb(d: VerweisDeps): Promise<{ verwiesen: n
     if (v.incidentId) {
       const i = offene.find(x => x.id === v.incidentId) ?? await d.incident(v.incidentId);
       if (i && incidentOffen(i)) continue;
-      if (!i || await d.befundOffen(v)) {
+      const noch = !!i && await d.befundOffen(v);
+      if (!i || noch || !gleicherSchluessel(v, i)) {
         await d.verweise(v.id, null);
-        await d.schritt(v.id, i ? `Incident ${i.id.slice(0, 8)} ist geschlossen, das Problem ist aber noch messbar. Der Vorgang bleibt offen.` : 'Der verknüpfte Incident existiert nicht mehr.');
+        await d.schritt(v.id, (!i ? 'Der verknüpfte Incident existiert nicht mehr.'
+          : noch ? `Incident ${i.id.slice(0, 8)} ist geschlossen, das Problem ist aber noch messbar. Der Vorgang bleibt offen.`
+            : `Incident ${i.id.slice(0, 8)} ist geschlossen: ${(i.resolution ?? '').trim() || i.title}. Bitte prüfen, ob damit auch dieser Vorgang erledigt ist.`).slice(0, 480));
         r.geloest++;
         continue;
       }

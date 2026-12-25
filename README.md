@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2032-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2033-blue" alt="Version">
   <img src="https://img.shields.io/badge/node-%3E%3D20-green" alt="Node">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/typescript-5.7+-blue" alt="TypeScript">
@@ -1238,7 +1238,7 @@ alfred/
     └── flutter/      # Desktop & iPhone app, release scripts in release/
 ```
 
-Since autumn 2026 the internal architecture follows a five-layer model (spec: `docs/specs/2026-10-04-jarvis-architektur.md`): **0 health signals** (jobs, providers, probes, watchdogs) → **1 world model** (master data and normal states per source) → **2 event-driven perception** (react in seconds, not on a timer) → **3 cases** instead of loose insights (situation, question, options and a suggestion per finding type; linked to the ITSM incident that covers the same subject) → **4 measure & learn** (signals → metrics → consequences), with one interaction layer on top (voice, presence, one thread across platforms).
+Since autumn 2026 the internal architecture follows a five-layer model (spec: `docs/specs/2026-10-04-jarvis-architektur.md`): **0 health signals** (jobs, providers, probes, watchdogs) → **1 world model** (master data and normal states per source) → **2 event-driven perception** (react in seconds, not on a timer) → **3 cases** instead of loose insights (situation, question, options and a suggestion per finding type; choosing an option closes, mutes or snoozes the case, or hands Alfred a ready-made task in the chat; linked to the ITSM incident that covers the same subject) → **4 measure & learn** (signals → metrics → consequences), with one interaction layer on top (voice, presence, one thread across platforms).
 
 ### Message Pipeline
 
