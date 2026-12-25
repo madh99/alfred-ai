@@ -5,6 +5,19 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — CVE-Überwachung ohne blinde Flecken (v2040)
+
+- **Software außerhalb der Paketverwaltung:** Programme unter /opt, /usr/local und /srv werden jetzt mitgeprüft, mit Fundort je Programm. Am Host läuft nur das Auflisten, mit niedrigster Priorität, geprüftem Scan-Programm und einem Wegwerf-Ordner, der danach immer entfernt wird. Die Liste wird wöchentlich erneuert und täglich mit aktueller Datenbank bewertet.
+- **Selbst gebaute Images:** Sie werden direkt am Host geprüft, je Image-Stand einmal. Bisher suchte die Prüfung solche Images teils in einer öffentlichen Registry; ein gleichnamiges fremdes Image wäre das falsche gewesen. Empfohlen wird ein neuer Build, automatisch geplant wird dafür nichts.
+- **Lücken stehen da, mit Grund:** laufende VMs und LXC ohne Fernzugang, ausgeschaltete oder nicht erreichbare Hosts, Windows (Quelle noch nicht angebunden). Eigener Status „nicht geprüft“ statt „kein Handlungsbedarf“, im Web mit Filter.
+- **Hosts ohne offene Updates bleiben sichtbar** als geprüft.
+
+### Fixed — CVE-Überwachung: veraltete Ergebnisse und fehlende Versionen (v2040)
+
+- **Alter Stand sah aktuell aus:** Realfall sqllnx01, seit 15.12. aus: Der Host fiel still aus der Prüfung, die Ansicht zeigte zehn Tage lang das letzte Ergebnis. Jetzt steht dabei, seit wann nicht mehr geprüft wurde. Offene Treffer bleiben offen.
+- **Laufende Version häufiger bekannt:** auch aus Tags mit Zusatz (17.12-bookworm), aus dem Versions-Tag mit demselben Digest und aus den Image-Metadaten.
+- **Neue Zuordnungen:** Guacamole (offizielle Images), RabbitMQ, Emby und nginx (Chainguard). Jellyseerr zeigt auf das umgezogene Repository; der Abruf scheiterte bisher.
+
 ### Added — Alfred lernt aus deinen Entscheidungen, Gespräch zu jedem Vorgang (v2039, App 1.96.0)
 
 - **„Beim nächsten Mal macht Alfred das selbst“:** Beim Entscheiden lässt sich eine Möglichkeit als Standardreaktion festlegen. Erlaubt ist nur Harmloses: als „kein Problem“ schließen, zurückstellen, nur lesend untersuchen. Nie bei Rauch, CO, Wasser, Alarm, Abwesenheit, offenem Auto oder Alfreds eigenem Zustand. Schalten, Geld, Nachrichten nach außen und Eingriffe in die Infrastruktur brauchen weiter ein Ja.

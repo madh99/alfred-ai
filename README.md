@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2039-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2040-blue" alt="Version">
   <img src="https://img.shields.io/badge/node-%3E%3D20-green" alt="Node">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/typescript-5.7+-blue" alt="TypeScript">
@@ -323,7 +323,9 @@ Fixed, tested PowerShell/Bash building blocks over SSH (secrets via stdin only, 
 
 #### Vulnerability Management
 
-- Scans containers (GitHub advisories, NVD CPE, OSV, Trivy image scan) and Linux/Proxmox hosts (pending security updates), enriched with EPSS and the CISA KEV list. Anything that could not be checked is listed with a reason.
+- Scans containers (GitHub advisories, NVD CPE, OSV, Trivy image scan) and Linux/Proxmox hosts (pending security updates), enriched with EPSS and the CISA KEV list.
+- Software outside the package manager (`/opt`, `/usr/local`, `/srv`) and self-built images are covered through a software bill of materials that is created on the host and evaluated centrally.
+- Anything that could not be checked is listed with a reason: VMs without remote access, hosts that are switched off, results that are out of date.
 - From severity *high* upward Alfred plans one change per component — critical and actively exploited first. Nothing runs without your approval.
 - Read-only update report for apt packages, major versions and container images.
 

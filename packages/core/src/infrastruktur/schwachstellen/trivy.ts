@@ -15,20 +15,22 @@ export function trivyArgumente(image: string): string[] {
   return ['run', '--rm', '-v', 'alfred-trivy-cache:/root/.cache/', TRIVY_IMAGE, 'image', '--quiet', '--format', 'json', '--scanners', 'vuln', '--timeout', '15m', '--skip-version-check', image];
 }
 
-export interface TrivyTreffer extends Advisory { paket: string; installiert: string; status: string }
+export interface TrivyTreffer extends Advisory { paket: string; installiert: string; status: string;
+  /** Fundort innerhalb des Ziels (Programm bzw. Paketdatei) — nur mit `jeOrt` */
+  ort?: string }
 
 const schwereTrivy = (s: unknown): Schwere => {
   const x = String(s ?? '').toUpperCase();
   return x === 'CRITICAL' ? 'kritisch' : x === 'HIGH' ? 'hoch' : x === 'MEDIUM' ? 'mittel' : x === 'LOW' ? 'niedrig' : 'unbekannt';
 };
 
-/** Trivy-JSON → Treffer je (Kennung, Paket); Score bevorzugt NVD, sonst GHSA, sonst Hersteller */
-export function leseTrivy(json: string, ref?: string): { treffer: TrivyTreffer[]; os?: string; digest?: string } {
-  const j = JSON.parse(json) as { Metadata?: { OS?: { Family?: string; Name?: string }; RepoDigests?: string[] }; Results?: Array<{ Target?: string; Vulnerabilities?: Array<{ VulnerabilityID: string; PkgName: string; InstalledVersion?: string; FixedVersion?: string; Status?: string; Severity?: string; Title?: string; PrimaryURL?: string; CVSS?: Record<string, { V3Score?: number; V3Vector?: string; V40Score?: number; V40Vector?: string }> }> }> };
+/** Trivy-JSON → Treffer je (Kennung, Paket), mit `jeOrt` je Fundort; Score bevorzugt NVD, sonst GHSA, sonst Hersteller */
+export function leseTrivy(json: string, ref?: string, jeOrt = false): { treffer: TrivyTreffer[]; os?: string; digest?: string } {
+  const j = JSON.parse(json) as { Metadata?: { OS?: { Family?: string; Name?: string }; RepoDigests?: string[] }; Results?: Array<{ Target?: string; Class?: string; Vulnerabilities?: Array<{ VulnerabilityID: string; PkgName: string; PkgPath?: string; InstalledVersion?: string; FixedVersion?: string; Status?: string; Severity?: string; Title?: string; PrimaryURL?: string; CVSS?: Record<string, { V3Score?: number; V3Vector?: string; V40Score?: number; V40Vector?: string }> }> }> };
   const treffer: TrivyTreffer[] = []; const gesehen = new Set<string>();
   for (const r of j.Results ?? []) {
     for (const v of r.Vulnerabilities ?? []) {
-      const k = `${v.VulnerabilityID}|${v.PkgName}|${v.InstalledVersion ?? ''}`;
+      const k = `${v.VulnerabilityID}|${v.PkgName}|${v.InstalledVersion ?? ''}${jeOrt ? `|${v.PkgPath || r.Target || ''}` : ''}`;
       if (gesehen.has(k)) continue; gesehen.add(k);
       const c = v.CVSS ?? {};
       const quelle = c.nvd ?? c.ghsa ?? Object.values(c)[0];
@@ -37,7 +39,7 @@ export function leseTrivy(json: string, ref?: string): { treffer: TrivyTreffer[]
       const s = schwereTrivy(v.Severity);
       treffer.push({ id: v.VulnerabilityID, aliase: [v.VulnerabilityID], titel: (v.Title ?? '').slice(0, 300), ...(typeof score === 'number' ? { cvss: score } : {}), ...(vektor ? { vektor } : {}),
         schwere: s !== 'unbekannt' ? s : schwereAusScore(score), ...(v.FixedVersion ? { behoben: v.FixedVersion } : {}), link: v.PrimaryURL ?? `https://avd.aquasec.com/nvd/${v.VulnerabilityID.toLowerCase()}`,
-        quellen: ['trivy'], paket: v.PkgName, installiert: v.InstalledVersion ?? '', status: v.Status ?? '' });
+        quellen: ['trivy'], paket: v.PkgName, installiert: v.InstalledVersion ?? '', status: v.Status ?? '', ...(jeOrt && (v.PkgPath || r.Target) ? { ort: String(v.PkgPath || r.Target).slice(0, 160) } : {}) });
     }
   }
   const os = j.Metadata?.OS ? `${j.Metadata.OS.Family ?? ''} ${j.Metadata.OS.Name ?? ''}`.trim() : undefined;

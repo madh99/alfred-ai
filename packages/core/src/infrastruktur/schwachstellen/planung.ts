@@ -60,6 +60,7 @@ export function planungsKandidaten(komponenten: Komponente[], problems: PlanProb
   const aus: Array<PlanKandidat & { erkannt: string }> = [];
   for (const k of komponenten) {
     if (k.art !== 'container') continue;
+    if (k.eigenbau && !vomOwner) continue; // v2040 — selbst gebaut: nur ein neuer Build hilft, nie automatisch planen
     const p = nachSchluessel.get(`sicherheit:${k.host}:${k.name}`);
     if (!p) continue;
     // verknüpfter Change: offen → warten; abgelehnt, gescheitert, zurückgerollt → der Owner hat entschieden bzw. muss hinsehen, kein

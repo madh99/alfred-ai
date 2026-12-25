@@ -244,3 +244,11 @@ Die Prüfung geht nicht von einer festen Liste aus, sondern vom Bestand:
   - **Owner-Aktionen** `migration_planen` und `weg_planen` (Web, App 1.93.0). Ergebnis und Lage zusätzlich im Infrastruktur-Faden mit Push.
   - **Planprüfung:** `{{(…)}}`/`{{- …}}` kein Platzhalter (Realfall A2 5ff1aef9, zweimal abgewiesen); Meldung mit Fundstelle und Zeile.
 - **Compose-Optionen auch in Listen-Form** (v1995, 02.12.2026). Portainer fc5d3a95 (dockerhost, Compose 2.5.0) zurückgerollt: `--pull never` stand in einem Python-Skript als Liste, die v1989-Prüfung kannte nur die Shell-Form. Jetzt auch Listen, `*compose`, Shell-Variablen und -Arrays.
+
+### v2040 (26.12.2026) — Abdeckung nach 3.8, Teil 1
+
+- Umgesetzt: Dateisystem-Scan der Hosts (/opt, /usr/local, /srv) und selbst gebaute Images über Stücklisten (SBOM); Auflisten am Host, Bewertung auf alfred1. Module `sbom.ts`, `sbom-dienst.ts`, `FernzugriffSkill.sbomErzeugen`.
+- Umgesetzt: „nicht geprüft“ mit Grund für VMs/LXC ohne Fernzugang, ausgeschaltete Hosts, Windows und veraltete Ergebnisse. Abweichung von 3.8: nur in der Ansicht, kein eigener Befund je VM, sonst entstünden rund 20 Dauer-Befunde.
+- Umgesetzt: Version aus Varianten-Tag, Digest-Tag und Image-Metadaten; weitere Zuordnungen.
+- Offen (v2041, Etappe D): Windows und SQL Server (MSRC), UniFi, pfSense, MikroTik, Home Assistant mit Add-ons, Alfred selbst (npm/Pub), Mail-Eingang 3.5.
+- Live-Beweis: steht aus.

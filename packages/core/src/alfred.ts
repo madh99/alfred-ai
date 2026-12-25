@@ -8766,15 +8766,17 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 // v1994 — laufende Version ohne Modell (Owner 02.12., Realfall mongodb): Anwendungs-Erhebung, sonst Metadaten des laufenden Images
                 const laufendeVersion = async (): Promise<{ version: string; quelle: string } | undefined> => {
                   if (komp?.version) return { version: komp.version, quelle: 'Anwendungs-Erhebung' };
+                  if (komp?.eigenbau) return undefined;
                   // nur das laufende Artefakt: per Digest (ein Tag wie „latest“ zeigt inzwischen auf ein anderes Image)
                   const ref = komp?.digest ?? (komp?.image?.includes('@sha256:') ? komp.image : undefined);
                   if (!ref) return undefined;
                   try { return imageVersion(await trivyScan(ref), ref); } catch { return undefined; }
                 };
                 // v1993 — alle Ziele derselben Hauptversion prüfen (behobene Anwendungsversion, neueste Version, gleicher Tag), das beste nehmen
-                const neuere = komp ? await neuereFuer(komp.image) : undefined;
+                // v2040 — selbst gebaute Images gibt es in keiner öffentlichen Registry: kein Ziel suchen, ein gleichnamiges fremdes wäre falsch
+                const neuere = komp && !komp.eigenbau ? await neuereFuer(komp.image) : undefined;
                 const geprueft: Array<import('./infrastruktur/schwachstellen/planung.js').Zielpruefung> = [];
-                for (const ref of zielReferenzen(komp?.image, komp ? zielVersion(komp.treffer, komp.anwendung) : undefined, neuere)) geprueft.push(await scan(ref));
+                for (const ref of zielReferenzen(komp?.eigenbau ? undefined : komp?.image, komp ? zielVersion(komp.treffer, komp.anwendung) : undefined, neuere)) geprueft.push(await scan(ref));
                 let ziel = besteZiel(geprueft);
                 let hauptsprung = false;
                 if (komp && zielOhneWirkung(ziel, komp.treffer)) {
@@ -8812,7 +8814,9 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 // v1994 — vom Owner gewählter Lösungsweg einer früheren Ablehnung (Index in den gespeicherten Wegen)
                 const wegText = opt.weg !== undefined ? (await standLesen(k.schluessel))?.wege?.[opt.weg] : undefined;
                 if (opt.weg !== undefined && !wegText) { fehler.push(`${k.host}/${k.name}: gewählter Weg ${opt.weg + 1} nicht mehr gespeichert`); continue; }
-                const zt = hauptsprung
+                const zt = komp?.eigenbau
+                  ? 'Selbst gebautes Image: Es gibt kein fertiges Ziel-Image in einer Registry. Abhilfe ist ein neuer Build aus der vorhandenen Build-Quelle mit aktuellem Basis-Image und aktualisierten Abhängigkeiten; nie ein gleichnamiges Image von außen verwenden.'
+                  : hauptsprung
                   ? `Neue Hauptversion, vom Owner ausdrücklich angefordert — Release Notes auf Daten- und Konfigurationsmigration prüfen, Sicherung vorher. ${zielText(ziel)}`
                   : zielText(ziel);
                 // Sperre je Komponente, Befund und Zielprüfung (reasoning_slots sind dauerhaft je Schlüssel): neuer Versuch nur bei Änderung
@@ -8938,7 +8942,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               const { schwachstellenLauf: lauf } = await import('./infrastruktur/schwachstellen/lauf.js');
               const { befunde, lageText, zaehle, zaehleKomponenten, handlungsbedarf } = await import('./infrastruktur/schwachstellen/bewertung.js');
               const { trivyArgumente } = await import('./infrastruktur/schwachstellen/trivy.js');
-              const { veroeffentlichtePorts, vonAussenErreichbar, pruefReferenz } = await import('./infrastruktur/schwachstellen/zuordnung.js');
+              const { veroeffentlichtePorts, vonAussenErreichbar, pruefReferenz, vmsOhneZugang } = await import('./infrastruktur/schwachstellen/zuordnung.js');
               const { istSicherheitsSchluessel } = await import('./infrastruktur/befund-problems.js');
               const { SchwachstellenRepository } = await import('@alfred/storage');
               const repo = new SchwachstellenRepository(adapter);
@@ -8957,10 +8961,32 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               const vorher = await repo.erkannt(o);
               const erfasst = new Set(e.r.hosts.filter(h => !h.fehler || h.fehler === 'kein apt-System').map(h => h.host));
               const letzteZeile = (t: string) => t.trim().split(/\r?\n/).slice(-1)[0]!.slice(0, 200);
+              // v2040 — Lücken sichtbar machen: laufende VMs/LXC ohne Zugang; nicht erreichbare Hosts mit Grund (VM aus)
+              const vmListe = (await cmdbFz.listAssets(o, { sourceSkill: 'proxmox' } as never).catch(() => [] as Awaited<ReturnType<typeof cmdbFz.listAssets>>))
+                .filter(a => a.assetType === 'vm' || a.assetType === 'lxc')
+                .map(a => ({ id: a.id, name: a.name, typ: a.assetType, status: a.status, ...(a.ipAddress ? { ip: a.ipAddress } : {}), node: String((a.attributes as { node?: string }).node ?? ''), vmid: Number((a.attributes as { vmid?: number }).vmid) || undefined }));
+              const ohneZugang = vmsOhneZugang(vmListe, zugaenge);
+              const vmAus = (host: string) => { const zg = zugaenge.find(z => z.name === host); const v = vmListe.filter(x => x.id === zg?.cmdbAssetId || x.name.toLowerCase() === host.toLowerCase()); return v.length > 0 && v.every(x => x.status === 'inactive'); };
+              const { SbomDienst } = await import('./infrastruktur/schwachstellen/sbom-dienst.js');
+              const { containerBefehl } = await import('./infrastruktur/anwendungs-updates.js');
+              const sbom = new SbomDienst({
+                ordner: path.resolve(datenOrdner, 'sbom'),
+                erzeugen: (host, programm, auftrag) => fz.sbomErzeugen(host, programm, auftrag),
+                imageId: async (host, container) => (await fz.lesenIntern(host, containerBefehl([container]), 60_000)).trim().split(/\s+/)[2] ?? '',
+                docker: (args) => new Promise<string>((ok, nein) => execFile('docker', args, { timeout: 20 * 60_000, maxBuffer: 256 * 1024 * 1024 },
+                  (err, out, fehl) => (err ? nein(new Error(letzteZeile(String(fehl || err.message)))) : ok(out)))),
+              });
               const r = await lauf({
                 container: e.r.container.map(c => ({ host: c.host, name: c.name, image: pruefReferenz(c), ...(c.version ? { label: c.version } : {}), ...(c.digest ? { digest: c.digest } : {}),
-                  ...(c.herkunft ? { lokal: `lokal gebaut, über die eigene Registry übertragen — von hier nicht abrufbar (${c.herkunft.slice(0, 120)})` } : {}) })),
-                hosts: e.r.hosts.filter(h => !h.fehler).map(h => ({ host: h.host, ...(h.os ? { os: h.os } : {}), sicherheit: h.apt.filter(a => a.sicherheit).map(a => ({ paket: a.paket, alt: a.alt, neu: a.neu })) })),
+                  ...(c.versionAusTag ? { versionAusTag: c.versionAusTag } : {}),
+                  // v2040 — ohne Registry-Digest nie in einer öffentlichen Registry suchen (gleichnamiges fremdes Image), sondern am Host prüfen
+                  ...(c.herkunft || c.lokalGebaut ? { amHost: 'selbst gebaut, in keiner öffentlichen Registry', eigenbau: true } : !c.digest ? { amHost: 'kein Registry-Digest lesbar' } : {}) })),
+                luecken: [
+                  ...ohneZugang.map(v => ({ host: v.name, name: 'ohne-fernzugang', grund: `kein Fernzugang (${v.typ === 'lxc' ? 'LXC' : 'VM'}${v.vmid ? ` ${v.vmid}` : ''}${v.node ? ` auf ${v.node}` : ''}) — Betriebssystem und Software nicht geprüft` })),
+                  ...zugaenge.filter(z => z.system === 'windows').map(z => ({ host: z.name, name: 'windows', grund: 'Windows: Quelle für Sicherheitsmeldungen (Microsoft) noch nicht angebunden' })),
+                ],
+                amHostScan: sbom,
+                hosts: e.r.hosts.map(h => ({ host: h.host, ...(h.os ? { os: h.os } : {}), ...(h.fehler === 'kein apt-System' ? { ohneApt: true } : h.fehler?.startsWith('Container: ') ? { hinweis: `Container nicht lesbar — ${h.fehler.slice(11, 160)}` } : h.fehler ? { fehler: vmAus(h.host) ? 'VM ist ausgeschaltet' : h.fehler } : {}), sicherheit: h.apt.filter(a => a.sicherheit).map(a => ({ paket: a.paket, alt: a.alt, neu: a.neu })) })),
                 abruf: async (url, init) => { const x = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(60_000) }); return { ok: x.ok, status: x.status, json: () => x.json() }; },
                 trivy: (ref) => new Promise<string>((ok, nein) => execFile('docker', trivyArgumente(ref), { timeout: 20 * 60_000, maxBuffer: 256 * 1024 * 1024 },
                   (err, out, fehl) => (err ? nein(new Error(letzteZeile(String(fehl || err.message)))) : ok(out)))),
@@ -8974,7 +9000,9 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 erkannt: (k) => vorher.get(k) ?? new Map(),
               });
               const gespeichert = await repo.speichereLauf(o, r.komponenten.map(k => ({ schluessel: k.schluessel, host: k.host, name: k.name, art: k.art, ...(k.image ? { image: k.image } : {}), ...(k.version ? { version: k.version } : {}),
-                ...(k.anwendung ? { anwendung: k.anwendung } : {}), erreichbar: k.erreichbar, nichtGeprueft: k.nichtGeprueft, zaehler: zaehle(k.treffer), geprueft: k.geprueft, treffer: k.treffer })), erfasst);
+                ...(k.anwendung ? { anwendung: k.anwendung } : {}), erreichbar: k.erreichbar, nichtGeprueft: k.nichtGeprueft, zaehler: zaehle(k.treffer), geprueft: k.geprueft, treffer: k.treffer })), new Set([...erfasst,
+                // v2040 — Lückenzeilen gehören dem Lauf: hat eine VM jetzt einen Zugang oder gibt es sie nicht mehr, verschwindet ihre Zeile
+                ...(vmListe.length ? (await repo.komponenten(o)).filter(k => k.art === 'host' && (k.name === 'ohne-fernzugang' || k.name === 'windows')).map(k => k.host) : [])]));
               // erstes Erkennen der gerade gespeicherten Treffer für die Fristen der Befunde
               const erk = await repo.erkannt(o);
               for (const k of r.komponenten) for (const t of k.treffer) { const x = erk.get(k.schluessel)?.get(`${t.id}|${t.paket}`); if (x) t.erkannt = x.erkannt; }
@@ -9027,6 +9055,8 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             const name = istHost ? `${k.host} (Sicherheitsupdates)` : `${k.host}/${k.name}`;
             // v1994 — „Migration planen“ bzw. ein gewählter Weg einer früheren Ablehnung (nur Container)
             if (istHost && (art.migration || art.weg !== undefined)) return { gestartet: false, text: 'Migration bzw. Weg planen gibt es nur für Container.' };
+            // v2040 — nur ausstehende Sicherheitsupdates haben eine Host-Planung
+            if (istHost && k.name !== 'sicherheitsupdates') return { gestartet: false, text: k.name === 'software' ? 'Software außerhalb der Paketverwaltung hat keinen einheitlichen Update-Weg — bitte Alfred im Chat beauftragen und das Programm nennen.' : 'Diese Komponente wird noch nicht geprüft — es gibt nichts zu planen.' };
             const was = art.migration ? 'Migration' : art.weg !== undefined ? `Weg ${art.weg + 1}` : 'Change-Vorschlag';
             void planeSchwachstellen(o, istHost ? [] : [komp], istHost ? { erzwingen: true, nurKomponenten: true, host: k.host } : { erzwingen: true, nurKomponenten: true, ...(art.migration ? { migration: true } : {}), ...(art.weg !== undefined ? { weg: art.weg } : {}) }).then(async (e) => {
               // v1994 — Owner 02.12.: ohne Change den gespeicherten Grund und die Wege nennen, nicht nur „Antwort im Faden“

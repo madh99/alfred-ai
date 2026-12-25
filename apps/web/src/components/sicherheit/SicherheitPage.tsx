@@ -21,7 +21,7 @@ const STUFE_FARBE: Record<SicherheitStufe, string> = {
 const zeit = (iso?: string) => (iso ? new Date(iso).toLocaleString('de-AT', { timeZone: 'Europe/Vienna', dateStyle: 'short', timeStyle: 'short' }) : '—');
 const prozent = (x?: number) => (x === undefined ? '—' : `${Math.round(x * 1000) / 10} %`);
 
-type Filter = 'handlung' | 'alle' | 'ueberfaellig';
+type Filter = 'handlung' | 'alle' | 'ueberfaellig' | 'ungeprueft';
 type Sortierung = 'dringend' | 'cvss' | 'frist' | 'host';
 
 function Stufe({ s }: { s?: SicherheitStufe }) {
@@ -196,7 +196,7 @@ function Detail({ id, zeile, onSchliessen, onGeaendert }: { id: string; zeile?: 
                       <div className="text-[11px] text-gray-400 max-w-md">{t.titel}</div>
                     </td>
                     <td className="pr-2"><Stufe s={t.stufe} />{t.handlungsbedarf && <div className="text-[10px] text-red-300 mt-0.5">Handlungsbedarf</div>}{t.akzeptiertBis && Date.parse(t.akzeptiertBis) > Date.now() && <div className="text-[10px] text-gray-500 mt-0.5">akzeptiert bis {new Date(t.akzeptiertBis).toLocaleDateString('de-AT', { timeZone: 'UTC' })}</div>}</td>
-                    <td className="pr-2 text-gray-300">{t.paket}{t.basis && <div className="text-[10px] text-gray-500">Basis-Image</div>}</td>
+                    <td className="pr-2 text-gray-300">{t.paket}{t.basis && d.komponente.art === 'container' && <div className="text-[10px] text-gray-500">Basis-Image</div>}</td>
                     <td className="pr-2 text-gray-300">{t.installiert} → {t.behoben ?? <span className="text-gray-500">kein Fix</span>}</td>
                     <td className="pr-2"><CvssBalken v={t.cvss} />{t.vektor && <div className="text-[10px] text-gray-600 break-all max-w-[12rem]">{t.vektor}</div>}</td>
                     <td className="pr-2 tabular-nums text-gray-300" title={t.epssPerzentil !== undefined ? `höher als ${Math.round(t.epssPerzentil * 1000) / 10} % aller CVEs` : undefined}>{prozent(t.epss)}{t.epssPerzentil !== undefined && <span className="text-gray-500"> · Perzentil {Math.round(t.epssPerzentil * 100)}</span>}</td>
@@ -235,7 +235,7 @@ export function SicherheitPage() {
   const zeilen = useMemo(() => {
     if (!u) return [] as SicherheitZeile[];
     const q = suche.trim().toLowerCase();
-    const l = u.zeilen.filter(z => (filter === 'alle' || (filter === 'handlung' ? z.handlungsbedarf : z.ueberfaellig))
+    const l = u.zeilen.filter(z => (filter === 'alle' || (filter === 'handlung' ? z.handlungsbedarf : filter === 'ungeprueft' ? z.status === 'nicht geprüft' : z.ueberfaellig))
       && (!q || `${z.host} ${z.name} ${z.anwendung ?? ''}`.toLowerCase().includes(q)));
     if (sort === 'cvss') return [...l].sort((a, b) => (b.cvss ?? -1) - (a.cvss ?? -1));
     if (sort === 'frist') return [...l].sort((a, b) => (a.frist ?? '9').localeCompare(b.frist ?? '9'));
@@ -276,6 +276,7 @@ export function SicherheitPage() {
           <div className="flex flex-wrap items-center gap-1.5">
             {chip('handlung', `Handlungsbedarf (${u.zeilen.filter(z => z.handlungsbedarf).length})`)}
             {chip('ueberfaellig', `Frist überschritten (${u.ueberfaellig})`)}
+            {chip('ungeprueft', `Nicht geprüft (${u.zeilen.filter(z => z.status === 'nicht geprüft').length})`)}
             {chip('alle', `Alle (${u.zeilen.length})`)}
             <select value={sort} onChange={e => setSort(e.target.value as Sortierung)} className="ml-2 bg-[#111] border border-[#2a2a2a] rounded px-2 py-1 text-xs text-gray-300">
               <option value="dringend">nach Dringlichkeit</option><option value="cvss">nach CVSS</option><option value="frist">nach Frist</option><option value="host">nach Host</option>

@@ -3386,7 +3386,7 @@ export type SicherheitStufe = 'kritisch' | 'hoch' | 'mittel' | 'niedrig';
 export interface SicherheitZeile {
   id?: string; schluessel: string; host: string; name: string; art: string; anwendung?: string; version?: string; ziel?: string; erreichbar: boolean;
   zaehler: Record<SicherheitStufe, number>; hoechste?: SicherheitStufe; cvss?: number; epss?: number; kev: boolean; handlungsbedarf: boolean;
-  frist?: string; ueberfaellig: boolean; status: 'offen' | 'Change geplant' | 'Change läuft' | 'akzeptiert' | 'kein Handlungsbedarf';
+  frist?: string; ueberfaellig: boolean; status: 'offen' | 'Change geplant' | 'Change läuft' | 'akzeptiert' | 'kein Handlungsbedarf' | 'nicht geprüft';
   change?: { id: string; titel: string; status: string }; nichtGeprueft: string[]; zuletzt: string;
   /** v1982 */ akzeptiertBis?: string; akzeptiertGrund?: string;
 }

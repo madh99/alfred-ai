@@ -4,7 +4,7 @@
  * Zählung je CVE und Komponente, Handlungsbedarf (kritisch immer, hoch nur mit Fix, Basis ohne Fix/KEV nie), Frist ab dem ersten Erkennen.
  * Basis-Pakete sind die Treffer, die nur Trivy liefert (lauf.ts setzt `basis` genau dort).
  */
-import { FRIST_H, akzeptiert, handlungsbedarfOhneAnnahme, hoechste, zaehle, zielVersion, type Komponente, type Stufe, type Treffer } from './bewertung.js';
+import { EIGENBAU_HINWEIS, FRIST_H, akzeptiert, handlungsbedarfOhneAnnahme, hoechste, zaehle, zielVersion, type Komponente, type Stufe, type Treffer } from './bewertung.js';
 
 export interface AnsichtKomponente {
   id?: string; schluessel: string; host: string; name: string; art: string; image?: string; version?: string; anwendung?: string;
@@ -18,7 +18,7 @@ export interface AnsichtTreffer {
 /** Verknüpfter Change des Befund-Problems (A2) — nur Status und Titel für die Anzeige */
 export interface AnsichtChange { id: string; titel: string; status: string }
 
-export type Status = 'offen' | 'Change geplant' | 'Change läuft' | 'akzeptiert' | 'kein Handlungsbedarf';
+export type Status = 'offen' | 'Change geplant' | 'Change läuft' | 'akzeptiert' | 'kein Handlungsbedarf' | 'nicht geprüft';
 
 export interface UebersichtZeile {
   id?: string; schluessel: string; host: string; name: string; art: string; anwendung?: string; version?: string; ziel?: string; erreichbar: boolean;
@@ -48,6 +48,11 @@ const fristVon = (t: Pick<AnsichtTreffer, 'erkannt' | 'stufe'>): string | undefi
 };
 const max = (xs: Array<number | undefined>) => { const v = xs.filter((x): x is number => typeof x === 'number'); return v.length ? Math.max(...v) : undefined; };
 
+/** v2040 — Hinweise, trotz denen die Komponente geprüft ist (nur eine Teilquelle fehlt) */
+const TEILWEISE = /^(keine Anwendungs-Zuordnung|selbst gebautes Image|Erreichbarkeit unbekannt|Stückliste vom|Container nicht lesbar|\/\S+( |:).*nicht geprüft$)|: keine laufende Version/;
+/** Ergebnis älter als der letzte Lauf → diese Komponente wurde nicht mehr erreicht */
+const VERALTET_MS = 36 * 3_600_000;
+
 function statusVon(handlung: boolean, change?: AnsichtChange, angenommen = false): Status {
   if (!handlung) return angenommen ? 'akzeptiert' : 'kein Handlungsbedarf';
   if (change && (change.status === 'draft' || change.status === 'submitted')) return 'Change geplant';
@@ -64,7 +69,11 @@ export function uebersicht(komponenten: AnsichtKomponente[], treffer: AnsichtTre
   const handlungsbedarf = (t: Treffer) => handlungsbedarfOhneAnnahme(t) && !akzeptiert(t, jetzt);
   const je = new Map<string, AnsichtTreffer[]>();
   for (const t of treffer) { if (t.behobenAm) continue; const l = je.get(t.komponente) ?? []; l.push(t); je.set(t.komponente, l); }
+  const neuester = Math.max(...komponenten.map(k => Date.parse(k.zuletzt)).filter(Number.isFinite), 0);
   const zeilen: UebersichtZeile[] = komponenten.map(k => {
+    // v2040 — Realfall sqllnx01: Stand vom 15.12. sah zehn Tage lang aus wie ein aktuelles Ergebnis
+    const alt = neuester - Date.parse(k.zuletzt) > VERALTET_MS;
+    const nichtGeprueft = alt ? [`seit ${new Date(k.zuletzt).toLocaleDateString('de-AT', { timeZone: 'Europe/Vienna' })} nicht mehr geprüft`, ...k.nichtGeprueft] : k.nichtGeprueft;
     const roh = je.get(k.schluessel) ?? []; const tr = roh.map(alsTreffer);
     const rel = tr.filter(handlungsbedarf); const h = hoechste(rel);
     const frist = h ? roh.filter((t, i) => rel.includes(tr[i]!) && tr[i]!.stufe === h).map(fristVon).filter((x): x is string => !!x).sort()[0] : undefined;
@@ -78,7 +87,7 @@ export function uebersicht(komponenten: AnsichtKomponente[], treffer: AnsichtTre
       erreichbar: k.erreichbar, zaehler: zaehle(tr), ...(hoechste(tr) ? { hoechste: hoechste(tr)! } : {}),
       ...(max(tr.map(t => t.cvss)) !== undefined ? { cvss: max(tr.map(t => t.cvss))! } : {}), ...(max(tr.map(t => t.epss)) !== undefined ? { epss: max(tr.map(t => t.epss))! } : {}),
       kev: tr.some(t => !!t.kev), handlungsbedarf: !!h, ...(frist ? { frist } : {}), ueberfaellig: !!frist && Date.parse(frist) < jetzt,
-      status: statusVon(!!h, change, angenommen.length > 0), ...(change ? { change } : {}), nichtGeprueft: k.nichtGeprueft, zuletzt: k.zuletzt,
+      status: !h && !angenommen.length && !tr.length && nichtGeprueft.some(n => !TEILWEISE.test(n)) ? 'nicht geprüft' : statusVon(!!h, change, angenommen.length > 0), ...(change ? { change } : {}), nichtGeprueft, zuletzt: k.zuletzt,
       ...(angenommen[0] ? { akzeptiertBis: angenommen[0].akzeptiertBis!, akzeptiertGrund: angenommen[0].akzeptiertGrund ?? '' } : {}),
     };
   });
@@ -97,7 +106,7 @@ export function uebersicht(komponenten: AnsichtKomponente[], treffer: AnsichtTre
   const stand = komponenten.map(k => k.zuletzt).sort().at(-1);
   return {
     ...(stand ? { stand } : {}), komponenten: komponenten.length, ohneZuordnung: komponenten.filter(k => k.art === 'container' && !k.anwendung).length,
-    nichtGeprueft: komponenten.filter(k => k.nichtGeprueft.length).length, offen, handlungsbedarf: hb, ueberfaellig: ueber.length, ...(ueber[0] ? { aeltesteUeberfaellig: ueber[0] } : {}),
+    nichtGeprueft: zeilen.filter(z => z.nichtGeprueft.length).length, offen, handlungsbedarf: hb, ueberfaellig: ueber.length, ...(ueber[0] ? { aeltesteUeberfaellig: ueber[0] } : {}),
     ampel: hb.kritisch ? 'rot' : hb.hoch ? 'gelb' : 'gruen', zeilen,
   };
 }
@@ -122,7 +131,7 @@ export function alsKomponente(k: AnsichtKomponente, treffer: AnsichtTreffer[]): 
     schluessel: k.schluessel, host: k.host, name: k.name, art: k.art === 'host' ? 'host' : 'container',
     ...(k.image ? { image: k.image } : {}), ...(k.version ? { version: k.version } : {}), ...(k.anwendung ? { anwendung: k.anwendung } : {}),
     erreichbar: k.erreichbar, treffer: treffer.filter(t => !t.behobenAm && t.komponente === k.schluessel).map(alsTreffer),
-    nichtGeprueft: k.nichtGeprueft, geprueft: [], quellenFehler: false,
+    nichtGeprueft: k.nichtGeprueft, geprueft: [], quellenFehler: false, ...(k.nichtGeprueft.includes(EIGENBAU_HINWEIS) ? { eigenbau: true } : {}),
   };
 }
 

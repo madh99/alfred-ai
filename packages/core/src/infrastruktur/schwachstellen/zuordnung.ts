@@ -22,9 +22,15 @@ export const ANWENDUNGEN: Readonly<Record<string, Anwendung>> = {
   'jc21/nginx-proxy-manager': { name: 'Nginx Proxy Manager', github: 'NginxProxyManager/nginx-proxy-manager' },
   'portainer/portainer-ce': { name: 'Portainer', github: 'portainer/portainer', cpe: 'portainer:portainer' },
   'jwetzell/guacamole': { name: 'Guacamole', cpe: 'apache:guacamole' },
+  // das Versions-Label der offiziellen Images stammt vom Basis-Image (Realfall guacamole 1.6.0 → „24.04“ = Ubuntu)
+  'guacamole/guacamole': { name: 'Guacamole', cpe: 'apache:guacamole', nurTag: true },
+  'guacamole/guacd': { name: 'Guacamole guacd', cpe: 'apache:guacamole', nurTag: true },
+  rabbitmq: { name: 'RabbitMQ', github: 'rabbitmq/rabbitmq-server', cpe: 'broadcom:rabbitmq_server' },
+  'emby/embyserver': { name: 'Emby Server', cpe: 'emby:emby' },
+  'chainguard/nginx': { name: 'nginx', cpe: 'f5:nginx' },
   'nodered/node-red': { name: 'Node-RED', github: 'node-red/node-red', osv: { oekosystem: 'npm', paket: 'node-red' } },
   'dpage/pgadmin4': { name: 'pgAdmin 4', github: 'pgadmin-org/pgadmin4', cpe: 'pgadmin:pgadmin_4', osv: { oekosystem: 'PyPI', paket: 'pgadmin4' } },
-  'fallenbagel/jellyseerr': { name: 'Jellyseerr', github: 'Fallenbagel/jellyseerr' },
+  'fallenbagel/jellyseerr': { name: 'Jellyseerr', github: 'seerr-team/seerr' },
   'linuxserver/ombi': { name: 'Ombi', github: 'Ombi-app/Ombi' },
   'davidusb-geek/emhass': { name: 'EMHASS', github: 'davidusb-geek/emhass', osv: { oekosystem: 'PyPI', paket: 'emhass' } },
   'nicolargo/glances': { name: 'Glances', github: 'nicolargo/glances', osv: { oekosystem: 'PyPI', paket: 'glances' } },
@@ -60,11 +66,27 @@ export function pruefReferenz(c: { image: string; tag?: string; digest?: string 
   return c.tag && /^[\w][\w.-]{0,127}$/.test(c.tag) ? `${d.slice(0, at)}:${c.tag}${d.slice(at)}` : d;
 }
 
-/** Laufende Version: OCI-Label, sonst ein Versions-Tag (1.30.5, v1.9.8, 16, 8.0); „latest“, „main“, „master“ sind keine */
-export function laufendeVersion(image: string, label?: string): string | undefined {
+/**
+ * Laufende Version: OCI-Label, sonst ein Versions-Tag (1.30.5, v1.9.8, 16, 8.0; v2040 auch mit Varianten-Zusatz: 17.12-bookworm,
+ * 4.1.18-20); „latest“, „main“, „master“ sind keine. `weitere`: Version aus einem Tag mit demselben Digest bzw. aus den Image-Metadaten —
+ * sie gehen vor einem Tag, der nur die Hauptversion nennt (redis:7-alpine).
+ */
+export function laufendeVersion(image: string, label?: string, weitere: Array<string | undefined> = []): string | undefined {
   if (label && /^v?\d+(\.\d+)*([-+.][\w.]+)?$/.test(label)) return label;
   const tag = /:([\w.-]+)$/.exec(image.split('@')[0]!)?.[1];
-  return tag && /^v?\d+(\.\d+)*$/.test(tag) ? tag : undefined;
+  const ausTag = tag ? /^(v?\d+(?:\.\d+)*)(?:-(?:\d{1,3}|(?:alpine|slim|bookworm|bullseye|trixie|jammy|noble|debian|ubuntu|management|apache|fpm)[\w.-]*))?$/.exec(tag)?.[1] : undefined;
+  if (ausTag?.includes('.')) return ausTag;
+  return weitere.find(v => !!v && /^v?\d+(\.\d+)+/.test(v)) ?? ausTag;
+}
+
+/**
+ * v2040 (Spec §3.8 „Neue VM oder LXC … ohne Fernzugang steht sie als nicht geprüft“) — laufende VMs/LXC, zu denen kein aktiver Zugang
+ * gehört. Zuordnung über das CMDB-Asset des Zugangs, sonst Name (ohne Trennzeichen: docker-host = dockerhost) oder IP-Adresse.
+ */
+export function vmsOhneZugang<T extends { id: string; name: string; status: string; ip?: string }>(vms: T[], zugaenge: Array<{ name: string; host: string; cmdbAssetId?: string }>): T[] {
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const ids = new Set(zugaenge.map(z => z.cmdbAssetId).filter(Boolean)); const namen = new Set(zugaenge.map(z => norm(z.name))); const hosts = new Set(zugaenge.map(z => z.host.toLowerCase()));
+  return vms.filter(v => v.status === 'active' && !ids.has(v.id) && !namen.has(norm(v.name)) && !(v.ip && hosts.has(v.ip.toLowerCase())));
 }
 
 /** Veröffentlichte Host-Ports aus docker ps („0.0.0.0:181->80/tcp, :::181->80/tcp“) */

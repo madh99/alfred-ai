@@ -4,7 +4,7 @@ import { githubAdvisories, nvdCpe, osv, zusammenfuehren, epss, kev, type Abruf }
 import { leseTrivy, trivyArgumente, TRIVY_IMAGE, imageVersion } from './trivy.js';
 import { imageRepo, laufendeVersion, pruefReferenz, veroeffentlichtePorts, vonAussenErreichbar } from './zuordnung.js';
 import { zielReferenzen } from './planung.js';
-import { stufe, befunde, lageText, zaehle, handlungsbedarf, type Komponente } from './bewertung.js';
+import { EIGENBAU_HINWEIS, stufe, befunde, lageText, zaehle, handlungsbedarf, type Komponente } from './bewertung.js';
 import { schwachstellenLauf, type LaufDeps } from './lauf.js';
 
 // Realfall 25.11.: Vaultwarden 1.30.5 — Bereichsangaben genau wie in den Repo-Advisories
@@ -213,7 +213,7 @@ describe('Lauf über die Infrastruktur', () => {
     const r = await schwachstellenLauf({
       container: [
         { host: 'docker-vault-01', name: 'vaultwarden', image: 'vaultwarden/server:latest', label: '1.30.5', digest: 'vaultwarden/server@sha256:' + 'b'.repeat(64) },
-        { host: 'docker-com-01', name: 'sydent', image: 'registry.lokal/sydent:latest', lokal: 'lokal gebaut' },
+        { host: 'docker-com-01', name: 'sydent', image: 'sydent:latest', amHost: 'lokal gebaut', eigenbau: true },
         { host: 'docker-dev-01', name: 'open-webui', image: 'ghcr.io/open-webui/open-webui:main', label: 'main' },
       ],
       hosts: [{ host: 'pve3', os: { id: 'debian', version: '13' }, sicherheit: [{ paket: 'openssl', alt: '3.5.1-1', neu: '3.5.1-1+deb13u1' }] }, { host: 'x', sicherheit: [] }],
@@ -226,11 +226,12 @@ describe('Lauf über die Infrastruktur', () => {
     expect(vw.treffer.find(t => t.id === 'CVE-2026-43912')!.basis).toBeUndefined();
     expect(vw.geprueft.sort()).toEqual(['github', 'nvd', 'osv', 'trivy']);
     expect(gescannt[0]).toBe('vaultwarden/server@sha256:' + 'b'.repeat(64));
-    expect(r.komponenten.find(k => k.name === 'sydent')!.nichtGeprueft).toEqual(['keine Anwendungs-Zuordnung — nur Trivy', 'Trivy: lokal gebaut']);
+    expect(r.komponenten.find(k => k.name === 'sydent')!.nichtGeprueft).toEqual([EIGENBAU_HINWEIS, 'Image-Scan: lokal gebaut']);
+    expect(gescannt.some(x => x.includes('sydent'))).toBe(false); // nie ein gleichnamiges Image in einer öffentlichen Registry
     expect(r.komponenten.find(k => k.name === 'open-webui')!.nichtGeprueft[0]).toContain('keine laufende Version');
     const pve = r.komponenten.find(k => k.host === 'pve3')!;
     expect(pve.treffer[0]).toMatchObject({ id: 'CVE-2026-9', paket: 'openssl', behoben: '3.5.1-1+deb13u1', epss: 0.5, epssPerzentil: 0.98, stufe: 'hoch' });
-    expect(r.komponenten.some(k => k.host === 'x')).toBe(false);
+    expect(r.komponenten.find(k => k.host === 'x')).toMatchObject({ name: 'sicherheitsupdates', treffer: [], nichtGeprueft: [], geprueft: ['osv'], quellenFehler: false }); // v2040: geprüft, nichts offen
     expect(r.fehler).toEqual([]);
   });
   it('Quellenfehler stehen an der Komponente; Trivy-Fehler hält den Rest nicht auf', async () => {

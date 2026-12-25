@@ -5,6 +5,7 @@ import { Freigaben } from '../geraete/freigaben.js';
 import { befehlsklasse, windowsBefehlsklasse, windowsKaefigBefehl, kuerzeMitte, fernBefehl, leseKeyscan, knownHostsZeilen, gueltigerHost, gueltigerBenutzer, einrichtungsBefehle, normalisiereBefehl, ausfuehrbarerBefehl } from './regeln.js';
 import type { SshErgebnis, SshZiel } from './ssh.js';
 import { betroffeneVmids } from './wiederherstellbarkeit.js';
+import { leseSbomAusgabe, sbomAblegeBefehl, sbomAufraeumBefehl, sbomSkript, type SbomAuftrag, type SbomErgebnis } from '../infrastruktur/schwachstellen/sbom.js';
 import { geheimnisGrund, nurMetadaten, kaefigBefehl, KAEFIG_SELBSTTEST, KAEFIG_STUFEN, werteSelbsttest, kaefigGrenze, schwaerze, type KaefigModus } from './kaefig.js';
 import { randomBytes } from 'node:crypto';
 import { ausKodiertemBefehl, skriptDatei, EINGABE_DATEI_AB } from './windows-skriptdatei.js';
@@ -1042,6 +1043,41 @@ export class FernzugriffSkill extends Skill {
     await this.deps.repo.merkeErgebnis(owner, z.id, r.code === 0, r.code === 0 ? undefined : stderr.trim().split('\n').slice(-2).join(' '));
     this.deps.protokoll?.('I8e Linux-Baustein ausgeführt', { name: z.name, baustein, zweck, code: r.code, mitGeheimnis: eingabe !== undefined, skriptdatei: datei });
     return { code: r.code, stdout, stderr };
+  }
+
+  /**
+   * v2040 — Stückliste (SBOM) am Host erzeugen: Trivy-Programm in einen Wegwerf-Ordner streamen, festes Skript ausführen (sbom.ts prüft
+   * dort Prüfsumme, Platz und Arbeitsspeicher), Ordner in jedem Fall entfernen. Nur aus dem Kern aufrufbar, kein freier Text. Die
+   * Ausgabe geht nicht an das Modell; sie ist per Prüfsumme gesichert und wird deshalb nicht geschwärzt.
+   */
+  async sbomErzeugen(name: string, programm: string, auftrag: SbomAuftrag): Promise<SbomErgebnis> {
+    const owner = this.deps.owner();
+    if (!owner) throw new Error('Kein Owner bekannt.');
+    if (!this.deps.sshEingabe || !this.deps.dateiSenden) throw new Error('Übertragung nicht verfügbar');
+    const z = await this.zugang(owner, { name });
+    if (z.system === 'windows') throw new Error(`${name} ist kein Linux-Zugang`);
+    const ordner = `/var/tmp/alfred-trivy-${randomBytes(8).toString('hex')}`;
+    const ziel = this.sshZiel(z);
+    const skript = sbomSkript(ordner, auftrag);
+    const pruefe = async (r: SshErgebnis) => {
+      if (!r.hostSchluesselGeaendert) return;
+      await this.deps.repo.setzeStatus(owner, z.id, 'gesperrt');
+      await this.deps.repo.merkeErgebnis(owner, z.id, false, 'Host-Schlüssel hat sich geändert');
+      throw new Error(`Host-Schlüssel von ${z.name} hat sich geändert — Zugang gesperrt`);
+    };
+    let gesperrt = false;
+    try {
+      const s = await this.deps.dateiSenden(ziel, fernBefehl(sbomAblegeBefehl(ordner), true), programm, 600_000);
+      await pruefe(s).catch(e => { gesperrt = true; throw e; });
+      if (s.code !== 0) throw new Error(`Scan-Programm nicht übertragen (Exit ${s.code}: ${schwaerze(s.stderr).text.trim().slice(-160)})`);
+      const r = await this.deps.sshEingabe(ziel, fernBefehl('timeout --kill-after=15s 1800s bash -s', true), skript, 1_830_000, 64 * 1024 * 1024);
+      await pruefe(r).catch(e => { gesperrt = true; throw e; });
+      this.deps.protokoll?.('v2040 Stückliste am Host', { name: z.name, art: auftrag.art, ...(auftrag.art === 'image' ? { container: auftrag.container } : {}), code: r.code, bytes: r.stdout.length });
+      if (r.code !== 0 && !/^FEHLER /m.test(r.stdout)) throw new Error(`Exit ${r.code}: ${schwaerze(r.stderr).text.trim().slice(-160)}`);
+      return leseSbomAusgabe(r.stdout);
+    } finally {
+      if (!gesperrt) await this.deps.ssh(ziel, fernBefehl(sbomAufraeumBefehl(ordner), true), 30_000).catch(() => undefined);
+    }
   }
 
   async snippetEntfernen(knoten: string, pfad: string): Promise<boolean> {

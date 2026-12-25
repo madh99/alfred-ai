@@ -40,11 +40,16 @@ export function stufe(t: Pick<Advisory, 'cvss' | 'schwere'> & { epss?: number; k
   return 'niedrig';
 }
 
+/** v2040 — Kennzeichen eines selbst gebauten Images (auch aus der gespeicherten Komponente erkennbar): Abhilfe ist ein neuer Build, kein Pull */
+export const EIGENBAU_HINWEIS = 'selbst gebautes Image — Abhängigkeiten geprüft, für die eigene Anwendung gibt es keine Meldungsquelle';
+
 export interface Komponente {
   schluessel: string; host: string; name: string; art: 'container' | 'host';
   image?: string; version?: string; anwendung?: string; erreichbar: boolean;
   /** v1994 — RepoDigest des laufenden Images (repo@sha256:…), nur im Lauf bekannt: laufende Version ohne Modell aus seinen Metadaten */
   digest?: string;
+  /** v2040 — selbst gebaut: nie gegen eine Registry prüfen, nie automatisch planen */
+  eigenbau?: boolean;
   treffer: Treffer[];
   /** was nicht geprüft werden konnte, mit Grund (nie still) */
   nichtGeprueft: string[];
@@ -122,7 +127,8 @@ export function befunde(k: Komponente[], jetzt = new Date()): Auffaelligkeit[] {
       const z = zaehle(relBas);
       const top = [...relBas].sort((a, b) => Number(!!b.kev) - Number(!!a.kev) || (b.epss ?? 0) - (a.epss ?? 0) || (b.cvss ?? 0) - (a.cvss ?? 0))[0]!;
       const grund = top.kev ? ', aktiv ausgenutzt (KEV)' : top.epss !== undefined && top.epss >= EPSS_HOCH ? `, EPSS ${Math.round(top.epss * 100)} %` : top.cvss !== undefined ? `, CVSS ${top.cvss}` : '';
-      teile.push(`${relApp.length ? 'Basis-Image' : `Basis-Image von Container ${c.name}${c.image ? ` (${c.image.slice(0, 80)})` : ''}`}: ${z.kritisch} kritisch, ${z.hoch} hoch in ${new Set(relBas.map(t => t.paket)).size} Paketen (u. a. ${top.id} in ${top.paket}${grund})${relApp.length ? '' : erreichbar} — Image aktualisieren bzw. neu bauen`);
+      if (c.art === 'host') teile.push(`Software außerhalb der Paketverwaltung: ${z.kritisch} kritisch, ${z.hoch} hoch in ${new Set(relBas.map(t => t.paket)).size} Paketen (u. a. ${top.id} in ${top.paket} ${top.installiert.slice(0, 160)}${grund}) — betroffene Programme aktualisieren`);
+      else teile.push(`${relApp.length ? 'Basis-Image' : `Basis-Image von Container ${c.name}${c.image ? ` (${c.image.slice(0, 80)})` : ''}`}: ${z.kritisch} kritisch, ${z.hoch} hoch in ${new Set(relBas.map(t => t.paket)).size} Paketen (u. a. ${top.id} in ${top.paket}${grund})${relApp.length ? '' : erreichbar} — ${c.eigenbau ? 'selbst gebaut: Image mit aktueller Basis neu bauen' : 'Image aktualisieren bzw. neu bauen'}`);
     }
     aus.push({
       schwere: 'hoch', bereich: c.host, kategorie: 'sicherheit', schluessel: `sicherheit:${c.host}:${c.name}`, zugang: c.host,

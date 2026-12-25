@@ -6,13 +6,24 @@
  * Was nicht geprüft werden konnte, steht mit Grund an der Komponente; Quellenfehler im Ergebnis (nie still).
  */
 import { epss, githubAdvisories, kev, nvdCpe, osv, zusammenfuehren, type Abruf, type Advisory, type EpssWert } from './quellen.js';
-import { leseTrivy } from './trivy.js';
+import { imageVersion, leseTrivy } from './trivy.js';
 import { ANWENDUNGEN, imageRepo, laufendeVersion } from './zuordnung.js';
-import { stufe, type Komponente, type Treffer } from './bewertung.js';
+import type { SbomScan } from './sbom-dienst.js';
+import { hostKennung } from './sbom.js';
+import { EIGENBAU_HINWEIS, stufe, type Komponente, type Treffer } from './bewertung.js';
 
 export interface LaufDeps {
-  container: Array<{ host: string; name: string; image: string; label?: string; digest?: string; lokal?: string }>;
-  hosts: Array<{ host: string; os?: { id: string; version: string }; sicherheit: Array<{ paket: string; alt: string; neu: string }> }>;
+  /**
+   * `amHost`: Image ist nicht über eine Registry prüfbar (Grund) — nie dort suchen, ein gleichnamiges fremdes Image wäre das falsche;
+   * `eigenbau`: selbst gebaut; `versionAusTag`: Versions-Tag, der auf denselben Digest zeigt wie das laufende Image
+   */
+  container: Array<{ host: string; name: string; image: string; label?: string; digest?: string; versionAusTag?: string; amHost?: string; eigenbau?: boolean }>;
+  /** `fehler`: Host nicht lesbar; `ohneApt`: kein apt-System; `hinweis`: Pakete gelesen, aber z. B. Container nicht */
+  hosts: Array<{ host: string; os?: { id: string; version: string }; sicherheit: Array<{ paket: string; alt: string; neu: string }>; fehler?: string; ohneApt?: boolean; hinweis?: string }>;
+  /** v2040 — was (noch) gar nicht geprüft wird: VMs ohne Fernzugang, Windows … — erscheint als eigene Zeile mit Grund */
+  luecken?: Array<{ host: string; name: string; grund: string }>;
+  /** v2040 — Stückliste am Host erzeugen und zentral bewerten (sbom-dienst.ts) */
+  amHostScan?: { image: (host: string, container: string) => Promise<SbomScan>; host: (host: string) => Promise<SbomScan> };
   abruf: Abruf;
   /** Trivy-Scan (JSON); ohne → Images „nicht geprüft“ */
   trivy?: (ref: string) => Promise<string>;
@@ -39,7 +50,7 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
   const pause = d.pause ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
   const fehler: string[] = []; const abfragen = { github: 0, nvd: 0, osv: 0, trivy: 0 };
   const appCache = new Map<string, Promise<{ adv: Advisory[]; fehler: string[]; ok: string[] }>>();
-  const trivyCache = new Map<string, Promise<{ treffer: Treffer[] } | { fehler: string }>>();
+  const trivyCache = new Map<string, Promise<{ treffer: Treffer[]; version?: string } | { fehler: string }>>();
   let nvdZuletzt = 0;
 
   const anwendungsLage = (repo: string, version: string) => {
@@ -62,7 +73,10 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
   const trivyLage = (ref: string) => {
     if (!trivyCache.has(ref)) trivyCache.set(ref, (async () => {
       abfragen.trivy++;
-      try { return { treffer: leseTrivy(await d.trivy!(ref)).treffer.map(t => ({ ...t, stufe: 'niedrig' as const, basis: true })) }; } catch (e) { return { fehler: `Trivy: ${(e as Error).message.slice(0, 200)}` }; }
+      try {
+        const roh = await d.trivy!(ref); const v = imageVersion(roh, ref)?.version;
+        return { treffer: leseTrivy(roh).treffer.map(t => ({ ...t, stufe: 'niedrig' as const, basis: true })), ...(v ? { version: v } : {}) };
+      } catch (e) { return { fehler: `Trivy: ${(e as Error).message.slice(0, 200)}` }; }
     })());
     return trivyCache.get(ref)!;
   };
@@ -70,7 +84,20 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
   const komponenten: Komponente[] = [];
   for (const c of d.container) {
     const repo = imageRepo(c.image); const app = ANWENDUNGEN[repo];
-    const version = laufendeVersion(c.image, app?.nurTag ? undefined : c.label);
+    // v2040 — erst das Image lesen: seine Metadaten liefern die Version, wenn Label und Tag keine nennen (Realfall redis:7-alpine, wordpress:latest)
+    const lokal = c.amHost !== undefined;
+    let bild: { treffer: Treffer[]; version?: string } | { fehler: string; ausfall: boolean };
+    const bildHinweise: string[] = [];
+    if (lokal) {
+      if (!d.amHostScan) bild = { fehler: `Image-Scan: ${c.amHost}`, ausfall: false };
+      else try {
+        abfragen.trivy++;
+        const s = await d.amHostScan.image(c.host, c.name); bildHinweise.push(...s.hinweise);
+        bild = { treffer: s.jsons.flatMap(j => leseTrivy(j.json).treffer.map(t => ({ ...t, paket: hostKennung(t.paket), installiert: hostKennung(t.installiert, 80), stufe: 'niedrig' as const, basis: true }))) };
+      } catch (e) { bild = { fehler: `Image-Scan am Host: ${(e as Error).message.slice(0, 200)}`, ausfall: true }; }
+    } else if (!d.trivy) bild = { fehler: 'Trivy nicht verfügbar', ausfall: false };
+    else { const b = await trivyLage(c.digest ?? c.image); bild = 'fehler' in b ? { ...b, ausfall: true } : b; }
+    const version = laufendeVersion(c.image, app?.nurTag ? undefined : c.label, [c.versionAusTag, 'version' in bild ? bild.version : undefined]);
     const er = d.erreichbar(c.host, c.name);
     const k: Komponente = { schluessel: `${c.host}/${c.name}`, host: c.host, name: c.name, art: 'container', image: c.image, ...(c.digest ? { digest: c.digest } : {}), ...(version ? { version } : {}), ...(app ? { anwendung: app.name } : {}), erreichbar: er !== false, treffer: [], nichtGeprueft: [], geprueft: [], quellenFehler: false };
     if (er === undefined) k.nichtGeprueft.push('Erreichbarkeit unbekannt (keine Port-Daten) — als von außen erreichbar gewertet');
@@ -81,14 +108,13 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
       if (r.fehler.length) k.quellenFehler = true;
       k.geprueft.push(...r.ok);
     } else if (app) k.nichtGeprueft.push(`${app.name}: keine laufende Version (Tag ohne Version, kein Versions-Label) — nur Trivy`);
-    else k.nichtGeprueft.push('keine Anwendungs-Zuordnung — nur Trivy');
-    if (c.lokal) k.nichtGeprueft.push(`Trivy: ${c.lokal}`);
-    else if (!d.trivy) k.nichtGeprueft.push('Trivy nicht verfügbar');
+    else k.nichtGeprueft.push(c.eigenbau ? EIGENBAU_HINWEIS : 'keine Anwendungs-Zuordnung — nur Trivy');
+    if (c.eigenbau) k.eigenbau = true;
+    k.nichtGeprueft.push(...bildHinweise);
+    if ('fehler' in bild) { k.nichtGeprueft.push(bild.fehler); if (bild.ausfall) k.quellenFehler = true; }
     else {
-      const ref = c.digest ?? c.image;
-      const r = await trivyLage(ref);
-      if ('fehler' in r) { k.nichtGeprueft.push(r.fehler); k.quellenFehler = true; }
-      else { k.geprueft.push('trivy'); for (const t of r.treffer) if (!k.treffer.some(x => (x.id === t.id || x.aliase.includes(t.id)) && x.paket === t.paket)) k.treffer.push({ ...t }); }
+      k.geprueft.push('trivy');
+      for (const t of bild.treffer) if (!k.treffer.some(x => (x.id === t.id || x.aliase.includes(t.id)) && x.paket === t.paket)) k.treffer.push({ ...t });
     }
     komponenten.push(k);
   }
@@ -96,9 +122,14 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
   // Ergebnis (nicht den verschluckten Fehler) zwischenspeichern: jeder Host, der einen Fehler aus dem Speicher liest, benennt ihn selbst
   const osvCache = new Map<string, Promise<{ adv: Advisory[] } | { fehler: string }>>();
   for (const h of d.hosts) {
-    if (!h.sicherheit.length) continue;
     const eco = OEKO(h.os);
     const k: Komponente = { schluessel: `${h.host}/sicherheitsupdates`, host: h.host, name: 'sicherheitsupdates', art: 'host', erreichbar: false, treffer: [], nichtGeprueft: [], geprueft: [], quellenFehler: false };
+    // v2040 — jeder Host behält seine Zeile: ohne ausstehende Updates „geprüft, nichts offen“, nicht lesbar mit Grund (Realfall sqllnx01,
+    // seit 15.12. aus — fiel still heraus, die Zeile zeigte weiter den alten Stand). Offene Treffer bleiben dann offen (quellenFehler).
+    if (h.hinweis) k.nichtGeprueft.push(h.hinweis);
+    if (h.fehler) { k.nichtGeprueft.push(`Host nicht geprüft: ${h.fehler}`); k.quellenFehler = true; komponenten.push(k); continue; }
+    if (h.ohneApt) { k.nichtGeprueft.push('kein apt-System — Pakete nicht geprüft'); komponenten.push(k); continue; }
+    if (!h.sicherheit.length) { k.geprueft.push('osv'); komponenten.push(k); continue; }
     if (!eco) { k.nichtGeprueft.push(`System ${h.os?.id ?? '?'} ${h.os?.version ?? ''} ohne OSV-Ökosystem — ${h.sicherheit.length} Sicherheitsupdates ausstehend`); komponenten.push(k); continue; }
     for (const p of h.sicherheit) {
       const key = `${eco}|${p.paket}|${p.alt}`;
@@ -110,6 +141,27 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
     if (!k.quellenFehler) k.geprueft.push('osv');
     komponenten.push(k);
   }
+
+  // v2040 — Software außerhalb der Paketverwaltung (/opt, /usr/local, /srv) über die Stückliste des Hosts
+  if (d.amHostScan) for (const h of d.hosts) {
+    if (h.fehler) continue;
+    const k: Komponente = { schluessel: `${h.host}/software`, host: h.host, name: 'software', art: 'host', erreichbar: false, treffer: [], nichtGeprueft: [], geprueft: [], quellenFehler: false };
+    try {
+      abfragen.trivy++;
+      const s = await d.amHostScan.host(h.host); k.nichtGeprueft.push(...s.hinweise);
+      for (const j of s.jsons) for (const { ort: innen, ...roh } of leseTrivy(j.json, undefined, true).treffer) {
+        const t = { ...roh, paket: hostKennung(roh.paket), installiert: hostKennung(roh.installiert, 80) };
+        // derselbe Baustein steckt oft in mehreren Programmen: je CVE und Paket eine Zeile, die Fundorte gesammelt
+        const stelle = `${t.installiert} in ${innen ? `${j.ziel}/${hostKennung(innen.replace(/^\/+/, ''))}` : j.ziel}`;
+        const da = k.treffer.find(x => x.id === t.id && x.paket === t.paket);
+        if (!da) k.treffer.push({ ...t, installiert: stelle, stufe: 'niedrig', basis: true });
+        else if (!da.installiert.split(', ').includes(stelle) && da.installiert.length < 400) da.installiert += `, ${stelle}`;
+      }
+      k.geprueft.push('trivy');
+    } catch (e) { k.nichtGeprueft.push(`Software-Scan: ${(e as Error).message.slice(0, 200)}`); k.quellenFehler = true; }
+    komponenten.push(k);
+  }
+  for (const l of d.luecken ?? []) komponenten.push({ schluessel: `${l.host}/${l.name}`, host: l.host, name: l.name, art: 'host', erreichbar: false, treffer: [], nichtGeprueft: [l.grund], geprueft: [], quellenFehler: false });
 
   // EPSS + KEV je CVE, dann Stufe je Treffer; erstes Erkennen aus der Vorgeschichte
   const cves = komponenten.flatMap(k => k.treffer.flatMap(t => [t.id, ...t.aliase])).filter(x => x.startsWith('CVE-'));

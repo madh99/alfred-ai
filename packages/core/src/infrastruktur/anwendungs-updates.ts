@@ -167,7 +167,11 @@ export async function registryAbfrage(ref: ImageRef, abruf: Abruf): Promise<{ di
 
 export interface ContainerStand { host: string; name: string; image: string; art: UpdateArt; tag?: string; neuerBuild?: boolean; gleicheHauptversion: string[]; neueHauptversion: string[]; hinweis?: string; version?: string; herkunft?: string;
   /** Schwachstellen-Überwachung — voller Repo-Digest des laufenden Images (repo@sha256:…) für den Trivy-Scan */
-  digest?: string }
+  digest?: string;
+  /** v2040 — reiner Versions-Tag der Registry, der auf denselben Digest zeigt (laufende Version zu „latest“, ohne Raten) */
+  versionAusTag?: string;
+  /** v2040 — nicht aus einer Registry: lokal gebaut bzw. ohne Registry-Digest */
+  lokalGebaut?: boolean }
 
 /**
  * v1730 — Owner 01.11.: „synapse wird in lokalkraft gesucht, obwohl es nicht von dort stammt“. Beim Umzug lokal gebauter Images
@@ -344,6 +348,9 @@ export async function sammleAnwendungsUpdates(d: SammelDeps): Promise<{ hosts: H
       if (!registry.has(schluessel)) registry.set(schluessel, registryAbfrage({ ...ref, tag }, d.abruf));
       const r = await registry.get(schluessel)!;
       const digests = (b?.digests ?? []).filter(x => leseImageRef(x.slice(0, x.indexOf('@'))).repo === ref.repo).map(x => x.slice(x.indexOf('@') + 1));
+      const eigeneV = new Set(digests); const vt = r.tagDigests && eigeneV.size ? versionsTag(r.tagDigests, eigeneV) : undefined;
+      if (vt) st.versionAusTag = vt;
+      if (b && !b.digests.length) st.lokalGebaut = true;
       if (r.fehler && !r.digest) st.hinweis = r.fehler;
       else if (r.digest && digests.length) st.neuerBuild = !digests.includes(r.digest);
       else if (!digests.length) st.hinweis = 'lokal gebaut oder ohne Registry-Digest';
@@ -353,6 +360,12 @@ export async function sammleAnwendungsUpdates(d: SammelDeps): Promise<{ hosts: H
     }
   }
   return { hosts, container };
+}
+
+/** v2040 — genauester reiner Versions-Tag (mindestens a.b, optional Variante), der auf einen der Digests zeigt */
+export function versionsTag(tagDigests: Record<string, string[]>, digests: ReadonlySet<string>): string | undefined {
+  const v = Object.entries(tagDigests).filter(([, ds]) => ds.some(x => digests.has(x))).map(([t]) => /^v?\d+(\.\d+)+(?=$|-[a-z])/.exec(t)?.[0]).filter((x): x is string => !!x);
+  return v.sort((a, b) => b.split('.').length - a.split('.').length || a.localeCompare(b))[0];
 }
 
 /** Image-Referenz mit Tag: angezeigtes Image, sonst Config.Image, sonst ein RepoTag (bei Digest-Referenz bevorzugt dasselbe Repository) */
