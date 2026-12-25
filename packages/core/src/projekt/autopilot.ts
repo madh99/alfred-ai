@@ -37,6 +37,15 @@ export function ownerSchritte(ergebnis: string): string[] {
   return [...new Set([...ergebnis.matchAll(/^[\s>*_-]*OWNER:[*_\s]*(.+)$/gm)].map(m => eineZeile(m[1]!.replace(/\*\*/g, ''), 240)).filter(t => t && !nein.test(t)))].slice(0, 6);
 }
 
+/**
+ * v2037 — Handgriffe zu Signatur, Xcode-Konto oder Upload entfallen, wenn Alfred den Upload selbst macht (Realfall 25.12. 19:50: dreimal
+ * „Xcode → Settings → Accounts prüfen“ in Etappe 1, danach lief der Upload ohne Xcode-Konto). Lizenzen, Installation, Käufe bleiben.
+ */
+export function ohneUploadSchritte(schritte: string[]): string[] {
+  return schritte.filter(t => /lizenz|licen[sc]e|unity|install|kauf|kosten|vertr(a|ä)g/i.test(t)
+    || !/xcode.{0,80}(account|konto|anmeld|team)|signier|signatur|signing|zertifikat|provisioning|schl(ü|ue)sselbund|keychain|transporter|app[- ]store[- ]connect.{0,20}(api|schl(ü|ue)ssel|key)|test\s?flight/i.test(t));
+}
+
 /** Zeile „TESTFLIGHT: <Pfad>.xcarchive“ (die letzte zählt). */
 export function testflightArchiv(ergebnis: string): string | undefined {
   const l = [...ergebnis.matchAll(/^[\s>*_-]*TESTFLIGHT:[*_\s]*[`"„]?([^\n`"“]+?\.xcarchive)\/?[`"“*\s.]*$/gm)];
@@ -124,7 +133,7 @@ const IMMER_FRAGEN = 'Kosten oder Käufe, neue Konten oder Lizenzen, Löschen au
 /** Zeilen der Startkarte: was das Ja umfasst und was trotzdem gefragt wird. */
 export function autopilotKarte(o: { testflight?: 'bereit' | 'fehlt' }): string[] {
   return [
-    `Autopilot: Mit deinem Ja arbeite ich ohne weitere Rückfragen bis zum Ziel. Das umfasst alle Etappen, Reparaturen, Prüfbefehle, Planänderungen innerhalb des Ziels, Prüf- und Leseschritte im Projektordner und fehlende Werkzeuge aus Homebrew, apt, winget oder von Apple (Rosetta)${o.testflight === 'bereit' ? ', dazu das Signieren und Hochladen zu TestFlight mit dem Apple-API-Schlüssel dieses Geräts' : ''}.`,
+    `Autopilot: Mit deinem Ja arbeite ich ohne weitere Rückfragen bis zum Ziel. Das umfasst alle Etappen, Reparaturen, Prüfbefehle, Planänderungen innerhalb des Ziels, Prüf- und Leseschritte im Projektordner und fehlende Werkzeuge aus Homebrew, apt, winget oder von Apple (Rosetta)${o.testflight === 'bereit' ? ', dazu das Signieren und Hochladen zu TestFlight mit dem Apple-API-Schlüssel dieses Geräts und die Verschlüsselungsangabe wie beim vorigen Build der App' : ''}.`,
     ...(o.testflight === 'fehlt' ? ['TestFlight: Auf diesem Gerät fehlt der Apple-API-Schlüssel (~/.config/alfred/asc.env) — bauen geht, hochladen erst danach.'] : []),
     `Gefragt wirst du weiterhin bei: ${IMMER_FRAGEN}. Anmeldungen, die nur du machen kannst, kommen gesammelt.`,
     'Lieber Schritt für Schritt? Dann Nein und „ohne Autopilot“ dazusagen.',
@@ -149,7 +158,7 @@ export function autopilotRegeln(o: { ersteEtappe?: boolean; windows?: boolean; o
     'Kann etwas wirklich nur ein Mensch tun und du kommst ohne es nicht weiter (Anmeldung, Lizenz, Konto), schreib am Ende je Punkt eine eigene Zeile „OWNER: <genauer Handgriff in einem Satz>“. Anmeldungen und Lizenzen sind nie ein „FEHLT“.',
     `Nie ohne den Owner: ${IMMER_FRAGEN}. Dafür gilt ebenfalls die Zeile OWNER.`,
     ...(o.ohnePruefung ? [`Das Projekt hat noch keine Prüfbefehle. Lege jetzt ${o.windows ? 'tools/pruefen.ps1' : 'tools/pruefen.sh'} an (oder ergänze es): ohne Oberfläche, unter 9 Minuten, prüft Bauen und Tests, soweit sie schon möglich sind, und endet nur mit Exit 0, wenn wirklich alles in Ordnung ist. Was noch nicht prüfbar ist, gibt es als Hinweis aus. Alfred nimmt damit jede Etappe ab.`] : []),
-    ...(o.testflight ? ['TestFlight: Baue nur das Archiv (xcodebuild archive … CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO) in einen Ordner des Projekts; braucht die App Entitlements, signiere sie danach ad hoc (codesign --sign - --entitlements …). Nicht signieren, exportieren oder hochladen, kein Xcode-Fenster, keinen Schlüsselbund anfassen: Das macht Alfred. Die Buildnummer muss höher sein als bei jedem früheren Upload. Ist das Archiv fertig und geprüft, schreib am Ende eine eigene Zeile „TESTFLIGHT: <Pfad im Projekt>.xcarchive“.'] : []),
+    ...(o.testflight ? ['TestFlight: Baue nur das Archiv (xcodebuild archive … CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO) in einen Ordner des Projekts; braucht die App Entitlements, signiere sie danach ad hoc (codesign --sign - --entitlements …). Nicht signieren, exportieren oder hochladen, kein Xcode-Fenster, keinen Schlüsselbund anfassen: Das macht Alfred mit eigenem Zugang; Xcode-Konto, Zertifikate, API-Schlüssel und Stand bei Apple brauchst du nicht zu prüfen, und sie sind nie ein Grund für eine Zeile OWNER. Die Buildnummer muss höher sein als bei jedem früheren Upload. Ist das Archiv fertig und geprüft, schreib am Ende eine eigene Zeile „TESTFLIGHT: <Pfad im Projekt>.xcarchive“.'] : []),
     ...werkzeugHinweise(o.text),
     ...(o.hinweise?.length ? ['Seit dem letzten Versuch:', ...o.hinweise.map(h => `- ${eineZeile(h, 600)}`)] : []),
   ];

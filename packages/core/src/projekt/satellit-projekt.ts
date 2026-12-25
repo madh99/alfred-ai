@@ -9,7 +9,7 @@ import {
   STANDARD_GRENZEN, begrenzePlan, etappenAuftrag, etappenBerichtText, fixAuftrag, grenzeErreicht, mutationAutomatisch, mutationText, planFrage, projektZeile, uhrzeit, fehlendeWerkzeuge, installVorschlag, pfadeSicher,
   type Grenzen, type MutationsArt,
 } from './satellit-projekt-regeln.js';
-import { AUTOPILOT_FIX_VERSUCHE, AUTOPILOT_MAX_ETAPPEN, AUTOPILOT_MAX_INSTALLATIONEN, AUTOPILOT_MAX_PLANAENDERUNGEN, TESTFLIGHT_ETAPPE, bekanntesWerkzeug, brauchtOwner, ownerSchritte, testflightArchiv, testflightZiel, werkzeugEinordnen } from './autopilot.js'; // v2034
+import { AUTOPILOT_FIX_VERSUCHE, AUTOPILOT_MAX_ETAPPEN, AUTOPILOT_MAX_INSTALLATIONEN, AUTOPILOT_MAX_PLANAENDERUNGEN, TESTFLIGHT_ETAPPE, bekanntesWerkzeug, brauchtOwner, ohneUploadSchritte, ownerSchritte, testflightArchiv, testflightZiel, werkzeugEinordnen } from './autopilot.js'; // v2034
 
 /**
  * v1387 (R2b/R2c, Owner-Freigabe 12.10.) — Projekt-Agent mit Ausführungsziel Satellit. Eigener schlanker Ablauf neben dem
@@ -807,7 +807,8 @@ export class SatellitProjekte {
     const einordnung = fehlt.map(w => ({ w, e: werkzeugEinordnen(w, s.umgebung) }));
     // meldet der Lauf dasselbe noch einmal, kommt er ohne es nicht weiter: wieder an den Owner, nie still als fertig werten
     const nochmal = s.autopilot ? gemeldet.filter(w => bekannt.includes(w)).map(w => { const e = werkzeugEinordnen(w, s.umgebung); return e.art === 'owner' ? e.text : `${w} installieren (automatisch ging es nicht)`; }) : [];
-    const vomOwner = [...new Set([...ownerSchritte(text), ...einordnung.flatMap(x => x.e.art === 'owner' ? [x.e.text] : []), ...nochmal])].filter(t => s.autopilot || !(s.ownerGefragt ?? []).includes(t)).slice(0, 8);
+    const handgriffe = ownerSchritte(text);
+    const vomOwner = [...new Set([...(s.autopilot && s.testflight?.erlaubt ? ohneUploadSchritte(handgriffe) : handgriffe), ...einordnung.flatMap(x => x.e.art === 'owner' ? [x.e.text] : []), ...nochmal])].filter(t => s.autopilot || !(s.ownerGefragt ?? []).includes(t)).slice(0, 8);
     const pakete = einordnung.filter(x => x.e.art === 'paket');
     const merke = (l: string[]) => { s.installiertGefragt = [...(s.installiertGefragt ?? []), ...l]; };
     const ohnePaket = einordnung.filter(x => x.e.art !== 'paket').map(x => x.w);
@@ -908,10 +909,13 @@ export class SatellitProjekte {
     const alter = this.jetzt() - (tf.seit ?? this.jetzt());
     tf.stand = stand;
     if (stand === 'VALID') {
+      const angabe = await this.verschluesselung(s, alter);
+      if (angabe === undefined) { tf.stand = undefined; this.sichere(s); return; } // Netz oder Gerät weg: der 10-min-Job fragt wieder nach
+      if (s.status !== 'laeuft') return; // inzwischen gestoppt
       tf.phase = 'fertig'; tf.archiv = undefined; tf.ausEtappe = s.nr;
       this.sichere(s);
       this.d.logger.info({ id: s.id, build: tf.build }, 'v2034 Build in TestFlight');
-      await this.d.melde(s, `✅ Build ${tf.build ?? ''} ist bei Apple verarbeitet und in TestFlight.`);
+      await this.d.melde(s, `✅ Build ${tf.build ?? ''} ist bei Apple verarbeitet und in TestFlight.${angabe}`);
       await this.d.vorgang?.schritt(s, `Build ${tf.build ?? ''} in TestFlight`).catch(() => undefined);
       await this.umplanen(s, true, `Build ${tf.build ?? ''} ist in TestFlight verarbeitet`);
       return;
@@ -934,6 +938,22 @@ export class SatellitProjekte {
       await this.d.vorgang?.stand?.(s, 'Apple verarbeitet den Build', false).catch(() => undefined);
     } else if (alter > 24 * 3_600_000) { await this.beende(s, 'angehalten', 'Apple verarbeitet den Build seit mehr als 24 h'); return; }
     this.sichere(s);
+  }
+
+  /**
+   * v2037 — Exportangabe zur Verschlüsselung für den freigegebenen Upload vom vorigen Build übernehmen. Liefert den Zusatz für die
+   * Meldung; undefined = gerade nicht möglich, später noch einmal. Hält den Lauf nie an: ohne Angabe fehlt nur die Freigabe an Tester.
+   */
+  private async verschluesselung(s: ProjektStand, alter: number): Promise<string | undefined> {
+    const r = await this.d.aktion(s.geraetId, 'testflight_verschluesselung', { projekt: s.projekt, archiv: s.testflight!.archiv }, 90_000).catch((err: Error): AktionsErgebnis => ({ success: false, error: err.message }));
+    const d = r.data as { angabe?: string; ausBuild?: string; wiederholen?: boolean } | undefined;
+    this.d.logger.info({ id: s.id, angabe: d?.angabe, ...(r.success ? {} : { fehler: String(r.error ?? '').slice(0, 300) }) }, 'v2037 Verschlüsselungsangabe');
+    if (r.success && d?.angabe === 'uebernommen') return ` Die Verschlüsselungsangabe habe ich von Build ${d.ausBuild ?? '?'} übernommen.`;
+    if (r.success && d?.angabe === 'vorhanden') return '';
+    if (!r.success && (d?.wiederholen || GERAET_WEG.test(r.error ?? '') || /antwortete nicht/i.test(r.error ?? '')) && alter < 2 * 3_600_000) return undefined;
+    return r.success
+      ? ' Tester bekommen ihn erst, wenn du in App Store Connect einmal die Frage zur Verschlüsselung beantwortest. Bei „keine“ übernehme ich die Antwort für alle weiteren Builds dieser App.'
+      : ' Die Verschlüsselungsangabe konnte ich nicht eintragen; bitte in App Store Connect nachsehen, ob Apple dort noch danach fragt.';
   }
 
   /** Upload oder Verarbeitung gescheitert: Fix-Versuch mit dem Fehlertext (danach muss ein neues Archiv gemeldet werden). */

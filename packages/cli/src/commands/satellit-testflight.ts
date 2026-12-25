@@ -81,10 +81,10 @@ export function archivInfo(archiv: string): ArchivInfo | undefined {
   return { ...info, ...(Number.isFinite(t) ? { erstellt: t } : {}) };
 }
 
-export type AscAbruf = (pfad: string) => Promise<{ status: number; json: unknown }>;
+export type AscAbruf = (pfad: string, /** v2037 — PATCH mit diesem Inhalt statt GET */ aendern?: object) => Promise<{ status: number; json: unknown }>;
 export function ascAbruf(a: AscZugang): AscAbruf {
-  return async (pfad) => {
-    const r = await fetch(`${ASC_API}${pfad}`, { headers: { authorization: `Bearer ${ascToken(a, readFileSync(a.schluesselPfad, 'utf8'))}` }, signal: AbortSignal.timeout(30_000) });
+  return async (pfad, aendern) => {
+    const r = await fetch(`${ASC_API}${pfad}`, { ...(aendern ? { method: 'PATCH', body: JSON.stringify(aendern) } : {}), headers: { authorization: `Bearer ${ascToken(a, readFileSync(a.schluesselPfad, 'utf8'))}`, ...(aendern ? { 'content-type': 'application/json' } : {}) }, signal: AbortSignal.timeout(30_000) });
     return { status: r.status, json: await r.json().catch(() => ({})) };
   };
 }
@@ -109,6 +109,44 @@ export async function appleStand(i: ArchivInfo, abruf: AscAbruf): Promise<{ stan
   const hoch = Date.parse(String(build.attributes?.uploadedDate ?? ''));
   if (!i.erstellt || !(hoch >= i.erstellt)) return { stand: 'vergeben' }; // ohne beide Zeiten nicht nachweisbar → nicht als Erfolg werten
   return { stand: (['PROCESSING', 'VALID', 'INVALID', 'FAILED'].includes(st) ? st : 'PROCESSING') as AppleStand, ...(typeof build.attributes?.uploadedDate === 'string' ? { hochgeladen: build.attributes.uploadedDate } : {}) };
+}
+
+/**
+ * v2037 — Exportangabe zur Verschlüsselung (Owner 25.12.: „compliance fragen … bei jedem build im web beantworten“). Apple gibt einen
+ * Build erst danach an Tester. Steht die Angabe nicht in der App (ITSAppUsesNonExemptEncryption), gilt die letzte Antwort des Owners
+ * zu derselben App weiter. Nur „keine ausgenommene Verschlüsselung überschritten“ (false) wird übernommen: Bei true verlangt Apple
+ * Unterlagen, und ohne frühere Antwort gibt es nichts zu übernehmen — beides bleibt beim Owner.
+ */
+export type Verschluesselung = { angabe: 'vorhanden' } | { angabe: 'uebernommen'; ausBuild: string } | { angabe: 'offen' };
+export async function verschluesselungUebernehmen(i: ArchivInfo, abruf: AscAbruf): Promise<Verschluesselung> {
+  if ((await appleStand(i, abruf)).stand !== 'VALID') throw new AscFehler('Der Build ist bei Apple noch nicht verarbeitet', 'netz');
+  const app = await abruf(`/v1/apps?filter[bundleId]=${encodeURIComponent(i.bundle)}&limit=20`);
+  if (app.status !== 200) ascWirf(app);
+  const appId = daten(app.json).find(x => x.attributes?.bundleId === i.bundle)?.id;
+  if (!appId) throw new AscFehler('App bei Apple nicht gefunden', 'sonst');
+  const eigener = await abruf(`/v1/builds?filter[app]=${encodeURIComponent(appId)}&filter[version]=${encodeURIComponent(i.build)}&filter[preReleaseVersion.version]=${encodeURIComponent(i.version)}&sort=-uploadedDate&limit=5`);
+  if (eigener.status !== 200) ascWirf(eigener);
+  const build = daten(eigener.json)[0];
+  if (!build) throw new AscFehler('Build bei Apple nicht gefunden', 'netz');
+  if (typeof build.attributes?.usesNonExemptEncryption === 'boolean') return { angabe: 'vorhanden' };
+  const alle = await abruf(`/v1/builds?filter[app]=${encodeURIComponent(appId)}&sort=-uploadedDate&limit=50`);
+  if (alle.status !== 200) ascWirf(alle);
+  const zeit = (b: { attributes?: Record<string, unknown> }) => Date.parse(String(b.attributes?.uploadedDate ?? ''));
+  const vorig = daten(alle.json).filter(b => b.id !== build.id && typeof b.attributes?.usesNonExemptEncryption === 'boolean' && zeit(b) < zeit(build)).sort((x, y) => zeit(y) - zeit(x))[0];
+  if (vorig?.attributes?.usesNonExemptEncryption !== false) return { angabe: 'offen' };
+  const r = await abruf(`/v1/builds/${encodeURIComponent(build.id)}`, { data: { type: 'builds', id: build.id, attributes: { usesNonExemptEncryption: false } } });
+  if (r.status !== 200) ascWirf(r);
+  return { angabe: 'uebernommen', ausBuild: String(vorig.attributes?.version ?? '?').slice(0, 20) };
+}
+
+export async function testflightVerschluesselung(projekt: string, archiv: string): Promise<Verschluesselung> {
+  const a = ascLaden();
+  if (!a) throw new Error('Kein App-Store-Connect-API-Schlüssel auf diesem Gerät');
+  const p = archivPfad(projekt, archiv);
+  if ('fehler' in p) throw new Error(p.fehler);
+  const info = archivInfo(p.pfad);
+  if (!info) throw new Error('Angaben im Archiv unvollständig');
+  return verschluesselungUebernehmen(info, ascAbruf(a));
 }
 
 /** Team: aus dem Archiv, aus asc.env oder von Apple (Präfix der Bundle-IDs dieses Kontos). */

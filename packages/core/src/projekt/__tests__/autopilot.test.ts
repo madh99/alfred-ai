@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { SatellitProjekte, type Mutation, type ProjektStand } from '../satellit-projekt.js';
-import { brauchtOwner, ownerSchritte, testflightArchiv, testflightZiel, werkzeugEinordnen, zielBereinigen, AUTOPILOT_FIX_VERSUCHE } from '../autopilot.js';
+import { brauchtOwner, ohneUploadSchritte, ownerSchritte, testflightArchiv, testflightZiel, werkzeugEinordnen, zielBereinigen, AUTOPILOT_FIX_VERSUCHE } from '../autopilot.js';
 import { vertrauenDeckt } from '../../geraete/vertrauen.js';
 import type { GeraetEreignis } from '@alfred/types';
 
@@ -198,6 +198,48 @@ describe('Autopilot: TestFlight', () => {
     for (let i = 1; i < 3 && a.fragen[i]; i++) { expect(a.von('testflight_hochladen')).toHaveLength(0); await a.p.antwort(s.id, a.fragen[i]!.nonce); await a.ruhe(); if (a.von('testflight_hochladen').length) break; }
     expect(a.fragen.some(f => /zu TestFlight hochladen\?/.test(f.text))).toBe(true);
     expect(a.p.hole(s.id)!.status).toBe('fertig');
+  });
+});
+
+describe('Autopilot: Build ohne Rückfragen (v2037)', () => {
+  const info = { bundle: 'com.x.spiel', version: '1.0', build: '4' };
+  const mit = (v: (n: number) => Erg) => aufbau({ plan: ['Spiel'], geraet: (k, _p, n) => k === 'testflight_hochladen' || k === 'testflight_stand' ? { success: true, data: { info, stand: 'VALID' } } : k === 'testflight_verschluesselung' ? v(n) : undefined });
+  it('Verschlüsselungsangabe: übernommen, offen oder nicht möglich — der Lauf wird in jedem Fall fertig', async () => {
+    for (const [erg, text] of [
+      [{ success: true, data: { angabe: 'uebernommen', ausBuild: '3' } }, /von Build 3 übernommen/],
+      [{ success: true, data: { angabe: 'offen' } }, /einmal die Frage zur Verschlüsselung/],
+      [{ success: false, error: 'Unbekannte Aktion' }, /konnte ich nicht eintragen/],
+    ] as Array<[Erg, RegExp]>) {
+      const a = mit(() => erg);
+      const s = await a.los({ ziel: 'bis TestFlight' });
+      await a.ende(s, 'TESTFLIGHT: a.xcarchive');
+      expect(a.meldungen.join('\n')).toMatch(text);
+      expect(a.p.hole(s.id)!.status).toBe('fertig');
+      expect(a.fragen).toHaveLength(1);
+    }
+  });
+  it('Gerät kurz weg: Angabe wird nachgeholt, nichts doppelt hochgeladen', async () => {
+    const a = mit(n => n === 1 ? { success: false, error: 'Gerät getrennt (1006)' } : { success: true, data: { angabe: 'vorhanden' } });
+    const s = await a.los({ ziel: 'bis TestFlight' });
+    await a.ende(s, 'TESTFLIGHT: a.xcarchive');
+    expect(a.p.hole(s.id)!.status).toBe('laeuft');
+    await a.p.nachholen(); await a.ruhe();
+    expect(a.p.hole(s.id)!.status).toBe('fertig');
+    expect(a.von('testflight_hochladen')).toHaveLength(1);
+  });
+  it('Handgriffe zu Xcode-Konto und Signatur entfallen nur bei freigegebenem Upload', async () => {
+    const xcode = 'Für den Upload in Etappe 4 Xcode mit Cmd-Q beenden, neu öffnen und unter Settings → Accounts prüfen, ob das Konto aktiv ist';
+    const bleibt = ['Im Unity Hub anmelden und die Lizenz aktivieren', 'Xcode aus dem App Store installieren und einmal öffnen', 'Vertrag in App Store Connect bestätigen', 'Bei Firebase anmelden'];
+    expect(ohneUploadSchritte([xcode, 'Zertifikat im Schlüsselbund freigeben', ...bleibt])).toEqual(bleibt);
+    const a = aufbau();
+    const s = await a.los({ ziel: 'bis TestFlight' });
+    await a.ende(s, `fertig\nOWNER: ${xcode}`);
+    expect(a.fragen).toHaveLength(1);
+    expect(a.p.hole(s.id)!.nr).toBe(2);
+    const b = aufbau();
+    const t = await b.los({ ziel: 'bis TestFlight', autopilot: { upload: false } });
+    await b.ende(t, `fertig\nOWNER: ${xcode}`);
+    expect(b.fragen).toHaveLength(2);
   });
 });
 

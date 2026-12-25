@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — TestFlight ohne Nachfragen im Browser (v2037)
+
+- **Verschlüsselungsfrage nur noch einmal je App:** Nach dem Upload übernimmt Alfred die Exportangabe vom vorigen Build derselben App. Realfall eRolla 25.12.: Die Frage musste nach jedem Build in App Store Connect beantwortet werden. Übernommen wird nur ein „nein“. Gibt es noch keine Antwort oder war sie „ja“, trägt Alfred nichts ein und sagt es in der Meldung.
+- **Keine Rückfragen zu Xcode-Konto und Signatur:** Ist der Upload freigegeben, macht ihn Alfred ohne Xcode-Konto. Entsprechende Bitten aus dem Lauf entfallen. Realfall: drei solche Rückfragen in einer Etappe. Lizenzen, Installationen und Verträge werden weiter gemeldet.
+
 ### Fixed — Freigaben im Autopilot genau begrenzt (v2036)
 
 - **sudo-Sperre wirkt sofort:** Wird sie während eines Laufs gesetzt, gilt sie auch für diesen Lauf. Bisher erst für den nächsten.

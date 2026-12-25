@@ -15,7 +15,7 @@ import { cliOrdner, updateWeiterWarten, UPDATE_START, type UpdateZaehler } from 
 import { installiereDienst, entferneDienst, dienstStatus, dienstLogPfad, laeuftErhoeht } from './satellit-dienst.js';
 import { installiereStarter } from './satellit-starter.js'; // v1304
 import { installieren, pruefeInstallation, INSTALL_QUELLEN } from './satellit-installieren.js'; // v1410 R3c
-import { testflightHochladen, testflightStand, testflightVerfuegbar } from './satellit-testflight.js'; // v2034
+import { AscFehler, testflightHochladen, testflightStand, testflightVerfuegbar, testflightVerschluesselung } from './satellit-testflight.js'; // v2034
 import { tlsOptionen, willkommenSicherheit, befehlPruefen, sicherheitsStand, setzeSicherheitsLog } from './satellit-sicherheit.js'; // v1531
 import { aktivesVertrauen, aktiveAblageOrdner, einstellungen as einstellungsListe, wendeAn as einstellungAnwenden } from './satellit-einstellungen.js'; // v1411 R3d, v1529
 import { BrowserHand, formatiereSeite } from './satellit-browser.js';
@@ -119,6 +119,7 @@ export function baueManifest(version: string): GeraetManifest {
         // v2034 — fester Weg zu TestFlight (Schlüssel bleibt am Gerät, kein Xcode-Klick, keine Schlüsselbund-Frage)
         ...(testflightVerfuegbar() ? [
           { name: 'testflight_hochladen', beschreibung: 'Signiert ein fertiges iOS-Archiv (.xcarchive im Projekt) in der Apple-Cloud und lädt es zu TestFlight hoch — ohne Xcode-Klicks und ohne Schlüsselbund-Frage, mit dem Apple-API-Schlüssel dieses Geräts. Reicht nichts zur App-Store-Prüfung ein. Dauert bis 40 min.', autonomie: 'bestaetigen' as const, parameter: { projekt: { type: 'string', description: 'Absoluter Projektordner (freigegeben)' }, archiv: { type: 'string', description: 'Pfad des .xcarchive im Projekt' } } },
+          { name: 'testflight_verschluesselung', beschreibung: 'Übernimmt für den hochgeladenen Build eines iOS-Archivs die Exportangabe zur Verschlüsselung vom vorigen Build derselben App. Ohne frühere Antwort des Owners wird nichts eingetragen', autonomie: 'bestaetigen' as const, parameter: { projekt: { type: 'string', description: 'Absoluter Projektordner (freigegeben)' }, archiv: { type: 'string', description: 'Pfad des .xcarchive im Projekt' } } },
           { name: 'testflight_stand', beschreibung: 'Fragt Apple, ob der Build eines iOS-Archivs in TestFlight angekommen und verarbeitet ist — nur lesend', autonomie: 'auto' as const, parameter: { projekt: { type: 'string', description: 'Absoluter Projektordner (freigegeben)' }, archiv: { type: 'string', description: 'Pfad des .xcarchive im Projekt' } } },
         ] : []),
         { name: 'auftrag_starten', beschreibung: 'Gibt Claude Code auf diesem Gerät einen Auftrag (Projekt anlegen, Funktion bauen, Fehler beheben) nach einer Spezifikation. Läuft im Hintergrund, oft viele Minuten; das Ende wird automatisch gemeldet. Ein EINZELNER Auftrag — für ein Projekt in mehreren Etappen mit Abnahme (Tests/Build je Etappe) stattdessen project_agent start mit geraet=<dieses Gerät>. projekt = vorhandenes Verzeichnis mit Schreibrecht; auftrag = vollständige Spezifikation (Ziel, Technik, Dateien, Abnahme).', autonomie: 'bestaetigen' as const, parameter: { projekt: { type: 'string', description: 'Absoluter Pfad des Projektverzeichnisses (freigegeben, schreibend)' }, auftrag: { type: 'string', description: 'Spezifikation als Text (Markdown)' }, titel: { type: 'string', description: 'Kurztitel' }, max_kosten_usd: { type: 'number', description: 'Optional: Kostengrenze für diesen Auftrag in USD (Claude Code hält sie selbst ein)' }, git_uebernehmen: { type: 'boolean', description: 'Nur für Projekte (project_agent): bestehendes Verzeichnis ohne Git als Repository anlegen und den Stand als Ausgangs-Commit sichern' }, sudo_sperre: { type: 'boolean', description: 'Claude Code darf in diesem Auftrag kein sudo verwenden (gilt zusätzlich zur Geräte-Einstellung)' } } },
@@ -390,6 +391,7 @@ export async function fuehreAus(k: GeraetKonfig, aktion: string, params: Record<
         : { success: false, error: `Installation von ${pr.paket} (${pr.quelle}) fehlgeschlagen (Exit ${r.exit ?? '–'}): ${r.ausgabe.trim().slice(-800)}` };
     }
     case 'testflight_hochladen':
+    case 'testflight_verschluesselung':
     case 'testflight_stand': { // v2034
       const projekt = pfadVon(params, 'projekt', 'pfad', 'verzeichnis', ...PROJEKT_ERSATZ);
       if (!projekt || !istPfadErlaubt(projekt, frei) || !existsSync(projekt)) return { success: false, error: `Projektverzeichnis nicht freigegeben (Schreibrecht nötig) oder fehlt: ${projekt ?? '-'}` };
@@ -399,9 +401,13 @@ export async function fuehreAus(k: GeraetKonfig, aktion: string, params: Record<
           const s = await testflightStand(projekt, archiv);
           return { success: true, data: s, display: `${s.info.bundle} ${s.info.version} (${s.info.build}): ${s.stand}` };
         }
+        if (aktion === 'testflight_verschluesselung') { // v2037
+          const v = await testflightVerschluesselung(projekt, archiv);
+          return { success: true, data: v, display: v.angabe === 'uebernommen' ? `Verschlüsselungsangabe von Build ${v.ausBuild} übernommen` : v.angabe === 'vorhanden' ? 'Verschlüsselungsangabe ist schon vorhanden' : 'Noch keine frühere Angabe zur Verschlüsselung — in App Store Connect einmal beantworten' };
+        }
         const r = await testflightHochladen(projekt, archiv);
         return r.ok ? { success: true, data: { info: r.info, stand: r.stand }, display: `${r.info!.bundle} ${r.info!.version} (${r.info!.build}) bei Apple: ${r.stand}` } : { success: false, error: r.owner ?? r.fehler ?? 'unbekannt', data: { ...(r.info ? { info: r.info } : {}), ...(r.owner ? { owner: r.owner } : {}), ...(r.wiederholen ? { wiederholen: true } : {}) } };
-      } catch (err) { return { success: false, error: (err as Error).message.slice(0, 1000) }; }
+      } catch (err) { return { success: false, error: (err as Error).message.slice(0, 1000), ...(err instanceof AscFehler && err.art === 'netz' ? { data: { wiederholen: true } } : {}) }; }
     }
     // v1404 — Frage zum Projekt: Claude Code nur lesend (Plan-Modus + gesperrte Schreib-/Shell-Werkzeuge), Kosten je Frage gedeckelt
     case 'projekt_protokoll': { // v1425 — Etappenbericht ins Projekt (an: mit committen)

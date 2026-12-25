@@ -3,7 +3,7 @@ import { generateKeyPairSync, verify } from 'node:crypto';
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { appleStand, archivInfoAus, archivPfad, ascAus, ascToken, uploadFehlerArt, exportFehler, exportOptionen, teamErmitteln } from './satellit-testflight.js';
+import { appleStand, archivInfoAus, archivPfad, ascAus, ascToken, uploadFehlerArt, verschluesselungUebernehmen, exportFehler, exportOptionen, teamErmitteln } from './satellit-testflight.js';
 import { brewArt, installBefehl, installieren, pruefeInstallation } from './satellit-installieren.js';
 import { ergaenzterPfad } from './satellit-pfad.js';
 import { argumenteFuer } from './satellit-auftrag.js';
@@ -54,6 +54,29 @@ describe('v2034 TestFlight am Gerät', () => {
     expect(uploadFehlerArt(70, 'ITMS-90683')).toBe('sonst');
     await expect(appleStand(i, async () => ({ status: 401, json: { errors: [{ title: 'NOT_AUTHORIZED' }] } }))).rejects.toThrow(/401.*NOT_AUTHORIZED/);
     expect(await teamErmitteln(i, zugang, async () => ({ status: 200, json: { data: [{ id: 'x', attributes: { identifier: 'com.x.y', seedId: 'ABCDE12345' } }] } }))).toBe('ABCDE12345');
+  });
+  it('v2037 Verschlüsselungsangabe: nur die eigene frühere Antwort „false“ wird übernommen', async () => {
+    const i = { bundle: 'com.x.y', version: '1.0', build: '4', erstellt: Date.parse('2026-12-25T10:00:00Z') };
+    const b = (id: string, tag: string, wert: boolean | null) => ({ id, attributes: { version: id, processingState: 'VALID', uploadedDate: `2026-12-${tag}T11:00:00Z`, usesNonExemptEncryption: wert } });
+    const lauf = async (eigener: unknown, frueher: unknown[], status = 200) => {
+      const geaendert: Array<{ pfad: string; inhalt: unknown }> = [];
+      const r = await verschluesselungUebernehmen(i, async (p, aendern) => {
+        if (aendern) { geaendert.push({ pfad: p, inhalt: aendern }); return { status, json: {} }; }
+        return { status: 200, json: { data: p.startsWith('/v1/apps') ? [{ id: '1', attributes: { bundleId: 'com.x.y' } }] : p.includes('filter[version]') ? [eigener] : [eigener, ...frueher] } };
+      });
+      return { r, geaendert };
+    };
+    const a = await lauf(b('4', '25', null), [b('2', '20', true), b('3', '24', false)]);
+    expect(a.r).toEqual({ angabe: 'uebernommen', ausBuild: '3' });
+    expect(a.geaendert).toEqual([{ pfad: '/v1/builds/4', inhalt: { data: { type: 'builds', id: '4', attributes: { usesNonExemptEncryption: false } } } }]);
+    for (const [eigener, frueher, soll] of [
+      [b('4', '25', false), [b('3', '24', false)], 'vorhanden'],
+      [b('4', '25', null), [], 'offen'], // erste Antwort gibt immer der Owner
+      [b('4', '25', null), [b('3', '24', null)], 'offen'],
+      [b('4', '25', null), [b('2', '20', false), b('3', '24', true)], 'offen'], // zuletzt „ja“: Apple verlangt Unterlagen
+      [b('4', '25', null), [b('5', '26', false)], 'offen'], // jüngerer Build ist keine frühere Antwort
+    ] as const) { const x = await lauf(eigener, [...frueher]); expect(x.r.angabe).toBe(soll); expect(x.geaendert).toHaveLength(0); }
+    await expect(lauf(b('4', '25', null), [b('3', '24', false)], 403)).rejects.toThrow(/403/);
   });
   it('Fehlertext ohne Schlüsselpfad und Kennungen', () => {
     const t = exportFehler(`error: exportArchive ${zugang.schluesselPfad} ${zugang.keyId} ${zugang.issuerId} No profiles`, zugang);

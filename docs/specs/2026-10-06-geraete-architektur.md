@@ -408,6 +408,7 @@ Beweis 09.10. 22:31 (Ubuntu-VM, Gerätesitzung): Vorhaben „Terminal öffnen, `
 - **Regeln** (`core/src/projekt/autopilot.ts`, ohne Modell): 5 Fix-Versuche je Etappe, höchstens 5 Planänderungen, 16 Etappen und 12 Installationen. Etappen mit Kosten, Konten, Veröffentlichung oder Löschen außerhalb fragen immer.
 - **Zeilen im Ergebnis von Claude Code:** `FEHLT: <programm>` (Alfred installiert), `OWNER: <handgriff>` (gesammelte Bitte), `TESTFLIGHT: <pfad>.xcarchive` (Alfred lädt hoch).
 - **TestFlight am Gerät** (`satellit-testflight.ts`): Aktionen `testflight_hochladen` (bestätigen) und `testflight_stand` (lesen), nur am Mac mit `~/.config/alfred/asc.env`. Export mit eigenem Home-Ordner, deshalb Cloud-Signatur. Der Schlüssel geht weder an Claude Code noch an den Server. Die App muss in App Store Connect einmal von Hand angelegt werden (Vorgabe von Apple).
+- **Verschlüsselungsangabe (v2037):** `testflight_verschluesselung` (bestätigen) übernimmt nach der Verarbeitung `usesNonExemptEncryption=false` vom letzten früheren Build derselben App. Ohne frühere Antwort oder bei `true` bleibt die Angabe offen und der Owner wird darauf hingewiesen. Den Lauf hält das nie an.
 - **Unity und Blender:** ohne Oberfläche über versionierte Skripte (Batchmode bzw. `--background --python`), bewusst ohne MCP und ohne Mausbedienung.
 - **Gerätebefehle:** Der Projektordner eines laufenden Autopilot-Laufs wirkt wie die Vertrauensstufe (gleiche enge Erlaubnisliste).
 
