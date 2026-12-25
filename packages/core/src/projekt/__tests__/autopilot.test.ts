@@ -260,6 +260,30 @@ describe('Autopilot: Unterbrechungen', () => {
   });
 });
 
+describe('Autopilot: Umfang der Freigabe (v2035)', () => {
+  it('sudo gesperrt: Projektordner gilt nicht als vertraut', async () => {
+    const a = aufbau();
+    await a.los({ sudoSperre: 'projekt' });
+    expect(a.p.autopilotOrdner('mac')).toEqual([]);
+  });
+  it('Einschalten ohne TestFlight im Ziel beantwortet die Upload-Frage nicht', async () => {
+    const a = aufbau({ plan: ['Spiel'] });
+    const s = await a.los({ autopilot: undefined, pruefBefehle: ['x'] });
+    await a.ende(s, 'TESTFLIGHT: a.xcarchive');
+    expect(a.fragen.at(-1)!.text).toMatch(/hochladen\?/);
+    await a.p.autopilotSetzen(s.id, true); await a.ruhe();
+    expect(a.von('testflight_hochladen')).toHaveLength(0);
+    expect(a.p.hole(s.id)!.status).toBe('wartet_owner');
+  });
+  it('Folgelauf ohne Startkarte: Upload nur mit Freigabe aus dem vorigen Lauf', async () => {
+    const a = aufbau({ plan: ['Spiel'] });
+    const s = await a.los(); await a.ende(s);
+    const folge = { geraetId: 'mac', geraet: 'MacBook', projekt: '/Users/x/spiel', ziel: 'bis TestFlight', pruefBefehle: ['x'], autopilot: { upload: true }, ohneRueckfrage: true };
+    const t = await a.p.starte(folge as Parameters<typeof a.p.starte>[0]); await a.ruhe();
+    expect(a.p.hole(t.id)!.testflight).toEqual({ noetig: true });
+  });
+});
+
 describe('Autopilot nachträglich', () => {
   it('Einschalten übernimmt TestFlight aus dem Ziel eines älteren Laufs', async () => {
     const a = aufbau();

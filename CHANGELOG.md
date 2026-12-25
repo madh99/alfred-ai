@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Autopilot übernimmt nur, was auf der Karte stand (v2035)
+
+- **Gesperrtes sudo gilt weiter:** In solchen Projekten ist der Projektordner nicht als vertraut eingestuft. Befehle dort brauchen wie bisher eine Bestätigung.
+- **Upload zu TestFlight nur mit Freigabe:** Wer den Autopiloten nachträglich einschaltet, ohne dass TestFlight zum Ziel gehört, wird vor dem Upload weiter gefragt. Ein Folgelauf ohne Startkarte lädt nur hoch, wenn der vorige Lauf dafür freigegeben war.
+
 ### Added — Autopilot für Projekte auf Geräten (v2034)
 
 - **Ein Ja bis zum Ziel:** Die Startkarte sagt genau, was sie freigibt: Etappen, Reparaturen, Prüfbefehle, Planänderungen innerhalb des Ziels, Werkzeuge aus offiziellen Quellen und den Upload zu TestFlight. Danach fragt Alfred nur noch bei Kosten, neuen Konten oder Lizenzen, Löschen außerhalb des Projekts und öffentlicher Veröffentlichung. Realfall 25.12.: 43 Bestätigungen an einem Nachmittag für eine iOS-App. Wer Schritt für Schritt will, startet mit „ohne Autopilot“.

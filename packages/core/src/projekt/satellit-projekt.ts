@@ -252,13 +252,15 @@ export class SatellitProjekte {
   async starte(o: { geraetId: string; geraet: string; projekt: string; ziel: string; pruefBefehle?: string[]; grenzen?: Partial<Grenzen>; herkunft?: Herkunft; ownerId?: string; verzeichnisNeu?: boolean; gitUebernehmen?: boolean; akteId?: string; akteName?: string; nameNeu?: boolean; kontext?: PlanKontext; umgebung?: string; sudoSperre?: 'projekt' | 'geraet'; vorgefunden?: string[]; /** v1512 — Folgeauftrag mit Schalter „ohne Rückfrage“ */ ohneRueckfrage?: boolean; /** v1512 — Zeile vor der Planfrage (z. B. voriger Lauf abgebrochen) */ hinweis?: string; /** v2034 — ein Ja für den ganzen Lauf; upload = das Gerät kann zu TestFlight hochladen */ autopilot?: { upload: boolean } }): Promise<ProjektStand> {
     const g = { ...STANDARD_GRENZEN, ...(o.autopilot ? { maxFixVersuche: AUTOPILOT_FIX_VERSUCHE } : {}), ...(o.grenzen ?? {}) };
     const tfNoetig = testflightZiel(o.ziel);
+    // v2035 — Folgelauf ohne Startkarte: hochladen nur, wenn der Owner das beim vorigen Lauf im Verzeichnis freigegeben hat
+    const tfErlaubt = !!o.autopilot && (!o.ohneRueckfrage || this.letzterImVerzeichnis(o.geraetId, o.projekt)?.testflight?.erlaubt === true);
     const roh = await this.d.planen(o.ziel, o.kontext);
     if (!roh.length) throw new Error('Der Planer lieferte keine Etappen');
     const plan = begrenzePlan(roh, g.maxEtappen);
     const s: ProjektStand = {
       id: `sat-${randomUUID().slice(0, 8)}`, geraetId: o.geraetId, geraet: o.geraet, projekt: o.projekt, ziel: o.ziel,
       pruefBefehle: [...new Set((o.pruefBefehle ?? []).map(b => b.trim()).filter(Boolean))] /* v1390 doppelte (Build = Test) nur einmal */, grenzen: g, herkunft: o.herkunft, ownerId: o.ownerId,
-      ...(o.gitUebernehmen && !o.verzeichnisNeu ? { gitUebernehmen: true } : {}), ...(o.akteId ? { akteId: o.akteId } : {}), ...(o.akteName ? { akteName: o.akteName } : {}), ...(o.umgebung ? { umgebung: o.umgebung } : {}), ...(o.sudoSperre ? { sudoSperre: true } : {}), ...(o.vorgefunden?.length ? { vorgefunden: pfadeSicher(o.vorgefunden) } : {}), ...(o.kontext?.vorherige?.length || o.kontext?.bestand ? { bestehend: true } : {}), grenzenStand: 1394, ...(o.autopilot ? { autopilot: true } : {}), ...(tfNoetig ? { testflight: { noetig: true, ...(o.autopilot ? { erlaubt: true } : {}) } } : {}), status: 'wartet_owner', plan, nr: 0, erledigt: [], fixVersuch: 0, kostenUsd: 0, etappeKostenUsd: 0, start: this.jetzt(), aktualisiert: this.jetzt(),
+      ...(o.gitUebernehmen && !o.verzeichnisNeu ? { gitUebernehmen: true } : {}), ...(o.akteId ? { akteId: o.akteId } : {}), ...(o.akteName ? { akteName: o.akteName } : {}), ...(o.umgebung ? { umgebung: o.umgebung } : {}), ...(o.sudoSperre ? { sudoSperre: true } : {}), ...(o.vorgefunden?.length ? { vorgefunden: pfadeSicher(o.vorgefunden) } : {}), ...(o.kontext?.vorherige?.length || o.kontext?.bestand ? { bestehend: true } : {}), grenzenStand: 1394, ...(o.autopilot ? { autopilot: true } : {}), ...(tfNoetig ? { testflight: { noetig: true, ...(tfErlaubt ? { erlaubt: true } : {}) } } : {}), status: 'wartet_owner', plan, nr: 0, erledigt: [], fixVersuch: 0, kostenUsd: 0, etappeKostenUsd: 0, start: this.jetzt(), aktualisiert: this.jetzt(),
     };
     const text = planFrage({ geraet: s.geraet, projekt: s.projekt, ziel: s.ziel, plan, pruefBefehle: s.pruefBefehle, g, gekuerzt: roh.length > plan.length, verzeichnisNeu: o.verzeichnisNeu, gitUebernehmen: s.gitUebernehmen, name: s.akteName, nameNeu: o.nameNeu, laeufeBisher: o.kontext?.vorherige?.length, umgebung: o.umgebung, sudoSperre: o.sudoSperre, vorgefunden: s.vorgefunden, ...(o.autopilot ? { autopilot: { ...(tfNoetig ? { testflight: o.autopilot.upload ? 'bereit' as const : 'fehlt' as const } : {}) } } : {}) });
     const planText = o.hinweis ? `${o.hinweis}\n\n${text}` : text;
@@ -339,21 +341,21 @@ export class SatellitProjekte {
     s.autopilot = an || undefined;
     if (an) s.grenzen.maxFixVersuche = Math.max(s.grenzen.maxFixVersuche, AUTOPILOT_FIX_VERSUCHE);
     if (an && testflightZiel(s.ziel)) s.testflight = { ...(s.testflight ?? {}), noetig: true, erlaubt: true };
-    else if (s.testflight) s.testflight.erlaubt = an || undefined;
+    else if (s.testflight) s.testflight.erlaubt = undefined; // v2035 — steht der Upload nicht auf der Karte, bleibt er eine eigene Frage
     this.sichere(s);
     this.d.logger.info({ id, an }, 'v2034 Autopilot geändert');
     await this.d.melde(s, an ? '🧭 Autopilot an: Ich arbeite ohne weitere Rückfragen bis zum Ziel. Bei Kosten, neuen Konten oder Lizenzen, Löschen außerhalb des Projekts und öffentlicher Veröffentlichung frage ich weiterhin.' : '🧭 Autopilot aus: Ich frage wieder wie bisher.').catch(() => undefined);
     const f = s.frage;
-    if (an && f && (f.ownerAbnahme || (f.art === 'pruefung' && !s.sudoSperre) || (f.art === 'installieren' && !s.sudoSperre) || f.art === 'testflight' || (f.art === 'mutation' && !(f.mutation && this.neueEtappen(f.mutation).some(brauchtOwner))))) {
+    if (an && f && (f.ownerAbnahme || (f.art === 'pruefung' && !s.sudoSperre) || (f.art === 'installieren' && !s.sudoSperre) || (f.art === 'testflight' && !!s.testflight?.erlaubt) || (f.art === 'mutation' && !(f.mutation && this.neueEtappen(f.mutation).some(brauchtOwner))))) {
       await this.d.kartenZurueckziehen?.(s).catch(() => 0);
       void this.antwort(id, f.nonce);
     }
     return true;
   }
 
-  /** v2034 — Ordner laufender, freigegebener Autopilot-Läufe eines Geräts: Lese- und Prüfbefehle dort brauchen keine Einzelbestätigung. */
+  /** v2034 — Ordner laufender, freigegebener Autopilot-Läufe eines Geräts: Lese- und Prüfbefehle dort brauchen keine Einzelbestätigung (v2035: nicht bei sudo-Sperre, Projektskripte liefen sonst außerhalb der Sperre). */
   autopilotOrdner(geraetId: string): string[] {
-    return [...this.staende.values()].filter(s => s.autopilot && s.nr > 0 && s.geraetId === geraetId && (s.status === 'laeuft' || s.status === 'wartet_owner')).map(s => s.projekt);
+    return [...this.staende.values()].filter(s => s.autopilot && !s.sudoSperre && s.nr > 0 && s.geraetId === geraetId && (s.status === 'laeuft' || s.status === 'wartet_owner')).map(s => s.projekt);
   }
 
   /**
