@@ -53,6 +53,7 @@ bash apps/flutter/release/ios-testflight-fern.sh   # committeter Stand → ~/dev
 - Jede Hochladung braucht ein neues `+N`. Voraussetzung am Mac: `~/.config/alfred/asc.env` (Owner hat sie angelegt; fremde ASC-Schlüssel nie selbst verwenden).
 - Simulator: `START_JSON=… AUSGABE=… bash apps/flutter/release/ios-sim-fern.sh`. Der Simulator wird auch für FamHub genutzt → nicht ungefragt starten.
 - Einmaliger errSecInternalComponent beim Export ist bekannt; das Skript wiederholt einmal.
+- Der Export läuft in eigenem Home (`build/heim`), damit lokale Zertifikate anderer Projekte (eRolla, seit 25.12.) die Cloud-Signatur nicht verdrängen. Das lokale „Apple Distribution“ nie löschen.
 
 ## 6. Nachweis
 - Server: `ls -la /root/alfred/data/app-releases/*/` zeigt die neue Datei mit `.sha256`; `/api/app/update?plattform=<p>` meldet die Version.

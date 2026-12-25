@@ -5,6 +5,10 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — iPhone-Release unabhängig von lokalen Zertifikaten
+
+- **Cloud-Signatur bleibt erhalten:** Legt ein anderes iOS-Projekt am Mac ein lokales „Apple Distribution“ an, brach der TestFlight-Export über SSH ab (gesperrter Schlüsselbund). Der Export läuft jetzt in einem eigenen, leeren Home-Ordner und sieht keine lokalen Identitäten. Der Schlüsselbund des Benutzers bleibt unberührt.
+
 ### Added — Möglichkeiten eines Vorgangs direkt ausführen (v2033, App 1.95.0)
 
 - **Wählen, Folge lesen, ausführen:** Jede Möglichkeit der Entscheidungskarte sagt vorher, was sie bewirkt. „So machen“ schließt den Vorgang, legt bei „nicht mehr melden“ die Regel für 30 Tage an oder stellt ihn zurück. Bisher füllte ein Klick nur den Abschluss vor.

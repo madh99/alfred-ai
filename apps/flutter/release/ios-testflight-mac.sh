@@ -16,7 +16,13 @@ LOG="$PWD/build/testflight.log" # im eigenen Build-Ordner, nicht unter festem Na
 AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 # Export mit einer Wiederholung: die Cloud-Signatur scheiterte einmal vorübergehend mit errSecInternalComponent
 # (Realfall 19.10. Build 90; der zweite Versuch ohne Änderung lief durch)
-exportieren() { xcodebuild -exportArchive "$@" "${AUTH[@]}" >> "$LOG" 2>&1 || { echo "Export fehlgeschlagen — zweiter Versuch"; sleep 20; xcodebuild -exportArchive "$@" "${AUTH[@]}" >> "$LOG" 2>&1; }; }
+# Eigener, leerer Home-Ordner nur für den Export: Liegt im Schlüsselbund ein lokales „Apple Distribution“ (Realfall 25.12., anderes
+# Projekt), nimmt Xcode dieses statt der Cloud-Signatur, und über ssh ist sein Schlüssel gesperrt (errSecInternalComponent). So sieht
+# der Export keine lokale Identität; der Schlüsselbund des Benutzers bleibt unberührt.
+HEIM="$PWD/build/heim"
+mkdir -p "$HEIM/Library/Keychains" "$HEIM/Library/Preferences"
+xcexport() { HOME="$HEIM" CFFIXED_USER_HOME="$HEIM" xcodebuild -exportArchive "$@" "${AUTH[@]}" >> "$LOG" 2>&1; }
+exportieren() { xcexport "$@" || { echo "Export fehlgeschlagen — zweiter Versuch"; sleep 20; xcexport "$@"; }; }
 
 echo "1/3 flutter build ios (Release, ohne Signatur)"
 flutter build ios --release --no-codesign >> "$LOG" 2>&1 || { tail -30 "$LOG"; exit 1; }
