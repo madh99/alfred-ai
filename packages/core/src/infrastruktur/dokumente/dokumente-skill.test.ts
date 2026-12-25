@@ -759,6 +759,18 @@ describe('Testprotokoll am Ende eines Bauplan-Pakets (V3)', () => {
     expect(t.gespeichert.filter(g => g.docType === 'testprotokoll')).toHaveLength(1);
   });
 
+  it('v2031: derselbe Stand nach einem Neustart → kein zweites Testprotokoll; Lesefehler verhindert das Protokoll nicht', async () => {
+    const t = aufbau({ changes: [P1, P2] });
+    await paket(t, [P1.id, P2.id]);
+    const stand = new Map<string, string>();
+    const paketStand = { lies: async (_u: string, id: string) => stand.get(id), setze: async (_u: string, id: string, s: string) => { stand.set(id, s); } };
+    await new DokumenteDienst({ ...t.deps, paketStand }).abnahmeNachEnde('o', P2, 'completed');
+    await new DokumenteDienst({ ...t.deps, paketStand }).abnahmeNachEnde('o', P2, 'completed');
+    expect(t.gespeichert.filter(g => g.docType === 'testprotokoll')).toHaveLength(1);
+    await new DokumenteDienst({ ...t.deps, paketStand: { ...paketStand, lies: async () => { throw new Error('db weg'); } } }).abnahmeNachEnde('o', P2, 'completed');
+    expect(t.gespeichert.filter(g => g.docType === 'testprotokoll')).toHaveLength(2);
+  });
+
   it('Final-Welle T5(1): Fehler beim Suchen der Instanz ändert hand-gemachte Changes nicht (kein Paket, nur Protokoll)', async () => {
     const t = aufbau({ changes: [P1, P2] });
     const log: Array<{ msg: string; daten: Record<string, unknown> }> = [];

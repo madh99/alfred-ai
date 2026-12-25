@@ -6,7 +6,7 @@ import { UniFiSkill } from '../built-in/unifi.js';
 const AD = 'aaaaaaaaaaaaaaaaaaaaaaaa', LAB = '855e212f-4c48-4b10-b559-f6b8e5fca822', DEF = 'dddddddddddddddddddddddd', ALT = 'eeeeeeee-0000-4000-8000-000000000001';
 function welt(o: { putIgnoriert?: boolean; netzListeLeer?: boolean } = {}) {
   const s = new UniFiSkill({ baseUrl: 'https://udm', apiKey: 'k', verifyTls: false } as never);
-  const netze = [
+  const netze: Array<Record<string, unknown> & { _id: string }> = [
     { _id: AD, name: 'AD-Identity', vlan: 829, vlan_enabled: true, purpose: 'corporate' },
     { _id: LAB, name: 'PKI-Lab', vlan: 832, vlan_enabled: true, purpose: 'corporate' },
     { _id: DEF, name: 'Default', vlan: 0, vlan_enabled: false, purpose: 'corporate' },
@@ -34,7 +34,7 @@ function welt(o: { putIgnoriert?: boolean; netzListeLeer?: boolean } = {}) {
     }
     throw new Error(`unerwartet v2 ${m} ${p}`);
   };
-  return { s, zonen, puts };
+  return { s, zonen, puts, netze };
 }
 const imChange = { ausChange: true } as never;
 
@@ -72,6 +72,22 @@ describe('UniFi: verwaiste Netzverweise in Zonen (Realfall 15.11.)', () => {
     const r = await w.s.execute({ action: 'remove_orphan_zone_networks', network_id: ALT }, imChange);
     expect(r.success).toBe(false);
     expect(r.error).toContain('nicht wie erwartet');
+  });
+  it('v2031: ID der Integration-API (UUID) ohne Zonenbezug, aber fremder verwaister Verweis → Fehler nennt die interne ID', async () => {
+    const w = welt();
+    const r = await w.s.execute({ action: 'remove_orphan_zone_networks', network_id: '11111111-2222-4333-8444-555555555555' }, imChange);
+    expect(r.success).toBe(false);
+    expect(r.error).toContain(`${ALT} (Zone Internal)`);
+    expect(w.puts).toHaveLength(0);
+  });
+  it('v2031: UUID eines vorhandenen Netzes (external_id) → nichts zu tun; ohne verwaiste Verweise → Erfolg', async () => {
+    const w = welt();
+    w.netze[0]!.external_id = '11111111-2222-4333-8444-555555555555';
+    expect((await w.s.execute({ action: 'remove_orphan_zone_networks', network_id: '11111111-2222-4333-8444-555555555555' }, imChange)).display).toContain('existiert');
+    w.zonen[0]!.network_ids = [DEF, LAB];
+    const r = await w.s.execute({ action: 'remove_orphan_zone_networks', network_id: '99999999-2222-4333-8444-555555555555' }, imChange);
+    expect(r.success, r.error).toBe(true);
+    expect(r.display).toContain('Kein Zonenverweis');
   });
   it('delete_network bereinigt den Verweis der gelöschten ID gleich mit', async () => {
     const w = welt();

@@ -5,6 +5,14 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Bauplan-Vorlagen und nie startende Changes (v2031)
+
+- **Freigegeben, startet aber nie:** Ist ein Vorgänger gescheitert, zurückgerollt oder abgebrochen, meldet der Change-Motor die davon abhängigen freigegebenen Changes jetzt einmal und nennt je Change die beiden Wege: ohne die Abhängigkeit neu planen oder abbrechen. Bisher blieb zum Beispiel ein Test-Lab ohne Meldung stehen, weil sein Abbau auf den gescheiterten Test wartete.
+- **Verwaiste Netzverweise in UniFi-Zonen:** `remove_orphan_zone_networks` meldete mit der ID der Integration-API „kein Verweis“, obwohl einer unter der internen Netz-ID stand. Jetzt nennt es die gefundenen verwaisten IDs und bricht ab, ohne etwas zu ändern.
+- **Abgebrochene Bauplan-Anwendung:** Sind alle angelegten Changes verworfen, wird auch die Instanz entfernt, und der Name ist wieder frei.
+- **Kein doppeltes Testprotokoll nach einem Neustart:** Der zuletzt protokollierte Stand eines Pakets wird gespeichert.
+- **Freigabe-Frage abgeleiteter Vorlagen:** Ist die Liste der festen Stellen gekürzt, nennt die Frage den Weg zur vollständigen Liste (`bauplan_zeigen` mit `teil_zeigen: ableitung`, seitenweise).
+
 ### Fixed — Planprüfung und Fristablauf (v2030)
 
 - **Laufzeit der Planprüfung begrenzt:** Eine ungünstige `systemd-run`-Zeile mit 16 Optionen hielt die neue Regel aus v2029 29 Sekunden auf. Optionen werden jetzt Wort für Wort gelesen; Befehle über 100.000 Zeichen werden beanstandet.

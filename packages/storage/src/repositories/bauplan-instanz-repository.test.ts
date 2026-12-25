@@ -68,6 +68,16 @@ describe.skipIf(!hasBetterSqlite3)('BauplanInstanzRepository und Dokumentstruktu
     await expect(repo.anlegen('u1', { name: 'dup', dokumentart: 'betrieb', changeIds: ['y'] })).rejects.toThrow();
   });
 
+  it('v2031: entferne gibt den Namen wieder frei, nur für den eigenen Benutzer', async () => {
+    const { repo } = await setup();
+    const i = await repo.anlegen('u1', { name: 'weg', dokumentart: 'testprotokoll', changeIds: ['x'] });
+    await repo.entferne('u2', i.id);
+    expect(await repo.finde('u1', 'weg')).toBeDefined();
+    await repo.entferne('u1', i.id);
+    expect(await repo.finde('u1', 'weg')).toBeUndefined();
+    await expect(repo.anlegen('u1', { name: 'weg', dokumentart: 'testprotokoll', changeIds: ['y'] })).resolves.toBeDefined();
+  });
+
   it('speichert die Dokumentstruktur und lange Inhalte vollständig', async () => {
     const { cmdb } = await setup();
     const inhalt = 'x'.repeat(120_000);

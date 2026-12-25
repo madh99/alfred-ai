@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
 import type { BauplanVorlageZeile, BauplanVorlageStatus } from '@alfred/storage';
-import { BauplanDienst, heikleAktionen, type BauplanDeps } from './bauplan-dienst.js';
+import { ableitungZeilen, BauplanDienst, heikleAktionen, type BauplanDeps } from './bauplan-dienst.js';
 import { BauplanSkill, bauplanNachJa } from './bauplan-skill.js';
 import type { SkillContext } from '@alfred/types';
 import { testVorlage } from './testvorlage.fixture.js';
@@ -58,6 +58,7 @@ function aufbau(o: { probeFehler?: string[]; pruefung?: (p: Pruefung) => { ok: b
     instanzen: {
       anlegen: async (_u, d) => { instanzen.push(d); return { id: `inst-${instanzen.length}`, name: d.name }; },
       finde: async (_u, name) => instanzen.find(i => i.name === name),
+      entferne: async (_u, id) => { instanzen.splice(Number(id.slice(5)) - 1, 1); },
     },
     pruefeNur: async () => [...zustand.probeFehler],
     planen: async (_u, roh) => { geplant.push(roh); return { ok: true, ids: roh.map((_, i) => `chg-${i + 1}`) }; },
@@ -389,6 +390,18 @@ describe('Fix-Runde 1', () => {
     expect(t.verworfen.map(v => v.id)).toEqual(['chg-1', 'chg-2']);
     expect(t.verworfen[0]!.grund).toMatch(/^Bauplan-Anwendung abgebrochen: /);
     expect(t.meldungen.join('\n')).toContain('abgebrochen');
+    // v2031 — der Name ist wieder frei
+    expect(t.instanzen).toHaveLength(0);
+  });
+  it('v2031: lässt sich ein Change nicht verwerfen, bleibt die Instanz stehen und wird genannt', async () => {
+    const t = aufbau();
+    await freigegeben(t);
+    t.dienst.d.freigabeAnfragen = async () => ({ ok: false, fehler: ['nein'] });
+    t.dienst.d.verwerfen = async (_u, id) => { if (id === 'chg-2') throw new Error('läuft schon'); };
+    const r = await t.dienst.anwenden('o', 'test_lab', eingabe, 'lab-1');
+    expect(r.ok).toBe(false);
+    expect(t.instanzen).toHaveLength(1);
+    expect(t.meldungen.join('\n')).toContain('Instanz inst-1 bleibt stehen');
   });
   it('Instanz scheitert → Changes verworfen, keine Frage; Eindeutigkeitsverletzung → „Instanzname schon vergeben“', async () => {
     for (const [fehler, erwartet] of [['Datenbank weg', 'Datenbank weg'], ['duplicate key value violates unique constraint "infra_bauplan_instanzen_user_id_name_key"', 'Instanzname schon vergeben'], ['UNIQUE constraint failed: infra_bauplan_instanzen.user_id, infra_bauplan_instanzen.name', 'Instanzname schon vergeben']] as const) {
@@ -722,6 +735,11 @@ describe('V4 ableiten — Final-Welle', () => {
     expect(frage).toMatch(/\n- AD-Identity: \d+ Stellen/);
     // mehr als 15 angelegte Werte → die ersten 15 wörtlich, Rest gezählt
     expect(frage).toMatch(/Vom Paket angelegt, nicht als Parameter \(17 Werte\):[\s\S]*\n {2}… und 2 weitere/);
+    // v2031 — gekürzt: die Frage nennt den Weg zur ganzen Liste, und die ist ungekürzt
+    expect(frage).toContain('Bauplan ad_wald v1 Ableitung vollständig zeigen');
+    const ganz = ableitungZeilen(t.zeilen[0]!.ableitung, t.zeilen[0]!.abgeleitetAus).join('\n');
+    expect(ganz).not.toMatch(/… und \d+ weitere|Liste gekürzt|, …\)/);
+    expect(ganz.split('\n').length).toBeGreaterThan(17);
     // Restpunkte: NetBIOS ist angelegt; dc01-Zeile nennt den Tresor-Namen; veränderte vorhandene Objekte eigene Überschrift
     expect(frage).toMatch(/\n- AD3033: \d+ Stellen/);
     expect(frage).toMatch(/\n- dc01: \d+ Stellen \([^\n]*\) — steckt auch im Tresor-Namen win-dc01-admin/);

@@ -5,7 +5,7 @@
  */
 import { Skill } from '@alfred/skills';
 import type { SkillMetadata, SkillContext, SkillResult } from '@alfred/types';
-import type { BauplanDienst } from './bauplan-dienst.js';
+import { ableitungZeilen, type BauplanDienst } from './bauplan-dienst.js';
 import type { AuswahlEintrag, Entscheid } from './ableiten.js';
 import { EINGEBAUTE_VORLAGEN, eingebauteVorlage } from './vorlagen/index.js';
 
@@ -28,6 +28,15 @@ export function bauplanNachJa(result: { success?: boolean; display?: string; err
 const text = (x: unknown): string => (typeof x === 'string' ? x.trim() : '');
 const objekt = (x: unknown): Record<string, unknown> | undefined => (x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : undefined);
 
+/** v2031 — Zeilen zu Seiten bündeln; Werkzeugausgaben über etwa 18 000 Zeichen erreichen das Modell nicht vollständig */
+function seitenVon(zeilen: string[], max = 10_000): string[] {
+  const seiten: string[] = [];
+  let s = '';
+  for (const z of zeilen) { if (s && s.length + z.length + 1 > max) { seiten.push(s); s = ''; } s += (s ? '\n' : '') + z; }
+  if (s) seiten.push(s);
+  return seiten;
+}
+
 export class BauplanSkill extends Skill {
   readonly metadata: SkillMetadata = {
     name: 'bauplan',
@@ -37,7 +46,7 @@ export class BauplanSkill extends Skill {
       + 'bauplan_speichern (vorlage = JSON-Objekt: schema 1, key, titel, zweck, dokumentart testprotokoll|betrieb, parameter, annahmen, changes; KEIN Feld version — '
       + 'ODER eingebaut = Schlüssel einer mitgelieferten Vorlage, z. B. pki_lab; dann kein JSON abschreiben) — '
       + 'prüft streng (Schema, Platzhalter, keine Geheimniswerte, Probe durch den Change-Validator) und speichert die nächste Version als Entwurf. '
-      + 'bauplan_liste; bauplan_zeigen (key, optional version). '
+      + 'bauplan_liste; bauplan_zeigen (key, optional version; teil_zeigen ableitung = vollständige Liste der festen und ersetzten Stellen, seite blättert). '
       + 'bauplan_freigabe_anfragen (key) — stellt dem Owner die Button-Frage für die neueste Version. '
       + 'bauplan_freigeben ruft NUR die Bestätigung des Owners auf — nie selbst aufrufen. '
       + 'bauplan_widerrufen (key) — nur auf Wunsch des Owners. '
@@ -60,6 +69,8 @@ export class BauplanSkill extends Skill {
         eingebaut: { type: 'string', enum: Object.keys(EINGEBAUTE_VORLAGEN), description: 'bauplan_speichern: Schlüssel einer mitgelieferten Vorlage, z. B. pki_lab (statt vorlage)' },
         key: { type: 'string', description: 'Schlüssel der Vorlage, z. B. pki_lab' },
         version: { type: 'number', description: 'bauplan_zeigen: Version (sonst die neueste)' },
+        teil_zeigen: { type: 'string', enum: ['vorlage', 'ableitung'], description: 'bauplan_zeigen: vorlage (JSON, Standard) oder ableitung (alle bewusst festen und ersetzten Stellen, ungekürzt)' },
+        seite: { type: 'number', description: 'bauplan_zeigen mit teil_zeigen ableitung: Seite ab 1' },
         parameter: { type: 'object', description: 'bauplan_anwenden: Parameterwerte, z. B. {"vlan": 832, "netz": "10.203.32.0/28"}' },
         instanz: { type: 'string', description: 'bauplan_anwenden: Name der neuen Bauplan-Instanz, z. B. pki-lab-2026-11-20' },
         modus: { type: 'string', enum: ['vorschlag', 'erzeugen'], description: 'bauplan_ableiten: vorschlag (nur lesend) oder erzeugen (Entwurf speichern)' },
@@ -115,6 +126,13 @@ export class BauplanSkill extends Skill {
           if (v !== undefined && !Number.isInteger(v)) return { success: false, error: 'version: ganze Zahl' };
           const z = await this.dienst.zeigen(o, key, v);
           if (!z) return { success: false, error: `Bauplan-Vorlage ${key}${v ? ` v${v}` : ''} gibt es nicht` };
+          if (text(input.teil_zeigen) === 'ableitung') {
+            const seiten = seitenVon(ableitungZeilen(z.ableitung, z.abgeleitetAus));
+            if (!seiten.length) return { success: true, display: `${z.key} v${z.version} ist nicht aus Changes abgeleitet.` };
+            const n = input.seite === undefined || input.seite === null || input.seite === '' ? 1 : Number(input.seite);
+            if (!Number.isInteger(n) || n < 1 || n > seiten.length) return { success: false, error: `seite: 1 bis ${seiten.length}` };
+            return { success: true, data: { key: z.key, version: z.version, seite: n, seiten: seiten.length }, display: `**${z.key} v${z.version}** — Ableitung, Seite ${n} von ${seiten.length}${n < seiten.length ? ` (weiter mit seite ${n + 1})` : ''}\n${seiten[n - 1]}` };
+          }
           let json = z.json;
           try { json = JSON.stringify(JSON.parse(z.json), null, 2); } catch { /* roh zeigen */ }
           return { success: true, data: { key: z.key, version: z.version, status: z.status, abdruck: z.abdruck, ...(z.grund ? { grund: z.grund } : {}) }, display: `**${z.key} v${z.version}** — ${z.status}${z.grund ? ` (${z.grund})` : ''}, Abdruck ${z.abdruck.slice(0, 12)}\n\`\`\`json\n${json.length > 12_000 ? `${json.slice(0, 12_000)}\n…` : json}\n\`\`\`` };

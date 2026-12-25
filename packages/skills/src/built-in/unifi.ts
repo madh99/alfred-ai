@@ -1385,8 +1385,15 @@ export class UniFiSkill extends Skill {
     if (!/^[0-9a-f]{24}$|^[0-9a-f-]{36}$/i.test(nurId)) return { success: false, error: 'network_id: genau eine interne Netz-ID angeben' };
     const netze = await this.request<any[]>('GET', 'rest/networkconf');
     if (!Array.isArray(netze) || netze.length === 0) return { success: false, error: 'Netzliste leer oder unlesbar — keine Zonenänderung' };
-    if (netze.some(x => String(x._id) === nurId)) return { success: true, data: { entfernt: [] }, display: `Netz ${nurId} existiert — kein verwaister Verweis, nichts geändert` };
+    if (netze.some(x => String(x._id) === nurId || (x.external_id && String(x.external_id).toLowerCase() === nurId.toLowerCase()))) return { success: true, data: { entfernt: [] }, display: `Netz ${nurId} existiert — kein verwaister Verweis, nichts geändert` };
     const zonen = ((await this.v2('GET', 'firewall/zone')) as Z[] | undefined) ?? [];
+    // v2031 — die Integration-API nennt Netze mit UUID (external_id), Zonen verweisen mit der internen _id. Nach dem Löschen lässt sich die UUID
+    // nicht mehr zuordnen: „kein Verweis“ wäre dann ein falscher Erfolg, solange ein anderer verwaister Verweis dasteht → benennen statt raten.
+    if (nurId.includes('-') && !zonen.some(z => (z.network_ids ?? []).includes(nurId))) {
+      const bekannt = new Set(netze.map(x => String(x._id)));
+      const waisen = zonen.flatMap(z => (z.network_ids ?? []).filter(i => !bekannt.has(i)).map(i => `${i} (Zone ${z.name})`));
+      if (waisen.length) return { success: false, error: `${nurId} steht in keiner Zone (ID der Integration-API?), es gibt aber verwaiste Verweise: ${waisen.join(', ')} — die interne ID angeben, nichts geändert` };
+    }
     const entfernt: Array<{ zone: string; ids: string[] }> = [];
     for (const z0 of zonen.filter(z => (z.network_ids ?? []).includes(nurId))) {
       // unmittelbar vor dem Schreiben frisch lesen und nur die eine ID entfernen (kein Überschreiben fremder Änderungen)

@@ -48,6 +48,19 @@ describe('BauplanSkill', () => {
     expect(r.success).toBe(false);
     expect(aufrufe).toEqual([['freigebenNachJa', ['o', 'test_lab', 1, undefined]]]);
   });
+  it('v2031: bauplan_zeigen teil_zeigen ableitung liefert alle Stellen in Seiten', async () => {
+    const { d } = dienst();
+    const woerter = Array.from({ length: 400 }, (_, i) => ({ wort: `wort-${i}-${'x'.repeat(40)}`, nach: '{{param.a}}', anzahl: 1 }));
+    (d as unknown as { zeigen: unknown }).zeigen = async () => ({ key: 'k', version: 1, status: 'entwurf', abdruck: 'b'.repeat(64), json: '{}', ableitung: JSON.stringify({ quellen: ['abcdef12-1'], fest: [], hinweise: [], ohneAnnahme: [], woerter }) });
+    const skill = new BauplanSkill(d, { istOwner: () => true, owner: () => 'o' });
+    const eins = await skill.execute({ action: 'bauplan_zeigen', key: 'k', teil_zeigen: 'ableitung' }, owner);
+    const seiten = (eins.data as { seiten: number }).seiten;
+    expect(seiten).toBeGreaterThan(1);
+    let alles = '';
+    for (let s = 1; s <= seiten; s++) { const r = await skill.execute({ action: 'bauplan_zeigen', key: 'k', teil_zeigen: 'ableitung', seite: s }, owner); expect(r.display!.length).toBeLessThan(11_000); alles += r.display; }
+    for (const w of woerter) expect(alles).toContain(w.wort);
+    expect((await skill.execute({ action: 'bauplan_zeigen', key: 'k', teil_zeigen: 'ableitung', seite: seiten + 1 }, owner)).success).toBe(false);
+  });
   it('speichern: Vorlage als Objekt oder JSON-Text; anwenden: key, parameter, instanz', async () => {
     const { skill, aufrufe } = neu();
     expect((await skill.execute({ action: 'bauplan_speichern', vorlage: { key: 'test_lab' } }, owner)).success).toBe(true);
@@ -80,7 +93,7 @@ describe('BauplanSkill', () => {
     const zeilen: unknown[] = [];
     const echt = new BauplanDienst({
       repo: { speichere: async (_u, d) => { const z = { id: 'z1', key: d.key, version: 1, json: d.json, abdruck: d.abdruck, status: 'entwurf', createdAt: 'x', updatedAt: 'x' }; zeilen.push(z); return z as never; }, finde: async () => undefined, liste: async () => [], setze: async () => undefined },
-      instanzen: { anlegen: async () => { throw new Error('nie'); }, finde: async () => undefined },
+      instanzen: { anlegen: async () => { throw new Error('nie'); }, finde: async () => undefined, entferne: async () => undefined },
       pruefeNur: async () => [], planen: async () => ({ ok: false, fehler: ['nie'] }), freigabeAnfragen: async () => ({ ok: false, fehler: ['nie'] }),
       pruefe: async () => ({ ok: true, text: '' }), frage: async () => true, melde: async () => undefined, verwerfen: async () => undefined,
     });

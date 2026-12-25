@@ -7550,6 +7550,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
           const { BauplanInstanzRepository, ItsmRepository: ItsmDoku } = await import('@alfred/storage');
           const itsmDoku = new ItsmDoku(adapter);
           const instanzenDoku = new BauplanInstanzRepository(adapter);
+          const standDoku = new (await import('@alfred/storage')).SkillStateRepository(adapter);
           const vorhabenDoku = new (await import('@alfred/storage')).VorhabenRepository(adapter);
           const { betriebQuellen } = await import('./infrastruktur/dokumente/betrieb-quellen.js');
           const { VORLAGEN: STANDARD_VORLAGEN, vorlagenAbdruck: standardAbdruck } = await import('./infrastruktur/standard-vorlagen.js');
@@ -7567,6 +7568,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             quellen: itsmQuellen(itsmDoku),
             cmdb: { saveDocument: (u, d) => cmdbFz.saveDocument(u, d), getDocumentById: (u, id) => cmdbFz.getDocumentById(u, id) },
             instanzen: { anlegen: (u, d) => instanzenDoku.anlegen(u, d), finde: (u, x) => instanzenDoku.finde(u, x), aendern: (u, id, d) => instanzenDoku.aendern(u, id, d), findeNachChange: (u, cid) => instanzenDoku.findeNachChange(u, cid) },
+            paketStand: { lies: (u, id) => standDoku.get(u, 'bauplan-paket', id), setze: (u, id, s) => standDoku.set(u, 'bauplan-paket', id, s) }, // v2031
             betrieb: {
               assetsNachName: async (u, name) => (await cmdbFz.findAssetsByNameAll(u, name)).map(a => ({ id: a.id, name: a.name, assetType: a.assetType, status: a.status, sourceSkill: a.sourceSkill })),
               assetNachId: async (u, id) => { const a = await cmdbFz.getAssetById(u, id); return a ? { id: a.id, name: a.name, status: a.status } : null; },
@@ -8573,7 +8575,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
           const instanzenV3 = new BauplanInstanzV3(adapter);
           const bauplanDienst = new BauplanDienst({
             repo: { speichere: (u, d) => vorlagenV3.speichere(u, d), finde: (u, k, v) => vorlagenV3.finde(u, k, v), liste: (u) => vorlagenV3.liste(u), setze: (u, id, d) => vorlagenV3.setze(u, id, d) },
-            instanzen: { anlegen: (u, d) => instanzenV3.anlegen(u, d), finde: (u, n) => instanzenV3.finde(u, n) },
+            instanzen: { anlegen: (u, d) => instanzenV3.anlegen(u, d), finde: (u, n) => instanzenV3.finde(u, n), entferne: (u, id) => instanzenV3.entferne(u, id) },
             pruefeNur: (u, roh) => this.changePlanung!.pruefeNur(u, roh),
             planen: async (u, roh) => { const r = await this.changePlanung!.planen(u, roh); return r.ok ? { ok: true as const, ids: r.changes.map(c => c.id) } : r; },
             freigabeAnfragen: (u, ids, zusatz) => this.changePlanung!.freigabeAnfragen(u, ids, zusatz),

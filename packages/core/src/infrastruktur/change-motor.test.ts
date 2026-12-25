@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { CmdbChangeRequest } from '@alfred/types';
-import { ChangeMotor, ownerFrageVeraltet, ueberspringbar, type MotorDeps } from './change-motor.js';
+import { ChangeMotor, ownerFrageVeraltet, totGesperrte, ueberspringbar, type MotorDeps } from './change-motor.js';
 import { geplantAus, genannteVms, loeseAuf, merkeVerlauf, pfadWert, restWirkung, rueckwegSchritte, textErfuellt, unaufgeloesterVerweis, kuerzeDaten, MAX_DATEN, BASE64_DATEN_MAX, BASE64_DATEN_SUMME, type ChangeLauf } from './change-lauf.js';
 import type { ChangeSchritt } from './change-schritte.js';
 
@@ -1080,6 +1080,26 @@ describe('Folge-Change', () => {
     await warte(m); await warte(m);
     expect(w.c.status).toBe('completed');
     expect(b.status).toBe('completed');
+  });
+});
+
+// v2031 — Spec Bauplan „Offen nach V3“: scheitert der Test, startet der freigegebene Abbau nie — bisher ohne Meldung
+describe('v2031 Vorgänger ohne Abschluss', () => {
+  const basis = welt([S({ nr: 1, art: 'pruefung', pruefung: { typ: 'ping', ziel: 'x' } })]).c;
+  const C = (id: string, status: string, abhaengigVon: string[] = []) => ({ ...basis, id, title: `T-${id}`, status, abhaengigVon }) as CmdbChangeRequest;
+  it('unmittelbar und über einen toten Vorgänger; laufende, angehaltene, offene und unbekannte Vorgänger zählen nicht', () => {
+    const alle = [C('auf', 'completed'), C('test', 'rolled_back', ['auf']), C('abbau', 'approved', ['auf', 'test']), C('danach', 'approved', ['abbau']),
+      C('halt', 'in_progress'), C('w1', 'approved', ['halt']), C('neu', 'submitted'), C('w2', 'approved', ['neu']), C('w3', 'approved', ['fehlt']), C('kreis1', 'approved', ['kreis2']), C('kreis2', 'approved', ['kreis1'])];
+    expect(totGesperrte(alle).map(x => [x.c.id, x.vorgaenger.id, x.grund])).toEqual([['abbau', 'test', 'zurückgerollt'], ['danach', 'test', 'zurückgerollt']]);
+  });
+  it('Motor meldet einmal in einer Meldung und startet nichts', async () => {
+    const w = welt([S({ nr: 1, art: 'pruefung', pruefung: { typ: 'ping', ziel: 'x' } })]);
+    w.deps.itsm.liste = async () => [C('test', 'failed'), C('abbau', 'approved', ['test'])];
+    const m = new ChangeMotor(w.deps);
+    expect(await m.anstossen()).toEqual([]);
+    expect(await m.anstossen()).toEqual([]);
+    expect(w.meldungen).toHaveLength(1);
+    expect(w.meldungen[0]).toContain('T-abbau (abbau) — Vorgänger T-test (test) ist gescheitert');
   });
 });
 

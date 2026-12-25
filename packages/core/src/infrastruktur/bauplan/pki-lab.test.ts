@@ -192,7 +192,7 @@ describe('Bauplan-Vorlage pki_lab', () => {
         liste: async () => zeilen.map(z => ({ ...z })) as never,
         setze: async (_u, id, d) => { const z = zeilen.find(x => x.id === id)!; for (const [k, w] of Object.entries(d)) if (w !== undefined) z[k] = w === '' ? undefined : w; },
       },
-      instanzen: { anlegen: async (_u, d) => ({ id: 'inst-1', name: d.name }), finde: async () => undefined },
+      instanzen: { anlegen: async (_u, d) => ({ id: 'inst-1', name: d.name }), finde: async () => undefined, entferne: async () => undefined },
       pruefeNur: (o, r) => pl.pruefeNur(o, r),
       planen: async (o, r) => { geplant = r as typeof geplant; const x = await pl.planen(o, r); if (!x.ok) planFehler = x.fehler; return x.ok ? { ok: true, ids: x.changes.map(c => c.id) } : x; },
       freigabeAnfragen: async () => ({ ok: true, text: 'Freigabe-Frage gestellt' }),

@@ -75,6 +75,8 @@ export interface DokumenteDeps {
     /** Instanz, deren Changes den Change enthalten (Bauplan-Pakete V3) */
     findeNachChange(userId: string, changeId: string): Promise<BauplanInstanzDaten | undefined>;
   };
+  /** v2031 — zuletzt protokollierter Stand je Bauplan-Instanz, dauerhaft (sonst zweites Testprotokoll nach einem Neustart) */
+  paketStand?: { lies(userId: string, instanzId: string): Promise<string | undefined>; setze(userId: string, instanzId: string, signatur: string): Promise<void> };
   betrieb?: BetriebNachschlagen;
   /** lesende Sammler für das Betriebsdokument; fehlt es, kann kein Betriebsdokument erzeugt werden */
   betriebQuellen?: BetriebQuellen;
@@ -273,8 +275,12 @@ ${paket.zeile}`, ...(abnahme.anhaenge || paket.anhaenge ? { anhaenge: [...(abnah
         const signatur = stand.map(x => `${x.id}:${x.st}`).sort().join('|');
         // gleichzeitig endende Changes: der zweite Aufruf sieht denselben Stand und erzeugt nichts doppelt
         if (this.paketStand.get(inst.id) === signatur) return undefined;
+        // v2031 — Lesefehler: lieber ein zweites Protokoll als keines
+        const gespeichert = await this.d.paketStand?.lies(o, inst.id).catch((err: Error) => { this.d.protokoll?.('Paket-Stand nicht lesbar', { instanz: inst.id, fehler: err.message }); return undefined; });
+        if (gespeichert === signatur) { this.paketStand.set(inst.id, signatur); return undefined; }
         const e = await this.testprotokoll(o, inst.id, {});
         this.paketStand.set(inst.id, signatur);
+        await this.d.paketStand?.setze(o, inst.id, signatur).catch((err: Error) => this.d.protokoll?.('Paket-Stand nicht gespeichert', { instanz: inst.id, fehler: err.message }));
         return this.ergebnisNachEnde('Testprotokoll erstellt', e);
       });
     } catch (err) {

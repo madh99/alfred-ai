@@ -1213,7 +1213,7 @@ Umsetzung E1 + E2 (E2 zwei Wochen beobachtend); Haltefristen Sicherheit sofort, 
 
 ### Offene Owner-Entscheidungen
 
-Nach E2-Beobachtung (~26.10.): Haltefristen scharf schalten? Danach E3–E6.
+**E2 scharf seit v1937/v1938 (Owner 23.11.):** Vorgang erst nach Ablauf der Haltefrist, Sicherheit sofort, Haus-Check nie. Messung 25.12.: 5–23 Befund-Vorgänge je Woche statt 49–127 davor, mit einer Ausnahme: 61 in der Woche ab 14.12., davon 53 am 15./16.12. durch Bewegung und offene Kontakte bei gemeldeter Abwesenheit. Offen: E3–E6.
 
 <!-- ursprünglicher Stand der offenen Fragen (12.10. vor der Entscheidung): -->
 Haltefristen je Befundart (Vorschlag oben); Standarddauer für „nicht mehr melden" (Vorschlag 30 Tage); ob Alfred Regeln selbst vorschlagen darf, wenn derselbe Befund dreimal „kein Problem" war; welche Befundarten nie stummschaltbar sind (Vorschlag: Rauch, CO, Wasser, Alarm, Einbruch); ob Vorgangsfäden in der Seitenleiste erscheinen oder nur aus dem Vorgang erreichbar sind.
@@ -1430,11 +1430,12 @@ Jeder Schritt bekommt eine eigene Version und einen Live-Beweis.
 1. Infrastruktur: ITSM führt (Incident/Problem mit RCA), der Vorgang verweist darauf.
 2. Zustandswechsel für Objekt-Hinweise wie vorgeschlagen (neu, schlimmer, Frist < 24 h, Owner-Aktion nötig, erledigt).
 3. Der Sofort-Hinweis bei Befunden mit Haltefrist wird durch die Diagnose-Meldung ersetzt; Sicherheit bleibt sofort.
-4. Reihenfolge: V1 zuerst, V2–V6 nach der E2-Auswertung (~26.10.).
+4. Reihenfolge: V1 zuerst, V2–V6 nach der E2-Auswertung (~26.10.). E2 ist ausgewertet und seit v1937 scharf, V2 ist damit der nächste Schritt.
 
 ### Umsetzungsstand
 
 - **v1428 (13.10.):** V1 — Objekt-Hinweise (`insights/objekt-hinweis.ts`, Zuordnung über Titelwörter + Anker, kalibriert an 179 echten Punkten 06.–13.10., 108 zugeordnet), Zustellung nur bei neu/geändert/Frist < 24 h, Schritt `gemeldet` am Vorgang; Insight-Vorgänge ohne Dublette eines offenen Vorgangs; Erzähltext-Filter erweitert; Lage-Zähler „Nicht zugestellt“ dauerhaft (`data/zustellprotokoll.json`); Chat-`insights act` mit v1361-Sperre. Logzeilen „v1428 Objekt-Hinweis …“, Kennzahlen `hinweisObjektBekannt`, `hinweisObjektGemeldet`, `vorgaengeZuVorgang`.
+- **Stand 25.12. (DB):** 192 Untersuchungen durch das Nachforschen, das Ergebnis steht nur als Schritt am Vorgang. Alle offenen Befund-Vorgänge tragen weiter „Owner entscheidet“. Seit 24.11. endeten 104 von 108 Befund-Vorgängen „von selbst erledigt“, 72 davon kamen aus der Quelle `haus`.
 
 ## Lernende Helfer neben dem Sprachmodell (Entwurf 12.10.2026, Schicht 4 — ohne Umsetzung, Owner: „ok wie vorgeschlagen, Reihenfolge bestimmst du")
 

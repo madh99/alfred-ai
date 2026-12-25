@@ -31,6 +31,8 @@ export interface BauplanDeps {
   instanzen: {
     anlegen(u: string, d: { name: string; dokumentart: 'testprotokoll' | 'betrieb'; changeIds: string[]; parameter?: string; vorlageKey?: string; vorlageVersion?: number }): Promise<{ id: string; name: string }>;
     finde(u: string, name: string): Promise<unknown>;
+    /** v2031 — Instanz einer abgebrochenen Anwendung entfernen */
+    entferne(u: string, id: string): Promise<void>;
   };
   /** Probe: Change-Validator ohne Speichern (ChangePlanung.pruefeNur) */
   pruefeNur(u: string, roh: unknown[]): Promise<string[]>;
@@ -147,7 +149,7 @@ export class BauplanDienst {
       ...v.changes.map(c => `- ${c.schluessel}: ${c.titel} — ${c.schritte.length} Schritte, Risiko ${c.risiko}${c.abhaengigVon.length ? `, nach ${c.abhaengigVon.join(', ')}` : ''}`),
       ...reihenfolgeZeilen(v.changes, v.annahmen.length),
       ...[heikleZeile(v.changes)].filter((x): x is string => !!x),
-      ...ableitungZeilen(z.ableitung, z.abgeleitetAus),
+      ...ableitungZeilen(z.ableitung, z.abgeleitetAus, `${v.key} v${z.version}`),
       `Abdruck: ${z.abdruck.slice(0, 12)}`,
       '',
       `Angewendet wird nur auf ausdrücklichen Auftrag; jede Anwendung braucht die normale Change-Freigabe. Jede Änderung der Vorlage ist eine neue Version mit neuer Freigabe. Widerruf jederzeit („Bauplan ${v.key} widerrufen“).`,
@@ -268,8 +270,11 @@ export class BauplanDienst {
     const nicht: string[] = [];
     for (const id of ids) await this.d.verwerfen(o, id, `Bauplan-Anwendung abgebrochen: ${grund}`).catch((e: Error) => { nicht.push(`${id.slice(0, 8)} (${e.message})`); });
     const kurz = ids.map(x => x.slice(0, 8)).join(', ');
+    // v2031 — nur wenn kein Change übrig ist: sonst hielte die Zeile den Namen besetzt, ohne zu etwas zu gehören
+    let instanzRest = instanzId ? ` (Instanz ${instanzId} bleibt stehen)` : '';
+    if (instanzId && !nicht.length) await this.d.instanzen.entferne(o, instanzId).then(() => { instanzRest = ''; }, (e: Error) => { instanzRest = ` (Instanz ${instanzId} bleibt stehen: ${e.message})`; });
     this.d.protokoll?.('V3 Bauplan-Anwendung abgebrochen', { key, version, grund, ids, nichtVerworfen: nicht, instanzId });
-    const text = `Bauplan ${key} v${version}: Anwendung abgebrochen — ${grund}. Verworfen: ${kurz}${nicht.length ? `; NICHT verworfen: ${nicht.join(', ')}` : ''}${instanzId ? ` (Instanz ${instanzId} bleibt ohne laufende Changes stehen)` : ''}.`;
+    const text = `Bauplan ${key} v${version}: Anwendung abgebrochen — ${grund}. Verworfen: ${kurz}${nicht.length ? `; NICHT verworfen: ${nicht.join(', ')}` : ''}${instanzRest}.`;
     await this.d.melde(o, `📐 ${text}`).catch(() => undefined);
     return { ok: false, fehler: [text] };
   }
@@ -560,10 +565,15 @@ function sammelZeile(s: SammelEintrag): string {
   return `Sammel-Entscheidung ${s.schluessel} = ${s.entscheidung}: ${was} (${s.anzahl}${genauer})`;
 }
 const JE_KATEGORIE = 15;
-const mehr = (n: number): string[] => (n > JE_KATEGORIE ? [`  … und ${n - JE_KATEGORIE} weitere`] : []);
 
-/** I2 — Block der Freigabe-Frage: Quellen, bewusst feste Stellen je Kategorie (die ersten 15 wörtlich), ohne Vorab-Kontrolle, Ersetzt */
-function ableitungZeilen(roh: string | undefined, abgeleitetAus: string | undefined): string[] {
+/**
+ * I2 — Block der Freigabe-Frage: Quellen, bewusst feste Stellen je Kategorie (die ersten 15 wörtlich), ohne Vorab-Kontrolle, Ersetzt.
+ * v2031 — ohne `wo` vollständig (bauplan_zeigen mit teil ableitung); gekürzt nennt die letzte Zeile, wo die ganze Liste steht.
+ */
+export function ableitungZeilen(roh: string | undefined, abgeleitetAus: string | undefined, wo?: string): string[] {
+  const JE = wo ? JE_KATEGORIE : Infinity;
+  let gekuerzt = false;
+  const mehr = (n: number): string[] => { if (n <= JE) return []; gekuerzt = true; return [`  … und ${n - JE} weitere`]; };
   if (!roh) return abgeleitetAus ? [`Abgeleitet aus: ${abgeleitetAus.split(',').map(kurzId).join(', ')}`] : [];
   let a: AbleitungInfo;
   try { a = JSON.parse(roh) as AbleitungInfo; } catch { return ['⚠️ Ableitung: Begleitinformation nicht lesbar — Vorlage vor der Freigabe ansehen (bauplan_zeigen)']; }
@@ -574,7 +584,7 @@ function ableitungZeilen(roh: string | undefined, abgeleitetAus: string | undefi
   for (const s of Array.isArray(a.sammel) ? a.sammel : []) z.push(sammelZeile(s));
   // jedes ersetzte Wort ausdrücklich (fest gebliebene Wörter stehen in der fest-Liste)
   const woerter = Array.isArray(a.woerter) ? a.woerter : [];
-  if (woerter.length) z.push(`Ersetzte Teilvorkommen (${woerter.length} ${woerter.length === 1 ? 'Wort' : 'Wörter'}):`, ...woerter.slice(0, JE_KATEGORIE).map(w => `- ${w.wort} → ${w.nach} (${w.anzahl} Stelle${w.anzahl === 1 ? '' : 'n'})`), ...mehr(woerter.length));
+  if (woerter.length) z.push(`Ersetzte Teilvorkommen (${woerter.length} ${woerter.length === 1 ? 'Wort' : 'Wörter'}):`, ...woerter.slice(0, JE).map(w => `- ${w.wort} → ${w.nach} (${w.anzahl} Stelle${w.anzahl === 1 ? '' : 'n'})`), ...mehr(woerter.length));
   if (fest.length) {
     z.push(`⚠️ Bewusst fest (${fest.length} Stelle${fest.length === 1 ? '' : 'n'}) — bleiben wie in den Quell-Changes und zielen damit auf dieselben Objekte:`);
     // je Wert eine Zeile; Tresor-Namen, in denen der feste Wert außerdem steckt, in derselben Zeile (Restpunkt)
@@ -584,23 +594,25 @@ function ableitungZeilen(roh: string | undefined, abgeleitetAus: string | undefi
       if (!werte.size) continue;
       const anzahl = `${werte.size} Wert${werte.size === 1 ? '' : 'e'}`;
       z.push(art === 'anlage' ? `${titel} (${anzahl}):` : `${titel}; ${anzahl}):`);
-      for (const l of [...werte.values()].slice(0, JE_KATEGORIE)) {
+      for (const l of [...werte.values()].slice(0, JE)) {
         const orte = l.map(f => `${f.change8} S${f.schritt} ${f.pfad}`);
         const tresor = l.find(f => f.tresor)?.tresor;
-        z.push(`- ${l[0]!.wort}: ${l.length} Stelle${l.length === 1 ? '' : 'n'} (${orte.slice(0, 6).join(', ')}${orte.length > 6 ? ', …' : ''})${tresor ? ` — steckt auch im Tresor-Namen ${tresor}` : ''}`);
+        z.push(`- ${l[0]!.wort}: ${l.length} Stelle${l.length === 1 ? '' : 'n'} (${orte.slice(0, wo ? 6 : undefined).join(', ')}${wo && orte.length > 6 ? ', …' : ''})${tresor ? ` — steckt auch im Tresor-Namen ${tresor}` : ''}`);
       }
       z.push(...mehr(werte.size));
     }
     for (const [art, titel] of [['id', 'Feste IDs der Original-Instanz'], ['teil', 'Teilvorkommen']] as const) {
       const l = fest.filter(f => f.art === art);
       if (!l.length) continue;
-      z.push(`${titel} (${l.length}):`, ...l.slice(0, JE_KATEGORIE).map(f => `- ${f.wort} in ${f.change8} S${f.schritt} ${f.pfad}`), ...mehr(l.length));
+      z.push(`${titel} (${l.length}):`, ...l.slice(0, JE).map(f => `- ${f.wort} in ${f.change8} S${f.schritt} ${f.pfad}`), ...mehr(l.length));
     }
   }
   const ohne = Array.isArray(a.ohneAnnahme) ? a.ohneAnnahme : [];
-  if (ohne.length) z.push(`Ohne automatische Vorab-Kontrolle (${ohne.length}): ${ohne.slice(0, JE_KATEGORIE).join(', ')}${ohne.length > JE_KATEGORIE ? ` … und ${ohne.length - JE_KATEGORIE} weitere` : ''}`);
+  if (ohne.length > JE) gekuerzt = true;
+  if (ohne.length) z.push(`Ohne automatische Vorab-Kontrolle (${ohne.length}): ${ohne.slice(0, JE).join(', ')}${ohne.length > JE ? ` … und ${ohne.length - JE} weitere` : ''}`);
   const h = Array.isArray(a.hinweise) ? a.hinweise : [];
-  if (h.length) z.push(`Hinweise der Ableitung (${h.length}):`, ...h.slice(0, JE_KATEGORIE).map(x => `- ${x}`), ...mehr(h.length));
+  if (h.length) z.push(`Hinweise der Ableitung (${h.length}):`, ...h.slice(0, JE).map(x => `- ${x}`), ...mehr(h.length));
+  if (gekuerzt) z.push(`Liste gekürzt — vollständig vor dem Ja im Chat: „Bauplan ${wo} Ableitung vollständig zeigen“`);
   return z;
 }
 

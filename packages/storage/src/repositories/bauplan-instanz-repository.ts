@@ -60,6 +60,11 @@ export class BauplanInstanzRepository {
     );
   }
 
+  /** v2031 — Zeile einer abgebrochenen Anwendung entfernen (alle Changes verworfen), damit der Name wieder frei ist. */
+  async entferne(userId: string, id: string): Promise<void> {
+    await this.db.execute('DELETE FROM infra_bauplan_instanzen WHERE id = ? AND user_id = ?', [id, userId]);
+  }
+
   /** Nach id oder Name. */
   async finde(userId: string, idOderName: string): Promise<BauplanInstanz | undefined> {
     const r = await this.db.queryOne(

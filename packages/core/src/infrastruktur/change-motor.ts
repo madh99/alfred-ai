@@ -117,6 +117,39 @@ const hash = (n: string) => createHash('sha256').update(n).digest('hex');
 type VorgaengerSperre = { id: string; art: 'geaendert' | 'zurueck' | 'offen' | 'keine' | 'wert'; grund: string };
 
 /** Final-Welle N-6 — Meldungstext je Grund (nur wo Neuplanung hilft, wird sie genannt) */
+/** v2031 — Endzustände, nach denen ein Vorgänger nie mehr „completed“ wird */
+const NIE_FERTIG: Record<string, string> = { failed: 'gescheitert', rolled_back: 'zurückgerollt', cancelled: 'abgebrochen' };
+
+/**
+ * v2031 — Realfall Bauplan V3 (Spec „Offen nach V3“): scheitert der Test-Change eines Pakets, startet der freigegebene Abbau nie, das Lab bleibt
+ * ohne Meldung stehen. Freigegebene Changes, die unmittelbar oder über einen ebenso toten Vorgänger nie starten können, mit Grund.
+ * Ein Vorgänger, der nicht in der Liste steht, gilt nicht als tot (die Liste ist begrenzt).
+ */
+export function totGesperrte(alle: CmdbChangeRequest[]): Array<{ c: CmdbChangeRequest; vorgaenger: CmdbChangeRequest; grund: string }> {
+  const nachId = new Map(alle.map(c => [c.id, c]));
+  const ursache = (c: CmdbChangeRequest, pfad: Set<string>): CmdbChangeRequest | undefined => {
+    for (const id of c.abhaengigVon ?? []) {
+      const v = nachId.get(id);
+      if (!v || v.status === 'completed' || pfad.has(id)) continue;
+      if (NIE_FERTIG[v.status]) return v;
+      if (v.status === 'in_progress') continue; // läuft oder ist angehalten — kann noch fertig werden
+      const tiefer = ursache(v, new Set([...pfad, id]));
+      if (tiefer) return tiefer;
+    }
+    return undefined;
+  };
+  return alle.filter(c => c.status === 'approved').flatMap(c => {
+    const v = ursache(c, new Set([c.id]));
+    return v ? [{ c, vorgaenger: v, grund: NIE_FERTIG[v.status]! }] : [];
+  });
+}
+
+function totText(l: ReturnType<typeof totGesperrte>): string {
+  return ['⛔ Freigegeben, startet aber nie:', ...l.map(x => `• ${x.c.title} (${x.c.id.slice(0, 8)}) — Vorgänger ${x.vorgaenger.title} (${x.vorgaenger.id.slice(0, 8)}) ist ${x.grund}`),
+    '', 'Was die früheren Changes angelegt haben, bleibt so lange stehen. Je Change entscheiden (im Chat):',
+    ...l.map(x => `• „Change ${x.c.id.slice(0, 8)} ohne die Abhängigkeit von ${x.vorgaenger.id.slice(0, 8)} neu planen“ (z. B. ein Abbau; braucht eine neue Freigabe) oder „Change ${x.c.id.slice(0, 8)} abbrechen“`)].join('\n');
+}
+
 function wartenText(c: CmdbChangeRequest, s: VorgaengerSperre): string {
   const k = c.id.slice(0, 8); const v = s.id.slice(0, 8);
   const kopf = `⏸️ Change ${k} („${c.title}“)`;
@@ -244,6 +277,13 @@ export class ChangeMotor {
     // v1969 — Assets der in DIESEM Durchgang gestarteten Changes: `alle` ist ein Stand vor dem Durchgang (Realfall 26.11.: ffdfb929 und
     // 347d2aea starteten in derselben Millisekunde auf VM 144, beide waren beim Laden noch `approved`)
     const imDurchgang = new Set<string>();
+    // v2031 — einmal je Change und Vorgänger, in einer Meldung
+    const tot = totGesperrte(alle).map(x => ({ ...x, k: `${x.c.id}:${x.c.fingerabdruck ?? ''}:tot:${x.vorgaenger.id}` })).filter(x => !this.wartenGemeldet.has(x.k));
+    if (tot.length) {
+      for (const x of tot) this.wartenGemeldet.add(x.k);
+      this.log('v2031 Change startet nie (Vorgänger ohne Abschluss)', { changes: tot.map(x => ({ id: x.c.id, vorgaenger: x.vorgaenger.id, grund: x.grund })) });
+      await this.d.melde?.(totText(tot), true);
+    }
     for (const c of alle) {
       if (this.belegt(c.id)) continue;
       const l = c.lauf as ChangeLauf | undefined;
