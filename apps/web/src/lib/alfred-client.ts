@@ -3370,7 +3370,11 @@ export interface CliUsageGroupRow {
 // v1185 — Jarvis Schicht 3: Kachel Vorgänge
 export interface VorgangDto { id: string; titel: string; ziel?: string; besitzer: 'alfred' | 'user'; status: 'offen' | 'wartet' | 'erledigt' | 'verworfen'; naechsterSchritt?: string; frist?: string; quelle: string; ergebnis?: string; autonomie: 'auto' | 'bestaetigen' | 'nie'; kategorie?: string; begruendung?: string; erstellt: string; aktualisiert: string;
   /** v1480 — ausführbare vorgeschlagene Aktion, zurückgestellt bis; v1362 — Befund-Bezug für den Abschluss */
-  vorschlag?: { ausfuehrbar: boolean; text: string; grund?: string }; zurueckBis?: string; befund?: string; nieStumm?: boolean; keinProblemBisher?: number }
+  vorschlag?: { ausfuehrbar: boolean; text: string; grund?: string }; zurueckBis?: string; befund?: string; nieStumm?: boolean; keinProblemBisher?: number;
+  /** v2032 — Entscheidungskarte (feste Vorlage je Befundart) und führender Incident */
+  karte?: VorgangKarte; incident?: { id: string; titel: string; status: string } }
+export interface VorgangKarteOption { text: string; art?: VorgangErgebnisEingabe['art']; kuenftig?: 'stumm' }
+export interface VorgangKarte { lage: string; frage: string; optionen: VorgangKarteOption[]; vorschlag: string; diagnose?: { text: string; sicherheit: 'mittel' | 'hoch'; belege: string[] } }
 /** v1487 — Abschluss eines Vorgangs (wie App): was war es? */
 export interface VorgangErgebnisEingabe { art: 'behoben' | 'entschieden' | 'kein_problem' | 'anders'; ursache?: string; massnahme?: string; entscheidung?: string; text?: string }
 /** v1980 — Schwachstellen-Übersicht (Server: core/infrastruktur/schwachstellen/ansicht.ts) */

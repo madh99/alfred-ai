@@ -47,6 +47,23 @@ void main() {
     expect(gesendet, {'ergebnis': {'art': 'kein_problem', 'text': 'Herbst, wenig PV'}, 'kuenftig': {'art': 'stumm', 'tage': 30}});
   });
 
+  testWidgets('Entscheidungskarte: Lage, Frage, Optionen, Vorschlag; Klick füllt den Abschluss vor', (t) async {
+    await oeffne(t, {'id': 'v9', 'titel': 'Temp Terrasse', 'status': 'offen', 'ziel': 'ZIEL-ALT', 'befund': {'quelle': 'sensorbatterien', 'gegenstand': 'x'}, 'nieStumm': false,
+      'incident': {'id': 'abcd1234-ef', 'titel': 'Sensoren', 'status': 'open'},
+      'karte': {'lage': 'LAGE', 'frage': 'FRAGE?', 'vorschlag': 'VORSCHLAG', 'optionen': [{'text': 'Der Sensor ist bewusst weg', 'art': 'kein_problem', 'kuenftig': 'stumm'}, {'text': 'Nur Text'}],
+        'diagnose': {'text': 'Batterie leer', 'sicherheit': 'mittel', 'belege': ['3 % am 14.12.']}}});
+    for (final s in ['LAGE', 'FRAGE?', 'VORSCHLAG', 'Nur Text']) { expect(find.text(s), findsOneWidget); }
+    expect(find.textContaining('abcd1234'), findsOneWidget);
+    expect(find.textContaining('3 % am 14.12.'), findsOneWidget);
+    expect(find.text('ZIEL-ALT'), findsNothing);
+    await t.ensureVisible(find.widgetWithText(OutlinedButton, 'Der Sensor ist bewusst weg'));
+    await t.tap(find.widgetWithText(OutlinedButton, 'Der Sensor ist bewusst weg'));
+    await t.pumpAndSettle();
+    expect(t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Kein Problem')).selected, isTrue);
+    expect(t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Nicht mehr melden')).selected, isTrue);
+    expect(find.widgetWithText(TextField, 'Der Sensor ist bewusst weg'), findsOneWidget);
+  });
+
   testWidgets('Sicherheitsbefund: „Nicht mehr melden" gesperrt; Vorgang ohne Befund: kein „Und künftig?"', (t) async {
     await oeffne(t, {'id': 'v2', 'titel': 'Rauch Gang', 'status': 'offen', 'befund': {'quelle': 'haus', 'gegenstand': 'haus:rauch:x'}, 'nieStumm': true, 'keinProblemBisher': 5});
     await t.tap(find.text('Kein Problem'));

@@ -3393,4 +3393,12 @@ export const MIGRATIONS: Migration[] = [
       if (!spalten.has('epss_perzentil')) db.exec('ALTER TABLE sicherheit_treffer ADD COLUMN epss_perzentil REAL');
     },
   },
+  {
+    version: 165,
+    description: 'v2032 — vorgaenge.incident_id: Verweis auf den führenden Incident (SQLite-Spiegel zu PG v169).',
+    up(db) {
+      const spalten = new Set((db.prepare('PRAGMA table_info(vorgaenge)').all() as Array<{ name: string }>).map(s => s.name));
+      if (!spalten.has('incident_id')) db.exec('ALTER TABLE vorgaenge ADD COLUMN incident_id TEXT');
+    },
+  },
 ];

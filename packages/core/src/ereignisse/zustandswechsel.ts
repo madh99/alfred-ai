@@ -30,6 +30,9 @@ export class ZustandsWechselErkenner {
   hatBaseline(quelle: string): boolean { return this.vorher.has(quelle); }
 }
 
+/** v2032 — `jemandZuhause` nur von der Quelle „haus"; undefined = Anwesenheit unbekannt (z. B. Home Assistant ohne Personen). */
+export interface BefundDeutung { zeilen: string[]; auffaellig: string[]; jemandZuhause?: boolean }
+
 export interface WeltmodellEreignis {
   quelle: string;
   typ: 'zustandswechsel';
@@ -58,14 +61,14 @@ export class WeltmodellBeobachter {
   constructor(private readonly logger: Logger, private readonly melde: (e: WeltmodellEreignis) => Promise<void>) {}
 
   /** v1217 — Jarvis Schicht 3: jede Beobachtung schreibt die Befunde fort (Identität Quelle+Gegenstand). */
-  private befundeSync?: (quelle: string, deutung: { zeilen: string[]; auffaellig: string[] }) => Promise<void>;
-  setBefundeSync(fn: (quelle: string, deutung: { zeilen: string[]; auffaellig: string[] }) => Promise<void>): void { this.befundeSync = fn; }
+  private befundeSync?: (quelle: string, deutung: BefundDeutung) => Promise<void>;
+  setBefundeSync(fn: (quelle: string, deutung: BefundDeutung) => Promise<void>): void { this.befundeSync = fn; }
 
   /**
    * v1371 — nur Befunde fortschreiben, ohne Zustandswechsel-Ereignis: für Quellen, die ihren Mini-Pass selbst auslösen
    * (Haus: HA-Ereignisse in Echtzeit, v1177) — sonst liefe derselbe Mini-Pass doppelt.
    */
-  async befundeFortschreiben(quelle: string, deutung: { zeilen: string[]; auffaellig: string[] }): Promise<void> {
+  async befundeFortschreiben(quelle: string, deutung: BefundDeutung): Promise<void> {
     if (!this.befundeSync) return;
     try { await this.befundeSync(quelle, deutung); } catch (err) { this.logger.warn({ err: (err as Error).message, quelle }, 'v1217 Befunde nicht fortgeschrieben'); }
   }

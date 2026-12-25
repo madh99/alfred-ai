@@ -5,6 +5,14 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Vorgänge sagen, was zu entscheiden ist (v2032, App 1.94.0)
+
+- **Entscheidungskarte:** Jeder Vorgang aus einer Auffälligkeit nennt Lage, Frage, Möglichkeiten und einen Vorschlag. Alles kommt aus festen Vorlagen je Befundart, ohne Modell. Bisher stand dort nur „Owner entscheidet“. Ein Klick auf eine Möglichkeit füllt den Abschluss vor, ausgeführt wird nichts.
+- **Diagnose nur, wenn sie belegt ist:** Das Ergebnis des Nachforschens erscheint erst ab Sicherheit „mittel“ mit seinen Belegen und nur, wenn es zu diesem Auftreten gehört.
+- **Ein Vorgang je Abwesenheit:** Bewegung und offene Kontakte bei leerem Haus sammeln sich in einem Vorgang, der sich bei der Rückkehr schließt. Realfall 15./16.12.: 53 Vorgänge an zwei Tagen. Er entsteht weiter sofort und lässt sich nicht als Ganzes stummschalten, einzelne Sensoren schon.
+- **Verweis auf den Incident:** Gibt es zum selben Gegenstand einen offenen Incident, verweist der Vorgang darauf und schließt sich mit ihm. Besteht das Problem messbar weiter, bleibt er offen. Passen mehrere Incidents oder nennt der Text einen anderen Host, gibt es keinen Verweis.
+- **Web und App:** Die Liste zeigt Frage und Vorschlag direkt. Vorgänge, die ein Incident führt, stehen in einer eigenen Gruppe und zählen nicht mehr im Eingang.
+
 ### Fixed — Bauplan-Vorlagen und nie startende Changes (v2031)
 
 - **Freigegeben, startet aber nie:** Ist ein Vorgänger gescheitert, zurückgerollt oder abgebrochen, meldet der Change-Motor die davon abhängigen freigegebenen Changes jetzt einmal und nennt je Change die beiden Wege: ohne die Abhängigkeit neu planen oder abbrechen. Bisher blieb zum Beispiel ein Test-Lab ohne Meldung stehen, weil sein Abbau auf den gescheiterten Test wartete.

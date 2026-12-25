@@ -61,7 +61,7 @@ function zurueckgestellt(v: VorgangDto, jetzt: Date): boolean {
 export function vorgaengeFuerDich(offene: VorgangDto[], jetzt: Date): VorgangDto[] {
   const frist = (v: VorgangDto) => datum(v.frist)?.getTime() ?? Number.MAX_SAFE_INTEGER;
   return offene
-    .filter(v => !zurueckgestellt(v, jetzt) && (v.status === 'wartet' || v.besitzer === 'user'))
+    .filter(v => !zurueckgestellt(v, jetzt) && (v.status === 'wartet' || (v.besitzer === 'user' && !v.incident))) // v2032 — was ein Incident führt, braucht hier keine Entscheidung
     .sort((a, b) => frist(a) - frist(b));
 }
 

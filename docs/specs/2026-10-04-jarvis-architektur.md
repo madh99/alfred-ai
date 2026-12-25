@@ -1432,6 +1432,12 @@ Jeder Schritt bekommt eine eigene Version und einen Live-Beweis.
 3. Der Sofort-Hinweis bei Befunden mit Haltefrist wird durch die Diagnose-Meldung ersetzt; Sicherheit bleibt sofort.
 4. Reihenfolge: V1 zuerst, V2–V6 nach der E2-Auswertung (~26.10.). E2 ist ausgewertet und seit v1937 scharf, V2 ist damit der nächste Schritt.
 
+**Umsetzungsstand v2032 (25.12.2026, Owner „ja“):**
+- **E3/V2, Teil 1:** Karte (Lage, Frage, Optionen, Vorschlag) aus Vorlagen je Befundart (`vorgaenge/karte.ts`), beim Abruf berechnet, nicht gespeichert. **Abweichung:** Die Diagnose füllt nicht Frage und Optionen, sie ergänzt nur die Lage, und das erst ab „mittel“ (91 von 149 Diagnosen waren „niedrig“).
+- **Neu:** ein Sammelvorgang je Abwesenheit (`haus:abwesenheit`), Ende bei der Rückkehr.
+- **V6, Teil 1:** `vorgaenge.incident_id`, Abgleich alle 10 Minuten (`vorgaenge/itsm-verweis.ts`). Eine Meldung je Gegenstand fehlt noch.
+- **Offen:** Ausführen einer gewählten Option (V3), Karte für Vorgänge aus freien Hinweisen (`reasoning-insight`), E4–E6, V4, V5.
+
 ### Umsetzungsstand
 
 - **v1428 (13.10.):** V1 — Objekt-Hinweise (`insights/objekt-hinweis.ts`, Zuordnung über Titelwörter + Anker, kalibriert an 179 echten Punkten 06.–13.10., 108 zugeordnet), Zustellung nur bei neu/geändert/Frist < 24 h, Schritt `gemeldet` am Vorgang; Insight-Vorgänge ohne Dublette eines offenen Vorgangs; Erzähltext-Filter erweitert; Lage-Zähler „Nicht zugestellt“ dauerhaft (`data/zustellprotokoll.json`); Chat-`insights act` mit v1361-Sperre. Logzeilen „v1428 Objekt-Hinweis …“, Kennzahlen `hinweisObjektBekannt`, `hinweisObjektGemeldet`, `vorgaengeZuVorgang`.

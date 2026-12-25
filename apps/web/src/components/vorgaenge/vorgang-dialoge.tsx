@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
-import type { AlfredClient, VorgangDto, VorgangSchrittDto, VorgangErgebnisEingabe } from '@/lib/alfred-client';
+import type { AlfredClient, VorgangDto, VorgangSchrittDto, VorgangErgebnisEingabe, VorgangKarteOption } from '@/lib/alfred-client';
 
 export type Meldung = (text: string) => void;
 
@@ -164,6 +164,16 @@ export function VorgangDetail({ client, v, schritte, meldung, onClose, onFertig,
 
   const waehleArt = (a: VorgangErgebnisEingabe['art']) => { setArt(a); setKuenftig(kuenftigVorauswahl(a, v)); };
 
+  // v2032 — Option der Karte: füllt nur den Abschluss vor, führt nichts aus
+  const waehleOption = (o: VorgangKarteOption) => {
+    if (!o.art) return;
+    waehleArt(o.art);
+    if (o.kuenftig === 'stumm' && !nieStumm) setKuenftig('stumm');
+    setMassnahme(o.art === 'behoben' ? o.text : '');
+    setEntscheidung(o.art === 'entschieden' ? o.text : '');
+    setText(o.art === 'kein_problem' || o.art === 'anders' ? o.text : '');
+  };
+
   const abschliessen = async () => {
     if (!art) return;
     setSendet(true);
@@ -193,8 +203,31 @@ export function VorgangDetail({ client, v, schritte, meldung, onClose, onFertig,
       <div className="text-xs text-gray-500 mb-3">
         {[v.status, v.besitzer === 'user' ? 'bei dir' : 'bei Alfred', v.quelle, v.erstellt ? `seit ${datum(v.erstellt)}` : ''].filter(Boolean).join(' · ')}
       </div>
-      <Feld name="Ziel" wert={v.ziel} />
-      <Feld name="Nächster Schritt" wert={v.naechsterSchritt} />
+      {v.incident && (
+        <div className="mb-3 text-sm text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2 break-words select-text">
+          Wird im Incident {v.incident.id.slice(0, 8)} bearbeitet: {v.incident.titel}. Der Vorgang schließt sich mit ihm.
+        </div>
+      )}
+      {v.karte ? (
+        <>
+          <Feld name="Lage" wert={v.karte.lage} />
+          {v.karte.diagnose && <Feld name={`Diagnose (Sicherheit ${v.karte.diagnose.sicherheit})`} wert={[v.karte.diagnose.text, ...v.karte.diagnose.belege.map(b => `• ${b}`)].join('\n')} />}
+          <Feld name="Frage" wert={v.karte.frage} />
+          <div className="mb-2">
+            <div className="text-[11px] text-gray-500 mb-1">Möglichkeiten</div>
+            {v.karte.optionen.map(o => (offen && o.art
+              ? <button key={o.text} type="button" disabled={sendet} onClick={() => waehleOption(o)} title="Füllt den Abschluss unten vor"
+                  className="block w-full text-left text-sm text-sky-200 border border-[#2a2a2a] hover:border-sky-500/50 rounded-lg px-3 py-1.5 mb-1 disabled:opacity-40">{o.text}</button>
+              : <div key={o.text} className="text-sm text-gray-200 border border-transparent px-3 py-1.5 mb-1">{o.text}</div>))}
+          </div>
+          <Feld name="Vorschlag" wert={v.karte.vorschlag} />
+        </>
+      ) : (
+        <>
+          <Feld name="Ziel" wert={v.ziel} />
+          {!v.incident && <Feld name="Nächster Schritt" wert={v.naechsterSchritt} />}
+        </>
+      )}
       <Feld name="Frist" wert={v.frist ? datum(v.frist) : undefined} />
       <Feld name="Warum?" wert={v.begruendung} />
       <Feld name="Ergebnis" wert={v.ergebnis} />

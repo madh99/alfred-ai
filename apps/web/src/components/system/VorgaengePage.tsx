@@ -41,15 +41,16 @@ function artFarbe(art: string): string {
 
 /** v1487 — Gruppen wie App: zurückgestellte zuerst aussortiert; „für dich“ = wartet oder beim Owner; nach Frist sortiert. */
 function gruppen(offene: VorgangDto[], jetzt: number) {
-  const fuerDich: VorgangDto[] = [], beiAlfred: VorgangDto[] = [], zurueck: VorgangDto[] = [];
+  const fuerDich: VorgangDto[] = [], beiAlfred: VorgangDto[] = [], zurueck: VorgangDto[] = [], imIncident: VorgangDto[] = [];
   for (const v of offene) {
     if (zurueckBis(v, jetzt)) { zurueck.push(v); continue; }
+    if (v.incident && v.status !== 'wartet') { imIncident.push(v); continue; } // v2032
     (v.status === 'wartet' || v.besitzer === 'user' ? fuerDich : beiAlfred).push(v);
   }
   const frist = (v: VorgangDto) => { const t = v.frist ? new Date(v.frist).getTime() : NaN; return Number.isNaN(t) ? Number.MAX_SAFE_INTEGER : t; };
   fuerDich.sort((a, b) => frist(a) - frist(b));
   zurueck.sort((a, b) => (a.zurueckBis ?? '').localeCompare(b.zurueckBis ?? ''));
-  return { fuerDich, beiAlfred, zurueck };
+  return { fuerDich, beiAlfred, zurueck, imIncident };
 }
 
 const woerter = (t: string) => new Set(t.toLowerCase().replace(/[^a-zäöüß0-9 ]/g, ' ').split(/\s+/).filter(w => w.length >= 4));
@@ -76,6 +77,7 @@ function Zustand({ v, jetzt }: { v: VorgangDto; jetzt: number }) {
   const zb = zurueckBis(v, jetzt);
   const [text, farbe] = zb ? [`zurückgestellt bis ${datum(v.zurueckBis)}`, 'bg-gray-500/15 text-gray-400']
     : v.status === 'wartet' ? ['wartet auf dich', 'bg-amber-500/15 text-amber-300']
+    : v.incident ? [`Incident ${v.incident.id.slice(0, 8)}`, 'bg-orange-500/15 text-orange-300']
     : v.besitzer === 'user' ? ['bei dir', 'bg-sky-500/15 text-sky-300']
     : ['bei Alfred', 'bg-violet-500/15 text-violet-300'];
   return <span className={clsx('px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap', farbe)}>{text}</span>;
@@ -168,7 +170,7 @@ export function VorgaengePage() {
     const ausfuehrbar = !abgeschlossenListe && vs?.ausfuehrbar === true;
     const zb = zurueckBis(v, jetzt);
     const info = [
-      !abgeschlossenListe && v.naechsterSchritt ? `Nächster Schritt: ${v.naechsterSchritt}` : '',
+      !abgeschlossenListe && !v.karte && !v.incident && v.naechsterSchritt ? `Nächster Schritt: ${v.naechsterSchritt}` : '',
       v.frist ? `Frist ${datum(v.frist)}` : '',
       v.erstellt ? `seit ${datum(v.erstellt)}` : '',
       abgeschlossenListe && v.ergebnis ? v.ergebnis : '',
@@ -179,6 +181,13 @@ export function VorgaengePage() {
           <div className={clsx('flex-1 text-sm text-gray-200', abgeschlossenListe && 'line-through text-gray-400')}>{v.titel}</div>
           {abgeschlossenListe ? <span className="text-[11px] text-gray-500">{v.status}</span> : <Zustand v={v} jetzt={jetzt} />}
         </div>
+        {!abgeschlossenListe && v.incident && <div className="text-xs text-gray-400 mt-1">Gehört zu: {v.incident.titel}</div>}
+        {!abgeschlossenListe && !v.incident && v.karte && (
+          <div className="mt-1.5">
+            <div className="text-sm text-gray-300">{v.karte.frage}</div>
+            <div className="text-xs text-gray-400 mt-0.5">Vorschlag: {v.karte.vorschlag}</div>
+          </div>
+        )}
         {info && <div className="text-xs text-gray-500 mt-1 line-clamp-2">{info}</div>}
         {vs && !abgeschlossenListe && (
           <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-gray-500">
@@ -193,7 +202,7 @@ export function VorgaengePage() {
         {!abgeschlossenListe && (
           <div className="flex flex-wrap items-center gap-1.5 mt-2" onClick={e => e.stopPropagation()}>
             {ausfuehrbar && <button disabled={busy} onClick={() => setAusfuehren(v)} className={knopfAusfuehren}>▶ Ausführen…</button>}
-            <button disabled={busy} onClick={() => setDetail(v)} className={knopfPrimaer}>✓ Abschließen…</button>
+            <button disabled={busy} onClick={() => setDetail(v)} className={knopfPrimaer}>{v.karte && !v.incident ? '✓ Entscheiden…' : '✓ Abschließen…'}</button>
             {zb
               ? <button disabled={busy} onClick={() => wiederAufnehmen(v)} className={knopfNeutral}>↩ Wieder aufnehmen</button>
               : <SpaeterMenue client={client} v={v} meldung={meldung} onFertig={load} disabled={busy} />}
@@ -244,6 +253,7 @@ export function VorgaengePage() {
           {offene.length === 0 && <div className="text-gray-500 text-sm py-8">Keine offenen Vorgänge. 🎉</div>}
           {g.fuerDich.length > 0 && <>{kopf('Für dich', g.fuerDich.length, '👤')}{g.fuerDich.map(v => karte(v))}</>}
           {g.beiAlfred.length > 0 && <>{kopf('Bei Alfred', g.beiAlfred.length, '🤖')}{g.beiAlfred.map(v => karte(v))}</>}
+          {g.imIncident.length > 0 && <>{kopf('Über Incidents in Arbeit', g.imIncident.length, '🎫')}{g.imIncident.map(v => karte(v))}</>}
           {g.zurueck.length > 0 && (
             <div>
               {aufklapper(zurueckZeigen, setZurueckZeigen, `Zurückgestellt (${g.zurueck.length})`)}

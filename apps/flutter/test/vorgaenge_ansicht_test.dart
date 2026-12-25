@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:alfred_app/vorgaenge_ansicht.dart';
 import 'package:alfred_app/vorgaenge.dart';
@@ -24,6 +25,33 @@ void main() {
     expect(vorgangKopfText(offene, jetzt), '${offene.length - 1} offen · 1 zurückgestellt');
     expect(zurueckBis(offene[4], jetzt), isNotNull);
     expect(zurueckBis(offene[5], jetzt), isNull);
+  });
+
+  test('1.94.0 — von einem Incident geführte zählen nicht als „für dich", außer sie warten auf eine Antwort', () {
+    final mit = [...offene, {'id': 'i', 'titel': 'Commvault', 'status': 'offen', 'besitzer': 'user', 'incident': {'id': '0f3ee596-1', 'titel': 'Commvault'}}, {'id': 'w', 'titel': 'X', 'status': 'wartet', 'besitzer': 'user', 'incident': {'id': 'a-1', 'titel': 'X'}}];
+    final g = vorgangGruppen(mit, jetzt);
+    expect(g.imIncident.map((v) => v['id']), ['i']);
+    expect(g.fuerDich.map((v) => v['id']), containsAll(['d', 'c', 'w']));
+    expect(vorgangKopfText(mit, jetzt), '${offene.length} offen · 1 über Incidents · 1 zurückgestellt');
+  });
+
+  testWidgets('1.94.0 — Liste zeigt Frage und Vorschlag der Karte und den führenden Incident', (t) async {
+    t.view.physicalSize = const Size(390 * 3, 844 * 3); t.view.devicePixelRatio = 3; // Handybreite
+    addTearDown(t.view.reset);
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: VorgaengeAnsicht(aufMeldung: (_) {}, json: (pfad, {methode = 'GET', koerper}) async => {
+      'offene': [
+        {'id': 'k', 'titel': 'PC-madh: Laufwerk F wird voll', 'status': 'offen', 'besitzer': 'user', 'naechsterSchritt': 'ALT', 'karte': {'lage': 'L', 'frage': 'Platz schaffen, oder reicht es so?', 'vorschlag': 'Alte Dateien ansehen.', 'optionen': []}},
+        {'id': 'i', 'titel': 'Commvault unbekannt', 'status': 'offen', 'besitzer': 'user', 'naechsterSchritt': 'ALT', 'incident': {'id': '0f3ee596-1', 'titel': 'Commvault Backup-Status'}},
+      ], 'abgeschlossene': [], 'schritte': []}))));
+    await t.pumpAndSettle();
+    expect(find.text('Platz schaffen, oder reicht es so?'), findsOneWidget);
+    expect(find.text('Vorschlag: Alte Dateien ansehen.'), findsOneWidget);
+    expect(find.text('Entscheiden…'), findsOneWidget);
+    expect(find.text('Incident 0f3ee596'), findsOneWidget);
+    expect(find.text('Über Incidents in Arbeit'), findsOneWidget);
+    expect(find.textContaining('ALT'), findsNothing);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox()); // Abgleich-Takt beenden
   });
 
   test('ähnliche Vorgänge: die zwei Temp-Terrasse-Erinnerungen, nicht die Wallbox', () {

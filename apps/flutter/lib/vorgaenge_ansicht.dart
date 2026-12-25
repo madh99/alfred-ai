@@ -14,23 +14,26 @@ import 'dart:async';
 /// 1.83.0 — Zahl der Vorgänge, um die man sich jetzt kümmern muss (ohne Zurückgestellte) — Navigation und Eingang zählen gleich.
 int vorgangAktivZahl(List<Map<String, dynamic>> offene, DateTime jetzt) { final g = vorgangGruppen(offene, jetzt); return g.fuerDich.length + g.beiAlfred.length; }
 
-/// 1.83.0 — Kopfzeile: „9 offen · 4 zurückgestellt“ statt „13 offen“.
+/// 1.83.0 — Kopfzeile: „9 offen · 4 zurückgestellt“ statt „13 offen“. 1.94.0 — „2 über Incidents“ ebenso getrennt.
 String vorgangKopfText(List<Map<String, dynamic>> offene, DateTime jetzt) {
-  final z = vorgangGruppen(offene, jetzt).zurueck.length;
-  return '${vorgangAktivZahl(offene, jetzt)} offen${z > 0 ? ' · $z zurückgestellt' : ''}';
+  final g = vorgangGruppen(offene, jetzt);
+  final z = g.zurueck.length, i = g.imIncident.length;
+  return '${vorgangAktivZahl(offene, jetzt)} offen${i > 0 ? ' · $i über Incidents' : ''}${z > 0 ? ' · $z zurückgestellt' : ''}';
 }
 
 /// Gruppen der offenen Vorgänge. Zurückgestellte zuerst aussortiert; „für dich" = wartet oder beim Owner.
-({List<Map<String, dynamic>> fuerDich, List<Map<String, dynamic>> beiAlfred, List<Map<String, dynamic>> zurueck}) vorgangGruppen(List<Map<String, dynamic>> offene, DateTime jetzt) {
-  final fuerDich = <Map<String, dynamic>>[], beiAlfred = <Map<String, dynamic>>[], zurueck = <Map<String, dynamic>>[];
+/// 1.94.0 — „im Incident": ein Incident führt (Server v2032), hier ist nichts zu entscheiden; zählt nicht im Eingang.
+({List<Map<String, dynamic>> fuerDich, List<Map<String, dynamic>> beiAlfred, List<Map<String, dynamic>> zurueck, List<Map<String, dynamic>> imIncident}) vorgangGruppen(List<Map<String, dynamic>> offene, DateTime jetzt) {
+  final fuerDich = <Map<String, dynamic>>[], beiAlfred = <Map<String, dynamic>>[], zurueck = <Map<String, dynamic>>[], imIncident = <Map<String, dynamic>>[];
   for (final v in offene) {
     if (zurueckBis(v, jetzt) != null) { zurueck.add(v); continue; }
+    if (v['incident'] != null && v['status'] != 'wartet') { imIncident.add(v); continue; }
     (v['status'] == 'wartet' || v['besitzer'] == 'user' ? fuerDich : beiAlfred).add(v);
   }
   int frist(Map<String, dynamic> v) => DateTime.tryParse('${v['frist'] ?? ''}')?.millisecondsSinceEpoch ?? 1 << 62;
   fuerDich.sort((a, b) => frist(a).compareTo(frist(b)));
   zurueck.sort((a, b) => '${a['zurueckBis']}'.compareTo('${b['zurueckBis']}'));
-  return (fuerDich: fuerDich, beiAlfred: beiAlfred, zurueck: zurueck);
+  return (fuerDich: fuerDich, beiAlfred: beiAlfred, zurueck: zurueck, imIncident: imIncident);
 }
 
 Set<String> _woerter(String t) => t.toLowerCase().replaceAll(RegExp(r'[^a-zäöüß0-9 ]'), ' ').split(RegExp(r'\s+')).where((w) => w.length >= 4).toSet();
@@ -108,6 +111,7 @@ class _VorgaengeAnsichtState extends State<VorgaengeAnsicht> {
     final zb = zurueckBis(v, jetzt);
     final (text, farbe) = zb != null ? ('zurückgestellt bis ${_datum(v['zurueckBis'] as String?)}', t.colorScheme.outline)
         : v['status'] == 'wartet' ? ('wartet auf dich', Colors.amber.shade700)
+        : v['incident'] != null ? ('Incident ${'${(v['incident'] as Map)['id']}'.split('-').first}', Colors.deepOrange.shade400)
         : v['besitzer'] == 'user' ? ('bei dir', t.colorScheme.primary)
         : ('bei Alfred', t.colorScheme.tertiary);
     return Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2), decoration: BoxDecoration(color: farbe.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(10)),
@@ -119,6 +123,8 @@ class _VorgaengeAnsichtState extends State<VorgaengeAnsicht> {
     final vs = v['vorschlag'] as Map<String, dynamic>?;
     final ausfuehrbar = !abgeschlossenListe && vs?['ausfuehrbar'] == true;
     final zb = zurueckBis(v, jetzt);
+    final incident = abgeschlossenListe ? null : v['incident'] as Map<String, dynamic>?;
+    final karte = abgeschlossenListe || incident != null ? null : v['karte'] as Map<String, dynamic>?; // 1.94.0
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: InkWell(
@@ -130,9 +136,15 @@ class _VorgaengeAnsichtState extends State<VorgaengeAnsicht> {
             const SizedBox(width: 8),
             if (!abgeschlossenListe) _zustand(t, v, jetzt) else Text('${v['status'] ?? ''}', style: t.textTheme.labelSmall?.copyWith(color: dim)),
           ]),
+          if (incident != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text('Gehört zu: ${incident['titel'] ?? ''}', style: t.textTheme.bodySmall?.copyWith(color: dim))),
+          if (karte != null) ...[
+            const SizedBox(height: 6),
+            Text('${karte['frage'] ?? ''}', style: t.textTheme.bodyMedium),
+            Text('Vorschlag: ${karte['vorschlag'] ?? ''}', style: t.textTheme.bodySmall?.copyWith(color: dim)),
+          ],
           const SizedBox(height: 4),
           Text([
-            if ((v['naechsterSchritt'] ?? '').toString().isNotEmpty && !abgeschlossenListe) 'Nächster Schritt: ${v['naechsterSchritt']}',
+            if ((v['naechsterSchritt'] ?? '').toString().isNotEmpty && !abgeschlossenListe && karte == null && incident == null) 'Nächster Schritt: ${v['naechsterSchritt']}',
             if (v['frist'] != null) 'Frist ${_datum(v['frist'] as String?)}',
             if (v['erstellt'] != null) 'seit ${_datum(v['erstellt'] as String?)}',
             if (abgeschlossenListe && v['ergebnis'] != null) '${v['ergebnis']}',
@@ -149,7 +161,7 @@ class _VorgaengeAnsichtState extends State<VorgaengeAnsicht> {
           ])),
           if (!abgeschlossenListe) Padding(padding: const EdgeInsets.only(top: 6), child: Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
             if (ausfuehrbar) FilledButton.tonalIcon(style: const ButtonStyle(visualDensity: VisualDensity.compact), onPressed: () async => _nach(await vorgangAusfuehren(context, v: v, json: widget.json, aufMeldung: widget.aufMeldung)), icon: const Icon(Icons.play_arrow, size: 16), label: const Text('Ausführen…')),
-            OutlinedButton.icon(style: const ButtonStyle(visualDensity: VisualDensity.compact), onPressed: () async => _nach(await zeigeVorgang(context, v: v, schritte: schritte, json: widget.json, aufMeldung: widget.aufMeldung, aufNachfragen: widget.aufNachfragen)), icon: const Icon(Icons.task_alt, size: 16), label: const Text('Abschließen…')),
+            OutlinedButton.icon(style: const ButtonStyle(visualDensity: VisualDensity.compact), onPressed: () async => _nach(await zeigeVorgang(context, v: v, schritte: schritte, json: widget.json, aufMeldung: widget.aufMeldung, aufNachfragen: widget.aufNachfragen)), icon: const Icon(Icons.task_alt, size: 16), label: Text(karte != null ? 'Entscheiden…' : 'Abschließen…')),
             if (zb != null) TextButton.icon(style: const ButtonStyle(visualDensity: VisualDensity.compact), onPressed: () async => _nach(await vorgangSpaeter('${v['id']}', 'zurueck', json: widget.json, aufMeldung: widget.aufMeldung, titel: '${v['titel'] ?? ''}')), icon: const Icon(Icons.undo, size: 16), label: const Text('Wieder aufnehmen'))
             else PopupMenuButton<String>(
               tooltip: 'Später: zurückstellen',
@@ -172,7 +184,7 @@ class _VorgaengeAnsichtState extends State<VorgaengeAnsicht> {
     final o = offene;
     Widget kopf(String text, int n, {IconData? icon}) => Padding(padding: const EdgeInsets.fromLTRB(2, 16, 0, 8), child: Row(children: [
           if (icon != null) ...[Icon(icon, size: 18, color: t.colorScheme.primary), const SizedBox(width: 6)],
-          Text(text, style: t.textTheme.titleMedium),
+          Flexible(child: Text(text, style: t.textTheme.titleMedium)),
           const SizedBox(width: 8),
           Text('$n', style: t.textTheme.titleMedium?.copyWith(color: dim)),
         ]));
@@ -183,8 +195,7 @@ class _VorgaengeAnsichtState extends State<VorgaengeAnsicht> {
           Text('Vorgänge', style: t.textTheme.headlineSmall),
           const SizedBox(width: 12),
           // 1.83.0 — Owner 28.10.: „13 angezeigt, aber nur 9 zu sehen“ — Zurückgestellte getrennt nennen (sie stehen eingeklappt unten)
-          if (o != null) Text(vorgangKopfText(o, jetzt), style: t.textTheme.bodyMedium?.copyWith(color: dim)),
-          const Spacer(),
+          Expanded(child: o == null ? const SizedBox() : Text(vorgangKopfText(o, jetzt), style: t.textTheme.bodyMedium?.copyWith(color: dim))), // 1.94.0 — bricht auf dem Handy um
           IconButton(tooltip: 'Neu laden', onPressed: laden, icon: const Icon(Icons.refresh)),
         ]),
         Text('Was gerade läuft oder eine Entscheidung braucht. Ausführen führt genau die Aktion aus, die Alfred vorgeschlagen hat.', style: t.textTheme.bodySmall?.copyWith(color: dim)),
@@ -200,6 +211,7 @@ class _VorgaengeAnsichtState extends State<VorgaengeAnsicht> {
                     if (o.isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 32), child: Text('Keine offenen Vorgänge. 🎉', style: t.textTheme.bodyLarge?.copyWith(color: dim))),
                     if (g.fuerDich.isNotEmpty) ...[kopf('Für dich', g.fuerDich.length, icon: Icons.person_outline), for (final v in g.fuerDich) _karte(t, v, jetzt, aehnlich)],
                     if (g.beiAlfred.isNotEmpty) ...[kopf('Bei Alfred', g.beiAlfred.length, icon: Icons.smart_toy_outlined), for (final v in g.beiAlfred) _karte(t, v, jetzt, aehnlich)],
+                    if (g.imIncident.isNotEmpty) ...[kopf('Über Incidents in Arbeit', g.imIncident.length, icon: Icons.confirmation_number_outlined), for (final v in g.imIncident) _karte(t, v, jetzt, aehnlich)],
                     if (g.zurueck.isNotEmpty) ...[
                       TextButton.icon(onPressed: () => setState(() => zurueckZeigen = !zurueckZeigen), icon: Icon(zurueckZeigen ? Icons.expand_less : Icons.expand_more), label: Text('Zurückgestellt (${g.zurueck.length})')),
                       if (zurueckZeigen) for (final v in g.zurueck) _karte(t, v, jetzt, aehnlich),

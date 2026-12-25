@@ -906,14 +906,16 @@ export class Alfred {
       // befund:<quelle>:<gegenstand>), verschwundene Auffälligkeit → Befund und Vorgang erledigt.
       {
         const { BefundeRepository, VorgaengeRepository: VRepoB } = await import('@alfred/storage');
-        const { befundeAusDeutung, quelleZuKategorie } = await import('./ereignisse/befunde.js');
+        const { befundeAusDeutung } = await import('./ereignisse/befunde.js');
+        const { befundVorgangFelder } = await import('./vorgaenge/karte.js'); // v2032
         const befundeRepo = new BefundeRepository(adapter);
         const vorgaengeRepoB = new VRepoB(adapter);
         this.befundeRepo = befundeRepo;
         const { RegelnRepository } = await import('@alfred/storage');
         const regelnRepo = new RegelnRepository(adapter);
         this.regelnRepo = regelnRepo;
-        const { haltefristMin, nieStummschaltbar, vorgangFaellig, faelligOhneVorgang } = await import('./vorgaenge/regeln.js');
+        const { haltefristMin, nieStummschaltbar, vorgangFaellig, faelligOhneVorgang, vorgangGegenstand, ABWESENHEIT_GEGENSTAND } = await import('./vorgaenge/regeln.js');
+        const abwesenheitSchluessel = `befund:haus:${ABWESENHEIT_GEGENSTAND}`; // v2032
         const log = this.logger.child({ component: 'befunde' });
         // v1937 — E2 scharf (Owner 23.11.): Vorgang erst nach der Haltefrist; Sicherheit sofort, Haus-Check nie
         const vorgangZuBefund = async (owner: string, quelle: string, b: { id: string; gegenstand: string; titel: string; detail?: string | null; entstanden: string }, anlass: 'neu' | 'frist') => {
@@ -928,12 +930,12 @@ export class Alfred {
           if (f === 'warten') { log.info({ quelle, gegenstand: b.gegenstand, haltefristMin: haltefristMin(schluessel) }, 'v1937 E2 Haltefrist läuft — noch kein Vorgang'); return; }
           {
             {
-              const v = await vorgaengeRepoB.anlegen({
-                userId: owner, titel: b.titel.slice(0, 200), ziel: b.detail?.split('\n')[0] ?? `Befund ${quelle}/${b.gegenstand}`, besitzer: 'user', status: 'offen', // v1380 — Ziel = betroffene Zeile, nicht der ganze Abschnitt
-                naechsterSchritt: 'Owner entscheidet', frist: new Date(Date.now() + 14 * 86_400_000).toISOString(), quelle: 'befund', autonomie: 'bestaetigen',
-                dedupeKey: `befund:${quelle}:${b.gegenstand}`, kategorie: quelleZuKategorie(quelle), begruendung: `Befund ${quelle}/${b.gegenstand} neu auffällig (Weltmodell)`,
-              });
+              const v = await vorgaengeRepoB.anlegen(befundVorgangFelder(owner, { ...b, quelle }, 'neu auffällig (Weltmodell)')); // v2032 — Frage aus der Vorlage statt „Owner entscheidet"
               await befundeRepo.setzeVorgang(b.id, v.id);
+              // v2032 — jede Meldung einer Abwesenheit steht als Schritt im gemeinsamen Vorgang
+              if (quelle === 'haus' && vorgangGegenstand(quelle, b.gegenstand) === ABWESENHEIT_GEGENSTAND) {
+                await vorgaengeRepoB.schritt({ vorgangId: v.id, userId: owner, art: 'notiz', aktion: 'abwesenheit', beschreibung: b.titel, quelle: 'weltmodell' }).catch(() => undefined);
+              }
               log.info({ quelle, gegenstand: b.gegenstand, titel: b.titel.slice(0, 100), vorgang: v.id.slice(0, 8), fortgeschrieben: v.erstellt !== v.aktualisiert, anlass }, anlass === 'neu' ? 'v1217 Befund neu → Vorgang' : 'v1937 E2 Haltefrist abgelaufen → Vorgang');
             }
           }
@@ -966,6 +968,8 @@ export class Alfred {
               // v1223 — ein Vorgang kann mehreren Befunden gehören (Dedupe gleicher Themen). Realfall 16:30: der Befund
               // test-ubuntu erledigte den gemeinsamen Vorgang, obwohl git-server noch offen war. Erledigt wird erst,
               // wenn kein anderer offener Befund mehr daran hängt.
+              // v2032 — der Sammelvorgang einer Abwesenheit endet mit der Rückkehr, nicht mit der einzelnen Bewegung
+              if (quelle === 'haus' && (await vorgaengeRepoB.hole(owner, b.vorgangId).catch(() => null))?.dedupeKey === abwesenheitSchluessel) continue;
               const andere = (await befundeRepo.offene(owner).catch(() => [])).filter(x => x.vorgangId === b.vorgangId && x.id !== b.id);
               if (andere.length === 0) {
                 await vorgaengeRepoB.setzeStatus(owner, b.vorgangId, 'erledigt', 'von selbst erledigt: im Weltmodell nicht mehr auffällig').catch(() => undefined);
@@ -975,7 +979,18 @@ export class Alfred {
             }
           }
           await faelligeBefunde(owner); // v1937
-          if (r.neu.length || r.erledigt.length) void this.aktualisiereLage(); // v1220
+          // v2032 — jemand ist zurück: Sammelvorgang schließen (Anwesenheit unbekannt → offen lassen)
+          let zurueck = false;
+          if (quelle === 'haus' && deutung.jemandZuhause === true) {
+            const v = await vorgaengeRepoB.offenerMitSchluessel(owner, abwesenheitSchluessel).catch(() => null);
+            if (v) {
+              const n = (await vorgaengeRepoB.schritteVon(owner, v.id, 500).catch(() => [])).filter(s => s.aktion === 'abwesenheit').length;
+              await vorgaengeRepoB.setzeStatus(owner, v.id, 'erledigt', `von selbst erledigt: jemand ist wieder zu Hause (${n} Meldungen während der Abwesenheit)`);
+              log.info({ vorgang: v.id.slice(0, 8), meldungen: n }, 'v2032 Abwesenheit beendet — Sammelvorgang geschlossen');
+              zurueck = true;
+            }
+          }
+          if (r.neu.length || r.erledigt.length || zurueck) void this.aktualisiereLage(); // v1220
         });
       }
     }
@@ -3163,6 +3178,7 @@ export class Alfred {
               if (!owner || !this.befundeRepo || !this.database) return { ok: true, zaehler: { uebersprungen: 1 } as Record<string, number> };
               // v1937 — E2 scharf: auch Quellen ohne neuen Sync bekommen ihren Vorgang nach Ablauf der Haltefrist
               await this.befundeFaellig?.(owner).catch(err => this.logger.warn({ err: (err as Error).message }, 'v1937 Haltefrist-Prüfung fehlgeschlagen'));
+              await this.vorgaengeMitIncidentsAbgleichen(owner).catch(err => this.logger.warn({ err: (err as Error).message }, 'v2032 Abgleich Vorgänge ↔ Incidents fehlgeschlagen'));
               const { SkillStateRepository: SSRN, VorgaengeRepository: VRepoN } = await import('@alfred/storage');
               const zustand = new SSRN(this.database.getAdapter());
               const jetztN = Date.now();
@@ -16928,9 +16944,14 @@ A clean, idiomatic scaffold matching the stack. After this, "npm run dev" (or eq
       (logApiAdapter as any).setVorgaengeCallback?.(async () => {
         const owner = this.tryOwner();
         if (!owner || !this.database) return { offene: [], abgeschlossene: [], schritte: [] };
-        const { VorgaengeRepository: VRepoK } = await import('@alfred/storage');
+        const { VorgaengeRepository: VRepoK, SkillStateRepository: SSRK, ItsmRepository: ItsmK } = await import('@alfred/storage');
         const repo = new VRepoK(this.database.getAdapter());
         const u = await repo.uebersicht(owner, 7);
+        // v2032 — Entscheidungskarte je Befund-Vorgang und Verweis auf den führenden Incident
+        const { karteZuVorgang, befundZuVorgang, untersuchungAus } = await import('./vorgaenge/karte.js');
+        const offeneBefunde = this.befundeRepo ? await this.befundeRepo.offene(owner).catch(() => []) : [];
+        const zustandK = new SSRK(this.database.getAdapter());
+        const itsmK = new ItsmK(this.database.getAdapter());
         // v1362 — Befund-Bezug, „bisher kein Problem" und „nicht stummschaltbar" für den Abschluss-Dialog der App
         const { befundSchluesselAus, nieStummschaltbar } = await import('./vorgaenge/regeln.js');
         const keinProblem = await repo.keinProblemJeSchluessel(owner).catch(() => new Map<string, number>());
@@ -16940,7 +16961,13 @@ A clean, idiomatic scaffold matching the stack. After this, "npm run dev" (or eq
           const s = befundSchluesselAus(v.dedupeKey);
           const vs = ausfuehrbarerVorschlag(await repo.schritteVon(owner, v.id).catch(() => []), n => this.skillRegistry.has(n), n => this.skillRegistry.get(n)); // v1537 Prüfung
           const vorschlag = vs ? { ausfuehrbar: vs.ausfuehrbar, text: vorschlagKurz(vs), ...(vs.ausfuehrbar ? {} : { grund: vs.grund }) } : undefined;
-          const basis = { ...v, ...(vorschlag ? { vorschlag } : {}) };
+          const inc = v.incidentId ? await itsmK.getIncidentById(owner, v.incidentId).catch(() => null) : null;
+          const incident = inc ? { id: inc.id, titel: inc.title, status: inc.status } : undefined;
+          const bf = s ? befundZuVorgang(v, offeneBefunde) : undefined;
+          const karte = s ? karteZuVorgang(v, bf, bf ? untersuchungAus(await zustandK.get(owner, 'nachforschen', `ergebnis:${bf.id}`).catch(() => null), bf.entstanden) : undefined) : undefined;
+          // Apps vor 1.94 kennen die Karte nicht: sie zeigen den nächsten Schritt — dort stehen Frage und Vorschlag
+          const naechsterSchritt = incident ? `Wird im Incident ${incident.id.slice(0, 8)} bearbeitet und schließt sich mit ihm.` : karte ? `${karte.frage} Vorschlag: ${karte.vorschlag}` : v.naechsterSchritt;
+          const basis = { ...v, naechsterSchritt, ...(vorschlag ? { vorschlag } : {}), ...(incident ? { incident } : {}), ...(karte ? { karte } : {}) };
           return s ? { ...basis, befund: s, nieStumm: nieStummschaltbar(s), keinProblemBisher: keinProblem.get(v.dedupeKey!) ?? 0 } : basis;
         }));
         return { ...u, offene, schritte: await repo.schritte(owner, 14, 150) };
@@ -17615,11 +17642,11 @@ A clean, idiomatic scaffold matching the stack. After this, "npm run dev" (or eq
         // den Prosa-Weg (ohne Identität, Dubletten wie „Fenster von Lena prüfen" zweimal). Fortgeschrieben bei geänderten
         // Auffälligkeiten und alle 10 min (Watchdog), damit ein geschlossenes Fenster den Befund sicher beendet.
         let hausBefundStand = '';
-        const hausBefundeFortschreiben = async (d: { zeilen: string[]; auffaellig: string[] }, immer: boolean): Promise<void> => {
-          const stand = [...d.auffaellig].sort().join('|');
+        const hausBefundeFortschreiben = async (d: import('./normalzustaende/haus.js').HausDeutung, immer: boolean): Promise<void> => {
+          const stand = [...d.auffaellig, d.alleAbwesend ? 'abwesend' : 'da'].sort().join('|'); // v2032 — auch die Rückkehr zählt
           if (!immer && stand === hausBefundStand) return;
           hausBefundStand = stand;
-          await this.weltmodellBeobachter?.befundeFortschreiben('haus', { zeilen: d.zeilen, auffaellig: d.auffaellig });
+          await this.weltmodellBeobachter?.befundeFortschreiben('haus', { zeilen: d.zeilen, auffaellig: d.auffaellig, ...(d.personen.length > 0 ? { jemandZuhause: !d.alleAbwesend } : {}) }); // v2032
         };
         this.haEreignisQuelle = new HaEreignisQuelle({
           baseUrl: haCfg.baseUrl, accessToken: haCfg.accessToken, logger: haLog,
@@ -18497,6 +18524,26 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
     return { titel: v.titel, erfolg, text };
   }
 
+  /** v2032 — Vorgänge verweisen auf den Incident zum selben Gegenstand und schließen sich mit ihm (Spec V6). */
+  private async vorgaengeMitIncidentsAbgleichen(owner: string): Promise<void> {
+    if (!this.database) return;
+    const { VorgaengeRepository, ItsmRepository } = await import('@alfred/storage');
+    const { gleicheIncidentsAb, incidentOffen } = await import('./vorgaenge/itsm-verweis.js');
+    const db = this.database.getAdapter();
+    const vr = new VorgaengeRepository(db), itsm = new ItsmRepository(db);
+    const befunde = this.befundeRepo ? await this.befundeRepo.offene(owner) : [];
+    const r = await gleicheIncidentsAb({
+      offeneVorgaenge: () => vr.offene(owner, 200),
+      offeneIncidents: async () => (await itsm.listIncidents(owner, { limit: 1000 })).filter(incidentOffen),
+      incident: id => itsm.getIncidentById(owner, id),
+      befundOffen: async v => befunde.some(b => b.vorgangId === v.id),
+      verweise: (id, incidentId) => vr.setzeIncident(owner, id, incidentId),
+      schliesse: (id, ergebnis) => vr.setzeStatus(owner, id, 'erledigt', ergebnis),
+      schritt: async (id, text) => { await vr.schritt({ vorgangId: id, userId: owner, art: 'notiz', beschreibung: text, quelle: 'itsm' }); },
+    });
+    if (r.verwiesen || r.geschlossen || r.geloest) { this.logger.info(r, 'v2032 Vorgänge mit Incidents abgeglichen'); void this.aktualisiereLage(); }
+  }
+
   async ownerAnsichten(geraetId: string): Promise<import('./geraete/owner-ansichten.js').OwnerAnsichten | undefined> {
     const owner = this.ownerMasterUserId;
     if (!owner || !this.todoRepo || !this.reminderRepo || !this.database || !(await this.ownerQuelle(geraetId))) return undefined; // v1487 auch Web
@@ -18529,12 +18576,8 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       befundVorgang: this.befundeRepo ? async (b) => {
         const vr = new VorgaengeRepository(db);
         if (b.vorgangId) { const alt = await vr.hole(owner, b.vorgangId); if (alt && (alt.status === 'offen' || alt.status === 'wartet')) return { id: alt.id, titel: alt.titel, neu: false }; }
-        const { quelleZuKategorie } = await import('./ereignisse/befunde.js');
-        const v = await vr.anlegen({
-          userId: owner, titel: b.titel.slice(0, 200), ziel: b.detail?.split('\n')[0] ?? `Befund ${b.quelle}/${b.gegenstand}`, besitzer: 'user', status: 'offen',
-          naechsterSchritt: 'Owner entscheidet', frist: new Date(Date.now() + 14 * 86_400_000).toISOString(), quelle: 'befund', autonomie: 'bestaetigen',
-          dedupeKey: `befund:${b.quelle}:${b.gegenstand}`, kategorie: quelleZuKategorie(b.quelle), begruendung: `Befund ${b.quelle}/${b.gegenstand} — vom Owner in der App als Vorgang angelegt`,
-        });
+        const { befundVorgangFelder } = await import('./vorgaenge/karte.js'); // v2032
+        const v = await vr.anlegen(befundVorgangFelder(owner, b, '— vom Owner in der App als Vorgang angelegt'));
         await this.befundeRepo!.setzeVorgang(b.id, v.id);
         void this.aktualisiereLage();
         return { id: v.id, titel: v.titel, neu: true };

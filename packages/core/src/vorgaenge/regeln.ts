@@ -10,6 +10,15 @@
 
 export interface BefundSchluessel { quelle: string; gegenstand: string }
 
+/**
+ * v2032 — Bewegung und offene Kontakte bei Abwesenheit teilen sich EINEN Vorgang je Abwesenheit. Realfall 15./16.12.: 53
+ * Vorgänge an zwei Tagen, fast alle nach Minuten „von selbst erledigt". Die Befunde bleiben je Sensor einzeln.
+ */
+export const ABWESENHEIT_GEGENSTAND = 'haus:abwesenheit';
+export function vorgangGegenstand(quelle: string, gegenstand: string): string {
+  return quelle === 'haus' && /^haus:(bewegung|offen)-bei-abwesenheit:/.test(gegenstand) ? ABWESENHEIT_GEGENSTAND : gegenstand;
+}
+
 /** `befund:energie:hausbatterie:baseline` → { quelle: energie, gegenstand: hausbatterie:baseline } */
 export function befundSchluesselAus(dedupeKey: string | undefined): BefundSchluessel | null {
   if (!dedupeKey?.startsWith('befund:')) return null;
@@ -33,6 +42,8 @@ export function istSicherheitsText(text: string): boolean {
 
 /** Owner-Entscheidung 5 — hier darf keine Regel eine echte Gefahr oder Alfreds eigenen Ausfall verdecken. */
 export function nieStummschaltbar(s: BefundSchluessel): boolean {
+  // v2032 — der Sammelvorgang nie als Ganzes (ein Klick würde jeden Einbruchshinweis abschalten); einzelne Sensoren weiter am Befund
+  if (s.quelle === 'haus' && s.gegenstand === ABWESENHEIT_GEGENSTAND) return true;
   return s.quelle === 'lebenszeichen' || SICHERHEIT.test(`${s.quelle}:${s.gegenstand}`);
 }
 

@@ -132,6 +132,20 @@ class _VorgangDialogState extends State<_VorgangDialog> {
 
   void waehleArt(String a) => setState(() { art = a; kuenftig = kuenftigVorauswahl(art: a, befund: befund, nieStumm: nieStumm, keinProblemBisher: keinProblemBisher); });
 
+  /// 1.94.0 — Option der Entscheidungskarte: füllt nur den Abschluss vor, führt nichts aus (Server v2032).
+  void waehleOption(Map<String, dynamic> o) {
+    final a = o['art'] as String?;
+    if (a == null) return;
+    waehleArt(a);
+    final t = '${o['text'] ?? ''}';
+    setState(() {
+      if (o['kuenftig'] == 'stumm' && !nieStumm) kuenftig = 'stumm';
+      massnahme.text = a == 'behoben' ? t : '';
+      entscheidung.text = a == 'entschieden' ? t : '';
+      text.text = a == 'kein_problem' || a == 'anders' ? t : '';
+    });
+  }
+
   Future<void> abschliessen() async {
     if (art == null) return;
     setState(() => sendet = true);
@@ -152,6 +166,8 @@ class _VorgangDialogState extends State<_VorgangDialog> {
     final dim = theme.colorScheme.onSurfaceVariant;
     final v = widget.v;
     final offen = v['status'] != 'erledigt' && v['status'] != 'verworfen';
+    final karte = v['karte'] as Map<String, dynamic>?, incident = v['incident'] as Map<String, dynamic>?;
+    final diagnose = karte?['diagnose'] as Map<String, dynamic>?;
     Widget feld(String name, Object? wert) => (wert == null || '$wert'.trim().isEmpty) ? const SizedBox.shrink() : Padding(padding: const EdgeInsets.only(bottom: 8), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(name, style: theme.textTheme.labelSmall?.copyWith(color: dim)),
           SelectableText('$wert', style: theme.textTheme.bodyMedium),
@@ -164,8 +180,22 @@ class _VorgangDialogState extends State<_VorgangDialog> {
       content: SizedBox(width: 640, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text([vorgangStatusName('${v['status'] ?? ''}'), if (v['besitzer'] == 'user') 'bei dir' else 'bei Alfred', if (v['quelle'] != null) '${v['quelle']}', if (v['erstellt'] != null) 'seit ${_zeit('${v['erstellt']}')}'].join(' · '), style: theme.textTheme.labelMedium?.copyWith(color: dim)),
         const SizedBox(height: 10),
-        feld('Ziel', v['ziel']),
-        feld('Nächster Schritt', v['naechsterSchritt']),
+        if (incident != null) feld('Incident', 'Wird im Incident ${'${incident['id']}'.split('-').first} bearbeitet: ${incident['titel'] ?? ''}. Der Vorgang schließt sich mit ihm.'),
+        if (karte != null) ...[
+          feld('Lage', karte['lage']),
+          if (diagnose != null) feld('Diagnose (Sicherheit ${diagnose['sicherheit']})', ['${diagnose['text']}', for (final b in (diagnose['belege'] as List? ?? const [])) '• $b'].join('\n')),
+          feld('Frage', karte['frage']),
+          Text('Möglichkeiten', style: theme.textTheme.labelSmall?.copyWith(color: dim)),
+          for (final o in (karte['optionen'] as List? ?? const []).whereType<Map<String, dynamic>>())
+            offen && o['art'] != null
+                ? Padding(padding: const EdgeInsets.only(top: 4), child: SizedBox(width: double.infinity, child: OutlinedButton(style: OutlinedButton.styleFrom(alignment: Alignment.centerLeft), onPressed: sendet ? null : () => waehleOption(o), child: Text('${o['text']}'))))
+                : Padding(padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12), child: Text('${o['text']}')),
+          const SizedBox(height: 8),
+          feld('Vorschlag', karte['vorschlag']),
+        ] else ...[
+          feld('Ziel', v['ziel']),
+          if (incident == null) feld('Nächster Schritt', v['naechsterSchritt']),
+        ],
         feld('Frist', v['frist'] == null ? null : _zeit('${v['frist']}')),
         feld('Warum?', v['begruendung']),
         feld('Ergebnis', v['ergebnis']),

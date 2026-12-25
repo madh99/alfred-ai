@@ -52,6 +52,8 @@ export interface Vorgang {
   entscheidung?: string;
   /** v1480 — vom Owner zurückgestellt bis (App „Später“) */
   zurueckBis?: string;
+  /** v2032 — führender Incident: der Vorgang schließt sich mit ihm */
+  incidentId?: string;
   erstellt: string;
   aktualisiert: string;
 }
@@ -196,6 +198,17 @@ export class VorgaengeRepository {
     await this.db.execute('UPDATE vorgaenge SET status = ?, ergebnis = COALESCE(?, ergebnis), naechster_schritt = COALESCE(?, naechster_schritt), aktualisiert = ? WHERE user_id = ? AND id = ?', [status, ergebnis ?? null, naechsterSchritt ?? null, new Date().toISOString(), userId, id]);
   }
 
+  /** v2032 — offener Vorgang mit genau diesem Schlüssel */
+  async offenerMitSchluessel(userId: string, dedupeKey: string): Promise<Vorgang | null> {
+    const r = await this.db.queryOne("SELECT * FROM vorgaenge WHERE user_id = ? AND dedupe_key = ? AND status IN ('offen', 'wartet') ORDER BY erstellt DESC LIMIT 1", [userId, dedupeKey]) as Record<string, unknown> | undefined;
+    return r ? this.map(r) : null;
+  }
+
+  /** v2032 — Verweis auf den führenden Incident setzen oder lösen. */
+  async setzeIncident(userId: string, id: string, incidentId: string | null): Promise<void> {
+    await this.db.execute('UPDATE vorgaenge SET incident_id = ? WHERE user_id = ? AND id = ?', [incidentId, userId, id]);
+  }
+
   /** v1185 — offener Vorgang, dessen Titel dem gegebenen ähnlich ist (Jaccard ≥ Schwelle). */
   async findeAehnlichenOffenen(userId: string, titel: string, schwelle = VORGANG_AEHNLICHKEIT_SCHWELLE): Promise<Vorgang | null> {
     const offene = await this.offene(userId, 100);
@@ -211,7 +224,7 @@ export class VorgaengeRepository {
   async verfalleAbgelaufene(now = new Date()): Promise<number> {
     const r = await this.db.execute(
       `UPDATE vorgaenge SET status = 'verworfen', ergebnis = COALESCE(ergebnis, 'Frist abgelaufen ohne Entscheidung'), aktualisiert = ?
-        WHERE status IN ('offen', 'wartet') AND frist IS NOT NULL AND frist < ?`,
+        WHERE status IN ('offen', 'wartet') AND frist IS NOT NULL AND frist < ? AND incident_id IS NULL`,
       [now.toISOString(), now.toISOString()],
     );
     return r.changes ?? 0;
@@ -396,7 +409,7 @@ export class VorgaengeRepository {
       ursache: (r.ursache as string | null) ?? undefined, massnahme: (r.massnahme as string | null) ?? undefined,
       entscheidung: (r.entscheidung as string | null) ?? undefined,
       dedupeKey: (r.dedupe_key as string | null) ?? undefined, erstellt: r.erstellt as string, aktualisiert: r.aktualisiert as string,
-      zurueckBis: (r.zurueck_bis as string | null) ?? undefined,
+      zurueckBis: (r.zurueck_bis as string | null) ?? undefined, incidentId: (r.incident_id as string | null) ?? undefined,
     };
   }
 }

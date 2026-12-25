@@ -2698,4 +2698,11 @@ export const PG_MIGRATIONS: PgMigration[] = [
       await db.execute('ALTER TABLE sicherheit_treffer ADD COLUMN IF NOT EXISTS epss_perzentil DOUBLE PRECISION', []);
     },
   },
+  {
+    version: 169,
+    description: 'v2032 — vorgaenge.incident_id: Verweis auf den führenden Incident (PG-Spiegel zu SQLite v165).',
+    async up(db) {
+      await db.execute('ALTER TABLE vorgaenge ADD COLUMN IF NOT EXISTS incident_id TEXT', []);
+    },
+  },
 ];
