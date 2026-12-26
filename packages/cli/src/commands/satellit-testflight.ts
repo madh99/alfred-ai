@@ -2,7 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createPrivateKey, sign } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 
 /**
  * v2034 — fester Weg zu TestFlight (Realfall eRolla 25.12.: Etappen „fertig“, aber kein Build bei Apple; dazwischen Xcode-Klicks und
@@ -149,6 +149,37 @@ export async function testflightVerschluesselung(projekt: string, archiv: string
   return verschluesselungUebernehmen(info, ascAbruf(a));
 }
 
+/**
+ * v2049 — Hat der Owner die Frage für den jüngsten beantworteten Build dieser App mit „nein“ beantwortet? Dann kommt die Angabe schon vor
+ * dem Upload in die App. Realfall Build 12 (26.12.): Die Übernahme danach lief erst mit der nächsten Abfrage (alle 10 min), Apple fragte
+ * den Owner in der Zwischenzeit.
+ */
+export async function keineAusnahmeBekannt(i: ArchivInfo, abruf: AscAbruf): Promise<boolean> {
+  const app = await abruf(`/v1/apps?filter[bundleId]=${encodeURIComponent(i.bundle)}&limit=20`);
+  if (app.status !== 200) ascWirf(app);
+  const appId = daten(app.json).find(x => x.attributes?.bundleId === i.bundle)?.id;
+  if (!appId) return false;
+  const alle = await abruf(`/v1/builds?filter[app]=${encodeURIComponent(appId)}&sort=-uploadedDate&limit=50`);
+  if (alle.status !== 200) ascWirf(alle);
+  const zeit = (b: { attributes?: Record<string, unknown> }) => Date.parse(String(b.attributes?.uploadedDate ?? ''));
+  return daten(alle.json).filter(b => typeof b.attributes?.usesNonExemptEncryption === 'boolean' && Number.isFinite(zeit(b))).sort((x, y) => zeit(y) - zeit(x))[0]?.attributes?.usesNonExemptEncryption === false;
+}
+
+const PLUTIL = (args: string[]) => spawnSync('/usr/bin/plutil', args, { encoding: 'utf8', timeout: 20_000 }).status === 0;
+/** Trägt „keine“ in die Info.plist der App im Archiv ein (vor dem Signieren). Eine vorhandene Angabe des Projekts bleibt stehen. */
+export function angabeInsArchiv(archiv: string, plutil: (args: string[]) => boolean = PLUTIL): 'eingetragen' | 'vorhanden' | 'nicht' {
+  try {
+    const wurzel = realpathSync(archiv);
+    const ordner = path.join(wurzel, 'Products', 'Applications');
+    const apps = readdirSync(ordner).filter(x => x.endsWith('.app'));
+    if (apps.length !== 1) return 'nicht';
+    const plist = realpathSync(path.join(ordner, apps[0]!, 'Info.plist'));
+    if (!plist.startsWith(wurzel + path.sep)) return 'nicht';
+    if (plutil(['-extract', 'ITSAppUsesNonExemptEncryption', 'raw', '-o', '-', plist])) return 'vorhanden';
+    return plutil(['-insert', 'ITSAppUsesNonExemptEncryption', '-bool', 'NO', plist]) ? 'eingetragen' : 'nicht';
+  } catch { return 'nicht'; }
+}
+
 /** Team: aus dem Archiv, aus asc.env oder von Apple (Präfix der Bundle-IDs dieses Kontos). */
 export async function teamErmitteln(i: ArchivInfo, a: AscZugang, abruf: AscAbruf): Promise<string | undefined> {
   if (i.team) return i.team;
@@ -213,6 +244,8 @@ export async function testflightHochladen(projekt: string, archiv: string, o: { 
   if (vorher.stand === 'vergeben') return { ok: false, info, fehler: `Version ${info.version} mit Buildnummer ${info.build} gibt es bei Apple schon aus einem früheren Upload. Erhöhe die Buildnummer und baue das Archiv neu.` };
   if (vorher.stand !== 'fehlt') return { ok: true, info, stand: vorher.stand };
   if (!team) return { ok: false, info, owner: 'Die Apple-Team-Kennung ließ sich nicht ermitteln: ASC_TEAM_ID in ~/.config/alfred/asc.env eintragen' };
+  // v2049 — scheitert das, bleibt der Weg nach dem Upload (testflight_verschluesselung)
+  if (await keineAusnahmeBekannt(info, abruf).catch(() => false)) angabeInsArchiv(p.pfad);
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'alfred-tf-'));
   try {
     const heim = path.join(tmp, 'heim');

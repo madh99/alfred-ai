@@ -5,6 +5,10 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Apple fragt nicht mehr nach der Verschlüsselung (v2049)
+
+- **Angabe schon vor dem Upload:** War die letzte Antwort zu einer App „nein“, trägt das Gerät sie vor dem Signieren ins Archiv ein. Apple stellt die Frage dann gar nicht erst. Realfall eRolla Build 12 (26.12.): Bisher kam die Antwort erst nach dem Upload, mit bis zu 10 Minuten Verzögerung, und die Frage stand inzwischen in App Store Connect. Eine Angabe aus dem Projekt selbst bleibt unverändert. Die erste Antwort zu einer neuen App gibt weiterhin der Owner (Satellit ab v2049).
+
 ### Added — Projektläufe: Kriterien, Bilder, feste Vorgaben, Programme vorab (v2048, App 1.97.0)
 
 - **Kurze Wünsche reichen:** Aus „mach die Grafik besser“ leitet Alfred drei bis sechs messbare Kriterien ab und zeigt sie auf der Startkarte („Fertig, wenn“). Die letzte Arbeitsetappe muss jedes belegen. Was offen bleibt, wird einmal nachgearbeitet, danach steht es ehrlich in der Abschlussmeldung.

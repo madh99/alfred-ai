@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { generateKeyPairSync, verify } from 'node:crypto';
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { appleStand, archivInfoAus, archivPfad, ascAus, ascToken, uploadFehlerArt, verschluesselungUebernehmen, exportFehler, exportOptionen, teamErmitteln } from './satellit-testflight.js';
+import { angabeInsArchiv, keineAusnahmeBekannt, appleStand, archivInfoAus, archivPfad, ascAus, ascToken, uploadFehlerArt, verschluesselungUebernehmen, exportFehler, exportOptionen, teamErmitteln } from './satellit-testflight.js';
 import { brewArt, installBefehl, installieren, pruefeInstallation } from './satellit-installieren.js';
 import { ergaenzterPfad } from './satellit-pfad.js';
 import { argumenteFuer } from './satellit-auftrag.js';
@@ -77,6 +77,26 @@ describe('v2034 TestFlight am Gerät', () => {
       [b('4', '25', null), [b('5', '26', false)], 'offen'], // jüngerer Build ist keine frühere Antwort
     ] as const) { const x = await lauf(eigener, [...frueher]); expect(x.r.angabe).toBe(soll); expect(x.geaendert).toHaveLength(0); }
     await expect(lauf(b('4', '25', null), [b('3', '24', false)], 403)).rejects.toThrow(/403/);
+  });
+  it('v2049 Angabe vor dem Upload: nur wenn die jüngste Antwort „nein“ war', async () => {
+    const i = { bundle: 'com.x.y', version: '1.0', build: '5' };
+    const b = (tag: string, wert: boolean | null) => ({ id: tag, attributes: { uploadedDate: `2026-12-${tag}T11:00:00Z`, usesNonExemptEncryption: wert } });
+    const mit = (builds: unknown[], apps: unknown[] = [{ id: '1', attributes: { bundleId: 'com.x.y' } }]) => keineAusnahmeBekannt(i, async p => ({ status: 200, json: { data: p.startsWith('/v1/apps') ? apps : builds } }));
+    expect(await mit([b('25', null), b('24', false), b('20', true)])).toBe(true);
+    expect(await mit([b('20', false), b('24', true)])).toBe(false);
+    expect(await mit([b('24', null)])).toBe(false); expect(await mit([])).toBe(false); expect(await mit([b('24', false)], [])).toBe(false);
+  });
+  it('v2049 Eintrag ins Archiv: fehlende Angabe ergänzen, vorhandene nie ändern', () => {
+    const t = mkdtempSync(path.join(os.tmpdir(), 'tf-'));
+    try {
+      const app = path.join(t, 'a.xcarchive', 'Products', 'Applications', 'Spiel.app'); mkdirSync(app, { recursive: true }); writeFileSync(path.join(app, 'Info.plist'), 'x');
+      const rufe: string[][] = [];
+      expect(angabeInsArchiv(path.join(t, 'a.xcarchive'), a => { rufe.push(a); return a[0] === '-insert'; })).toBe('eingetragen');
+      expect(rufe[1]!.slice(0, 4)).toEqual(['-insert', 'ITSAppUsesNonExemptEncryption', '-bool', 'NO']);
+      rufe.length = 0;
+      expect(angabeInsArchiv(path.join(t, 'a.xcarchive'), a => { rufe.push(a); return true; })).toBe('vorhanden'); expect(rufe).toHaveLength(1);
+      expect(angabeInsArchiv(path.join(t, 'fehlt.xcarchive'), () => true)).toBe('nicht');
+    } finally { rmSync(t, { recursive: true, force: true }); }
   });
   it('Fehlertext ohne Schlüsselpfad und Kennungen', () => {
     const t = exportFehler(`error: exportArchive ${zugang.schluesselPfad} ${zugang.keyId} ${zugang.issuerId} No profiles`, zugang);
