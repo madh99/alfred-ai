@@ -20,6 +20,8 @@ export interface MailRegel {
   subject?: string;
   /** Werkzeuge, die der Aufgabe beim Auslösen zur Verfügung stehen. */
   skills?: string[];
+  /** v2043 — feste Reaktion ohne Modell: „schwachstellen“ stößt sofort den Schwachstellen-Lauf an (Spec §3.5). */
+  aktion?: 'schwachstellen';
 }
 
 export const MAIL_STANDARD_SKILLS = ['email', 'memory', 'calculator'];
@@ -34,6 +36,8 @@ export function parseMailRegel(scheduleValue: string): MailRegel | null {
   const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
   const regel: MailRegel = { account: text(r.account), from: text(r.from), subject: text(r.subject) };
   if (!regel.from && !regel.subject) return null;
+  // unbekannte Aktion → ungültig, nie still als Aufgabe mit Modell ausführen
+  if (r.aktion !== undefined) { if (r.aktion !== 'schwachstellen') return null; regel.aktion = r.aktion; }
   if (Array.isArray(r.skills)) {
     const skills = r.skills.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).map(s => s.trim());
     if (skills.length > 0) regel.skills = skills;

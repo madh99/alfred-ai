@@ -5,6 +5,15 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — CVE-Überwachung für Windows, SQL Server, Netzwerkgeräte und Alfred selbst (v2043)
+
+- **Windows und SQL Server:** Die Build-Nummer jedes Hosts wird mit den Sicherheitsmeldungen von Microsoft abgeglichen, mit behobener Build und KB-Nummer. Hotpatches zählen, SQL Server wird nach GDR- und CU-Linie getrennt, auch unter Linux. Gelesen wird nur aus Registry bzw. Paketverwaltung, ohne Anmeldung am SQL Server. Versionen ohne Meldungen von Microsoft stehen als „nicht geprüft“ da.
+- **Netzwerkgeräte:** MikroTik RouterOS, UniFi OS und pfSense über NVD, mit der Version aus der CMDB. Access Points und Switches führt NVD nicht; sie stehen gesammelt mit diesem Grund da.
+- **Alfred selbst:** die tatsächlich installierten npm-Pakete und die Dart-Pakete der App.
+- **Sicherheitsmails als Auslöser:** Eine Mail-Aufgabe mit `"aktion":"schwachstellen"` startet bei neuer Post des Absenders sofort den Abgleich, ohne Modell.
+- **Behobene Version bei mehreren Zweigen:** Genannt wird die nächsthöhere, nicht mehr die erste der Liste.
+- **Nicht lesbare Hosts:** Ihre bekannten SQL-Server-Zeilen bleiben mit Grund stehen und gelten nie als behoben.
+
 ### Fixed — CVE-Überwachung: ausgelaufene Versionszweige und genauere Versionen (v2042)
 
 - **Ausgelaufene Zweige gelten nicht mehr als sicher:** Hersteller nennen in ihren Meldungen nur gepflegte Zweige. Realfall MariaDB 11.3.2: Die Meldungen nennen 10.11 und 11.4, der Zweig 11.3 fehlt; seit v2041 waren deshalb 21 Lücken ausgeblendet, vier davon kritisch. Liegt die laufende Version zwischen zwei betroffenen Zweigen, gilt sie jetzt als betroffen, mit der behobenen Version des nächsten gepflegten Zweigs. Wird der eigene Zweig noch gepflegt und nur in einer Meldung nicht genannt, zählt diese Meldung nicht.

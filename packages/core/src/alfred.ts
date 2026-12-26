@@ -7125,6 +7125,15 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               try { gesehen = JSON.parse(gespeichert) as string[]; } catch { gesehen = []; }
               const neu = neueMails(mails, regel, new Set(gesehen));
               zaehler.neue += neu.length;
+              // v2043 (Spec Schwachstellen §3.5) — Sicherheitsmeldung eines Herstellers: sofortiger Abgleich ohne Modell, mehrere Mails = ein Lauf.
+              // Als gesehen gilt die Mail erst, wenn der Lauf angenommen ist (sonst nächster Versuch in 10 Minuten).
+              if (regel.aktion === 'schwachstellen') {
+                if (!neu.length) continue;
+                const an = this.schwachstellenAnstoss?.(`Sicherheitsmail: ${neu.length} neu`) ?? false;
+                this.logger.info({ aufgabe: a.name, absender: regel.from, neu: neu.length, gestartet: an }, 'v2043 Sicherheitsmail → Schwachstellen-Lauf');
+                if (an) { zaehler.ausgeloest++; await skillStateRepo.set(a.userId, 'mail-ereignisse', schluessel, JSON.stringify(begrenzeGesehen([...gesehen, ...neu.map(m => m.id)]))); }
+                continue;
+              }
               for (const m of neu) {
                 gesehen.push(m.id);
                 await skillStateRepo.set(a.userId, 'mail-ereignisse', schluessel, JSON.stringify(begrenzeGesehen(gesehen)));
@@ -8976,6 +8985,14 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 docker: (args) => new Promise<string>((ok, nein) => execFile('docker', args, { timeout: 20 * 60_000, maxBuffer: 256 * 1024 * 1024 },
                   (err, out, fehl) => (err ? nein(new Error(letzteZeile(String(fehl || err.message)))) : ok(out)))),
               });
+              // v2043 (Etappe D) — Windows und SQL Server, Netzwerkgeräte, Alfred selbst
+              const { microsoftBestand, geraeteBestand, eigenerBestand, msSpeicher } = await import('./infrastruktur/schwachstellen/bestand-d.js');
+              const microsoft = await microsoftBestand({ windows: zugaenge.filter(z => z.system === 'windows').map(z => z.name), linux: e.r.hosts.map(h => h.host),
+                ausfuehren: (host, befehl) => fz.ausfuehrenIntern(host, befehl, false, 120_000), aus: vmAus,
+                bekannteSql: (await repo.komponenten(o)).filter(k => k.name.startsWith('sql-server')).map(k => ({ host: k.host, name: k.name })) });
+              const geraete = geraeteBestand((await cmdbFz.listAssets(o, { assetType: 'network_device' } as never).catch(() => [] as Awaited<ReturnType<typeof cmdbFz.listAssets>>)).filter(a => a.assetType === 'network_device') as never);
+              const { fileURLToPath } = await import('node:url');
+              const eigene = await eigenerBestand(path.dirname(fileURLToPath(import.meta.url)));
               const r = await lauf({
                 container: e.r.container.map(c => ({ host: c.host, name: c.name, image: pruefReferenz(c), ...(c.version ? { label: c.version } : {}), ...(c.digest ? { digest: c.digest } : {}),
                   ...(c.versionAusTag ? { versionAusTag: c.versionAusTag } : {}),
@@ -8983,8 +9000,8 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                   ...(c.herkunft || c.lokalGebaut ? { amHost: 'selbst gebaut, in keiner öffentlichen Registry', eigenbau: true } : !c.digest ? { amHost: 'kein Registry-Digest lesbar' } : {}) })),
                 luecken: [
                   ...ohneZugang.map(v => ({ host: v.name, name: 'ohne-fernzugang', grund: `kein Fernzugang (${v.typ === 'lxc' ? 'LXC' : 'VM'}${v.vmid ? ` ${v.vmid}` : ''}${v.node ? ` auf ${v.node}` : ''}) — Betriebssystem und Software nicht geprüft` })),
-                  ...zugaenge.filter(z => z.system === 'windows').map(z => ({ host: z.name, name: 'windows', grund: 'Windows: Quelle für Sicherheitsmeldungen (Microsoft) noch nicht angebunden' })),
                 ],
+                microsoft, msSpeicher: msSpeicher(path.resolve(datenOrdner, 'msrc')), geraete, eigene,
                 amHostScan: sbom,
                 hosts: e.r.hosts.map(h => ({ host: h.host, ...(h.os ? { os: h.os } : {}), ...(h.fehler === 'kein apt-System' ? { ohneApt: true } : h.fehler?.startsWith('Container: ') ? { hinweis: `Container nicht lesbar — ${h.fehler.slice(11, 160)}` } : h.fehler ? { fehler: vmAus(h.host) ? 'VM ist ausgeschaltet' : h.fehler } : {}), sicherheit: h.apt.filter(a => a.sicherheit).map(a => ({ paket: a.paket, alt: a.alt, neu: a.neu })) })),
                 abruf: async (url, init) => { const x = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(60_000) }); return { ok: x.ok, status: x.status, json: () => x.json() }; },
@@ -9056,7 +9073,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             // v1994 — „Migration planen“ bzw. ein gewählter Weg einer früheren Ablehnung (nur Container)
             if (istHost && (art.migration || art.weg !== undefined)) return { gestartet: false, text: 'Migration bzw. Weg planen gibt es nur für Container.' };
             // v2040 — nur ausstehende Sicherheitsupdates haben eine Host-Planung
-            if (istHost && k.name !== 'sicherheitsupdates') return { gestartet: false, text: k.name === 'software' ? 'Software außerhalb der Paketverwaltung hat keinen einheitlichen Update-Weg — bitte Alfred im Chat beauftragen und das Programm nennen.' : 'Diese Komponente wird noch nicht geprüft — es gibt nichts zu planen.' };
+            if (istHost && k.name !== 'sicherheitsupdates') return { gestartet: false, text: k.name === 'software' ? 'Software außerhalb der Paketverwaltung hat keinen einheitlichen Update-Weg — bitte Alfred im Chat beauftragen und das Programm nennen.' : k.name === 'windows' || k.name.startsWith('sql-server') ? 'Windows- und SQL-Server-Updates laufen über die eigenen Vorlagen — bitte Alfred im Infrastruktur-Faden beauftragen.' : 'Für diese Komponente gibt es keine automatische Planung — bitte Alfred im Infrastruktur-Faden beauftragen.' };
             const was = art.migration ? 'Migration' : art.weg !== undefined ? `Weg ${art.weg + 1}` : 'Change-Vorschlag';
             void planeSchwachstellen(o, istHost ? [] : [komp], istHost ? { erzwingen: true, nurKomponenten: true, host: k.host } : { erzwingen: true, nurKomponenten: true, ...(art.migration ? { migration: true } : {}), ...(art.weg !== undefined ? { weg: art.weg } : {}) }).then(async (e) => {
               // v1994 — Owner 02.12.: ohne Change den gespeicherten Grund und die Wege nennen, nicht nur „Antwort im Faden“

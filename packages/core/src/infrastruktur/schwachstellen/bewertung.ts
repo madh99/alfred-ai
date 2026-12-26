@@ -118,7 +118,7 @@ export function befunde(k: Komponente[], jetzt = new Date()): Auffaelligkeit[] {
     if (relApp.length) {
       const z = zaehle(app);
       const top = [...relApp].sort((a, b) => (b.cvss ?? 0) - (a.cvss ?? 0))[0]!;
-      const was = c.art === 'container' ? `Container ${c.name}${c.anwendung ? ` (${c.anwendung}${c.version ? ` ${c.version}` : ''})` : ''}` : 'ausstehende Sicherheitsupdates';
+      const was = c.art === 'container' ? `Container ${c.name}${c.anwendung ? ` (${c.anwendung}${c.version ? ` ${c.version}` : ''})` : ''}` : c.anwendung ? `${c.anwendung}${c.version ? ` ${c.version}` : ''}` : 'ausstehende Sicherheitsupdates';
       const ziel = zielVersion(c.treffer, c.anwendung);
       teile.push(`${was}: ${z.kritisch} kritisch, ${z.hoch} hoch, ${z.mittel} mittel; ${cvssAngabe(top)} (${top.id}${top.kev ? ', aktiv ausgenutzt (KEV)' : ''})${erreichbar}${ziel ? `; behoben in ${ziel}` : ''}`);
     }

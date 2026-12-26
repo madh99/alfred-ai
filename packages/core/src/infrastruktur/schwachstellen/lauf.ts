@@ -7,6 +7,8 @@
  */
 import { epss, githubAdvisories, kev, nvdCpe, osv, zusammenfuehren, type Abruf, type Advisory, type EpssWert } from './quellen.js';
 import { imageVersion, leseTrivy } from './trivy.js';
+import { msrc, type MsKomponente, type MsSpeicher } from './microsoft.js';
+import { osvPakete, type EigenesPaket } from './eigene-software.js';
 import { ANWENDUNGEN, imageRepo, laufendeVersion } from './zuordnung.js';
 import type { SbomScan } from './sbom-dienst.js';
 import { hostKennung } from './sbom.js';
@@ -22,6 +24,13 @@ export interface LaufDeps {
   hosts: Array<{ host: string; os?: { id: string; version: string }; sicherheit: Array<{ paket: string; alt: string; neu: string }>; fehler?: string; ohneApt?: boolean; hinweis?: string }>;
   /** v2040 — was (noch) gar nicht geprüft wird: VMs ohne Fernzugang, Windows … — erscheint als eigene Zeile mit Grund */
   luecken?: Array<{ host: string; name: string; grund: string }>;
+  /** v2043 — Windows- und SQL-Server-Stände; `fehler`: Host nicht lesbar */
+  microsoft?: Array<{ host: string; name: string; anwendung: string; stand?: MsKomponente; fehler?: string }>;
+  msSpeicher?: MsSpeicher;
+  /** v2043 — Netzwerkgeräte über NVD (Kennungen mit Teil, z. B. o:mikrotik:routeros); ohne Version „nicht geprüft“ mit Grund */
+  geraete?: Array<{ host: string; name: string; anwendung: string; version?: string; cpe: string[]; fehler?: string }>;
+  /** v2043 — Alfred selbst: installierte Pakete */
+  eigene?: Array<{ host: string; name: string; anwendung: string; version?: string; pakete?: EigenesPaket[]; fehler?: string }>;
   /** v2040 — Stückliste am Host erzeugen und zentral bewerten (sbom-dienst.ts) */
   amHostScan?: { image: (host: string, container: string) => Promise<SbomScan>; host: (host: string) => Promise<SbomScan> };
   abruf: Abruf;
@@ -37,7 +46,7 @@ export interface LaufDeps {
 
 export interface Vorher { erkannt: string; epss?: number; epssPerzentil?: number; kev?: string; stufe?: string; akzeptiertBis?: string }
 
-export interface LaufErgebnis { komponenten: Komponente[]; fehler: string[]; abfragen: { github: number; nvd: number; osv: number; trivy: number } }
+export interface LaufErgebnis { komponenten: Komponente[]; fehler: string[]; abfragen: { github: number; nvd: number; osv: number; trivy: number; msrc: number } }
 
 const OEKO = (os?: { id: string; version: string }) => {
   if (!os) return undefined;
@@ -48,22 +57,24 @@ const OEKO = (os?: { id: string; version: string }) => {
 
 export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
   const pause = d.pause ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
-  const fehler: string[] = []; const abfragen = { github: 0, nvd: 0, osv: 0, trivy: 0 };
+  const fehler: string[] = []; const abfragen = { github: 0, nvd: 0, osv: 0, trivy: 0, msrc: 0 };
   const appCache = new Map<string, Promise<{ adv: Advisory[]; fehler: string[]; ok: string[] }>>();
   const trivyCache = new Map<string, Promise<{ treffer: Treffer[]; version?: string } | { fehler: string }>>();
   let nvdZuletzt = 0;
+
+  // NVD ohne Schlüssel: höchstens 5 Abfragen je 30 s
+  const nvdLesen = async (cpe: string, version: string) => {
+    const warten = (d.nvdKey ? 700 : 6500) - (Date.now() - nvdZuletzt); if (warten > 0) await pause(warten);
+    abfragen.nvd++; nvdZuletzt = Date.now();
+    return nvdCpe(d.abruf, cpe, version, d.nvdKey);
+  };
 
   const anwendungsLage = (repo: string, version: string) => {
     const key = `${repo}@${version}`;
     if (!appCache.has(key)) appCache.set(key, (async () => {
       const a = ANWENDUNGEN[repo]!; const listen: Advisory[][] = []; const f: string[] = []; const ok: string[] = [];
       if (a.github) { abfragen.github++; try { listen.push(await githubAdvisories(d.abruf, a.github, version, d.githubToken)); ok.push('github'); } catch (e) { f.push((e as Error).message); } }
-      if (a.cpe) {
-        // NVD ohne Schlüssel: höchstens 5 Abfragen je 30 s
-        const warten = (d.nvdKey ? 700 : 6500) - (Date.now() - nvdZuletzt); if (warten > 0) await pause(warten);
-        abfragen.nvd++; nvdZuletzt = Date.now();
-        try { listen.push(await nvdCpe(d.abruf, a.cpe, version, d.nvdKey)); ok.push('nvd'); } catch (e) { f.push((e as Error).message); }
-      }
+      if (a.cpe) { try { listen.push(await nvdLesen(a.cpe, version)); ok.push('nvd'); } catch (e) { f.push((e as Error).message); } }
       if (a.osv) { abfragen.osv++; try { listen.push(await osv(d.abruf, a.osv.oekosystem, a.osv.paket, version.replace(/^v/i, ''))); ok.push('osv'); } catch (e) { f.push((e as Error).message); } }
       return { adv: zusammenfuehren(listen), fehler: f, ok };
     })());
@@ -160,6 +171,35 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
       k.geprueft.push('trivy');
     } catch (e) { k.nichtGeprueft.push(`Software-Scan: ${(e as Error).message.slice(0, 200)}`); k.quellenFehler = true; }
     komponenten.push(k);
+  }
+  // v2043 (Etappe D) — Windows und SQL Server, Netzwerkgeräte, Alfred selbst. Fällt eine Quelle aus, bleiben offene Treffer offen.
+  const zeile = (x: { host: string; name: string; anwendung: string }, version?: string): Komponente => ({ schluessel: `${x.host}/${x.name}`, host: x.host, name: x.name, art: 'host', anwendung: x.anwendung, ...(version ? { version } : {}), erreichbar: false, treffer: [], nichtGeprueft: [], geprueft: [], quellenFehler: false });
+  const ausfall = (k: Komponente, grund: string) => { k.nichtGeprueft.push(grund.slice(0, 260)); k.quellenFehler = true; };
+  const ms = (d.microsoft ?? []).map(m => ({ m, k: zeile(m, m.stand?.build) }));
+  const lesbar = ms.filter(x => x.m.stand);
+  try {
+    const r = await msrc(d.abruf, lesbar.map(x => x.m.stand!), d.msSpeicher); abfragen.msrc += r.abfragen;
+    lesbar.forEach(({ m, k }, i) => {
+      for (const a of r.treffer[i]!) k.treffer.push({ ...a, paket: m.anwendung, installiert: m.stand!.build, stufe: 'niedrig' });
+      if (r.hinweise[i]!.length) k.nichtGeprueft.push(...r.hinweise[i]!); else k.geprueft.push('msrc');
+    });
+  } catch (e) { for (const { k } of lesbar) ausfall(k, (e as Error).message); }
+  for (const { m, k } of ms) { if (!m.stand) ausfall(k, `Stand nicht lesbar: ${m.fehler ?? 'ohne Grund'}`); komponenten.push(k); }
+  for (const g of d.geraete ?? []) {
+    const k = zeile(g, g.version); komponenten.push(k);
+    if (!g.version || !g.cpe.length) { if (g.fehler && g.cpe.length) ausfall(k, g.fehler); else k.nichtGeprueft.push(g.fehler ?? 'keine Version bekannt'); continue; }
+    const listen: Advisory[][] = [];
+    for (const c of g.cpe) try { listen.push(await nvdLesen(c, g.version)); } catch (e) { ausfall(k, (e as Error).message); }
+    for (const a of zusammenfuehren(listen)) k.treffer.push({ ...a, paket: g.anwendung, installiert: g.version, stufe: 'niedrig' });
+    if (!k.quellenFehler) k.geprueft.push('nvd');
+  }
+  for (const x of d.eigene ?? []) {
+    const k = zeile(x, x.version); komponenten.push(k);
+    if (!x.pakete) { ausfall(k, x.fehler ?? 'Paketliste nicht lesbar'); continue; }
+    try {
+      const r = await osvPakete(d.abruf, x.pakete); abfragen.osv += r.abfragen; k.geprueft.push('osv');
+      for (const t of r.treffer) if (!k.treffer.some(y => y.id === t.id && y.paket === t.paket)) k.treffer.push({ ...t, stufe: 'niedrig' });
+    } catch (e) { ausfall(k, (e as Error).message); }
   }
   for (const l of d.luecken ?? []) komponenten.push({ schluessel: `${l.host}/${l.name}`, host: l.host, name: l.name, art: 'host', erreichbar: false, treffer: [], nichtGeprueft: [l.grund], geprueft: [], quellenFehler: false });
 

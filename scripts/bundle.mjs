@@ -52,6 +52,16 @@ writeFileSync(outfile, code);
 
 console.log('✓ Bundle created: packages/cli/bundle/index.js');
 
+// v2043 — Dart-Pakete der App für die Schwachstellen-Prüfung beilegen (Quelle: pubspec.lock, nur gehostete Pakete)
+const pubLock = readFileSync(resolve(root, 'apps/flutter/pubspec.lock'), 'utf-8').replace(/\r\n/g, '\n');
+const appPakete = [...pubLock.matchAll(/^  ([a-z0-9_]+):\n((?: {4}.*\n)+)/gm)].flatMap(m => {
+  const version = /^ {4}version: "([^"]+)"/m.exec(m[2])?.[1];
+  return version && /^ {4}source: hosted$/m.test(m[2]) ? [{ name: m[1], version }] : [];
+});
+if (appPakete.length < 20) throw new Error(`App-Pakete: nur ${appPakete.length} aus pubspec.lock gelesen`);
+writeFileSync(resolve(root, 'packages/cli/bundle/app-pakete.json'), JSON.stringify(appPakete));
+console.log(`✓ App-Pakete: ${appPakete.length}`);
+
 // v697 — Copy sandbox-images (Dockerfiles for Project-Agent Sandbox)
 const sandboxImagesSrc = resolve(root, 'packages/cli/sandbox-images');
 const sandboxImagesDest = resolve(root, 'packages/cli/bundle/sandbox-images');

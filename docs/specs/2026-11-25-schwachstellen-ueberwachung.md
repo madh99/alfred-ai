@@ -250,7 +250,15 @@ Die Prüfung geht nicht von einer festen Liste aus, sondern vom Bestand:
 - Umgesetzt: Dateisystem-Scan der Hosts (/opt, /usr/local, /srv) und selbst gebaute Images über Stücklisten (SBOM); Auflisten am Host, Bewertung auf alfred1. Module `sbom.ts`, `sbom-dienst.ts`, `FernzugriffSkill.sbomErzeugen`.
 - Umgesetzt: „nicht geprüft“ mit Grund für VMs/LXC ohne Fernzugang, ausgeschaltete Hosts, Windows und veraltete Ergebnisse. Abweichung von 3.8: nur in der Ansicht, kein eigener Befund je VM, sonst entstünden rund 20 Dauer-Befunde.
 - Umgesetzt: Version aus Varianten-Tag, Digest-Tag und Image-Metadaten; weitere Zuordnungen.
-- Offen (v2043, Etappe D): Windows und SQL Server (MSRC), UniFi, pfSense, MikroTik, Home Assistant mit Add-ons, Alfred selbst (npm/Pub), Mail-Eingang 3.5.
+- Etappe D siehe v2043.
 - Live-Beweis 26.12. 00:52: 119 Komponenten (vorher 57), 7 Images und 18 Hosts über Stücklisten, 0 Quellenfehler, sqllnx01 „VM ist ausgeschaltet“.
 - Dabei gefunden und mit v2041 behoben: Die NVD-Suche mit Version ließ echte Lücken aus (MongoDB 7.0.11: 86 von 118) und lieferte Lücken anderer Versionen. Jetzt ganze Produktliste mit eigener Auswertung (`nvdLage`).
 - Lauf mit v2041 (26.12. 08:14) Treffer für Treffer gegen NVD abgeglichen: 266 geschlossene NVD-Treffer, falsch war nur MariaDB 11.3.2 (ausgelaufener Zweig, vom Hersteller nicht mehr genannt). Behoben mit v2042 (`ausgelassenerZweig`), dazu genaue Version statt Reihe (`mysql:8.0`) und nginx Plus.
+
+### v2043 (26.12.2026) — Etappe D
+
+- Umgesetzt: Windows und SQL Server über MSRC (`microsoft.ts`, Abgleich über die Build-Nummer, gekürzte Monatsdokumente in `data/msrc`), Netzwerkgeräte über NVD und Alfred selbst über OSV (`bestand-d.ts`, `eigene-software.ts`), Mail-Auslöser 3.5 (`aktion: schwachstellen` in der Mail-Aufgabe).
+- Home Assistant läuft als Container, daher gibt es keine Add-ons; der Kern wird seit A geprüft. Eigene Integrationen (HACS) werden nicht geprüft.
+- Nicht abgedeckt: .NET, Office und andere Microsoft-Produkte auf den Windows-Hosts; Access Points und Switches (NVD führt sie nicht); Verknüpfung der Mail mit dem Befund.
+- Windows- und SQL-Updates plant A2 nicht selbst, sie laufen über die eigenen Vorlagen.
+- Live-Beweis offen.

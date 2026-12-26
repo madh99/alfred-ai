@@ -125,9 +125,10 @@ const nenntZweig = (bereiche: Bereich[], version: string, stellen: number) => ge
 /** So lange nach der letzten Nennung gilt ein Zweig noch als gepflegt */
 const ZWEIG_FRIST_MS = 180 * 86_400_000;
 
-/** NVD über die CPE (vendor:product) und die laufende Version */
-export async function nvdCpe(abruf: Abruf, cpe: string, version: string, apiKey?: string): Promise<Advisory[]> {
-  const r = await abruf(`https://services.nvd.nist.gov/rest/json/cves/2.0?virtualMatchString=${encodeURIComponent(`cpe:2.3:a:${cpe}`)}&resultsPerPage=2000`, { headers: apiKey ? { apiKey } : {} });
+/** NVD über die CPE (vendor:product, bei Geräten mit Teil: o:mikrotik:routeros) und die laufende Version */
+export async function nvdCpe(abruf: Abruf, kennung: string, version: string, apiKey?: string): Promise<Advisory[]> {
+  const teile = kennung.split(':'); const teil = teile.length === 3 ? teile[0]! : 'a'; const cpe = teile.slice(-2).join(':');
+  const r = await abruf(`https://services.nvd.nist.gov/rest/json/cves/2.0?virtualMatchString=${encodeURIComponent(`cpe:2.3:${teil}:${cpe}`)}&resultsPerPage=2000`, { headers: apiKey ? { apiKey } : {} });
   if (!r.ok) throw new Error(`NVD ${cpe}: HTTP ${r.status}`);
   const j = await r.json() as { totalResults?: number; vulnerabilities?: Array<{ cve: { id: string; published?: string; configurations?: NvdKonfiguration[]; descriptions?: Array<{ lang: string; value: string }>; metrics?: Record<string, Array<{ cvssData: { baseScore: number; vectorString: string } }>> } }> };
   // nie eine abgeschnittene Liste als vollständig werten (größtes Produkt am 26.12.: 431 Einträge)
@@ -154,7 +155,9 @@ export async function osv(abruf: Abruf, oekosystem: string, paket: string, versi
   const j = await r.json() as { vulns?: Array<{ id: string; aliases?: string[]; summary?: string; details?: string; severity?: Array<{ type: string; score: string }>; database_specific?: { severity?: string }; affected?: Array<{ ranges?: Array<{ events?: Array<{ fixed?: string }> }> }> }> };
   return (j.vulns ?? []).map(x => {
     const cve = [x.id, ...(x.aliases ?? [])].find(a => a.startsWith('CVE-'));
-    const fix = (x.affected ?? []).flatMap(a => a.ranges ?? []).flatMap(rg => rg.events ?? []).map(e => e.fixed).find(Boolean);
+    const fixe = (x.affected ?? []).flatMap(a => a.ranges ?? []).flatMap(rg => rg.events ?? []).flatMap(e => e.fixed ? [e.fixed] : []);
+    // v2043 — mehrere Zweige: die nächsthöhere behobene Version (Realfall ws 8.21.0 → „5.2.8“); Debian/Ubuntu-Versionen sind so nicht vergleichbar
+    const fix = /^(Debian|Ubuntu)/.test(oekosystem) ? fixe[0] : fixe.filter(f => (vergleiche(f, version) ?? 1) > 0).sort((a, b) => vergleiche(a, b) ?? 0)[0];
     const vektor = x.severity?.find(s => s.type === 'CVSS_V3')?.score ?? x.severity?.find(s => s.type === 'CVSS_V4')?.score;
     return { id: cve ?? x.id, aliase: [...new Set([x.id, ...(x.aliases ?? [])])], titel: (x.summary ?? x.details ?? '').slice(0, 300), ...(vektor ? { vektor } : {}),
       schwere: schwereAusText(x.database_specific?.severity), ...(fix ? { behoben: fix } : {}), link: `https://osv.dev/vulnerability/${x.id}`, quellen: ['osv'] };
