@@ -25,11 +25,15 @@ const schwereTrivy = (s: unknown): Schwere => {
 };
 
 /** Trivy-JSON → Treffer je (Kennung, Paket), mit `jeOrt` je Fundort; Score bevorzugt NVD, sonst GHSA, sonst Hersteller */
+const KERNEL_KOPFDATEIEN = /^(linux-libc-dev|linux-headers(-.*)?|kernel-headers)$/;
 export function leseTrivy(json: string, ref?: string, jeOrt = false): { treffer: TrivyTreffer[]; os?: string; digest?: string } {
   const j = JSON.parse(json) as { Metadata?: { OS?: { Family?: string; Name?: string }; RepoDigests?: string[] }; Results?: Array<{ Target?: string; Class?: string; Vulnerabilities?: Array<{ VulnerabilityID: string; PkgName: string; PkgPath?: string; InstalledVersion?: string; FixedVersion?: string; Status?: string; Severity?: string; Title?: string; PrimaryURL?: string; CVSS?: Record<string, { V3Score?: number; V3Vector?: string; V40Score?: number; V40Vector?: string }> }> }> };
   const treffer: TrivyTreffer[] = []; const gesehen = new Set<string>();
   for (const r of j.Results ?? []) {
     for (const v of r.Vulnerabilities ?? []) {
+      // v2041 — Kernel-Kopfdateien im Image sind nur Text zum Übersetzen; es läuft der Kernel des Hosts, den dessen Paketliste abdeckt
+      // (Realfall 26.12.: über 10.000 der Treffer eines Images)
+      if (r.Class === 'os-pkgs' && KERNEL_KOPFDATEIEN.test(v.PkgName)) continue;
       const k = `${v.VulnerabilityID}|${v.PkgName}|${v.InstalledVersion ?? ''}${jeOrt ? `|${v.PkgPath || r.Target || ''}` : ''}`;
       if (gesehen.has(k)) continue; gesehen.add(k);
       const c = v.CVSS ?? {};

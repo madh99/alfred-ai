@@ -250,5 +250,6 @@ Die Prüfung geht nicht von einer festen Liste aus, sondern vom Bestand:
 - Umgesetzt: Dateisystem-Scan der Hosts (/opt, /usr/local, /srv) und selbst gebaute Images über Stücklisten (SBOM); Auflisten am Host, Bewertung auf alfred1. Module `sbom.ts`, `sbom-dienst.ts`, `FernzugriffSkill.sbomErzeugen`.
 - Umgesetzt: „nicht geprüft“ mit Grund für VMs/LXC ohne Fernzugang, ausgeschaltete Hosts, Windows und veraltete Ergebnisse. Abweichung von 3.8: nur in der Ansicht, kein eigener Befund je VM, sonst entstünden rund 20 Dauer-Befunde.
 - Umgesetzt: Version aus Varianten-Tag, Digest-Tag und Image-Metadaten; weitere Zuordnungen.
-- Offen (v2041, Etappe D): Windows und SQL Server (MSRC), UniFi, pfSense, MikroTik, Home Assistant mit Add-ons, Alfred selbst (npm/Pub), Mail-Eingang 3.5.
-- Live-Beweis: steht aus.
+- Offen (v2042, Etappe D): Windows und SQL Server (MSRC), UniFi, pfSense, MikroTik, Home Assistant mit Add-ons, Alfred selbst (npm/Pub), Mail-Eingang 3.5.
+- Live-Beweis 26.12. 00:52: 119 Komponenten (vorher 57), 7 Images und 18 Hosts über Stücklisten, 0 Quellenfehler, sqllnx01 „VM ist ausgeschaltet“.
+- Dabei gefunden und mit v2041 behoben: Die NVD-Suche mit Version ließ echte Lücken aus (MongoDB 7.0.11: 86 von 118) und lieferte Lücken anderer Versionen. Jetzt ganze Produktliste mit eigener Auswertung (`nvdLage`).

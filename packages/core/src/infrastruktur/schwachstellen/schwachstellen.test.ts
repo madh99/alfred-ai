@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { betroffen, vergleiche, leseBereich } from './versionen.js';
-import { githubAdvisories, nvdCpe, osv, zusammenfuehren, epss, kev, type Abruf } from './quellen.js';
+import { githubAdvisories, nvdCpe, nvdLage, osv, zusammenfuehren, epss, kev, type Abruf } from './quellen.js';
 import { leseTrivy, trivyArgumente, TRIVY_IMAGE, imageVersion } from './trivy.js';
 import { imageRepo, laufendeVersion, pruefReferenz, veroeffentlichtePorts, vonAussenErreichbar } from './zuordnung.js';
 import { zielReferenzen } from './planung.js';
@@ -52,7 +52,7 @@ describe('Quellen', () => {
       'api.osv.dev': { vulns: [{ id: 'GHSA-x7m9-mv49-fv73', aliases: ['CVE-2024-55225'], database_specific: { severity: 'HIGH' }, affected: [{ ranges: [{ events: [{ introduced: '0' }, { fixed: '1.32.6' }] }] }] }] },
     });
     const n = await nvdCpe(abruf, 'dani-garcia:vaultwarden', 'v1.30.5');
-    expect(urls[0]).toContain(encodeURIComponent('cpe:2.3:a:dani-garcia:vaultwarden:1.30.5:'));
+    expect(urls[0]).toContain(encodeURIComponent('cpe:2.3:a:dani-garcia:vaultwarden'));
     const o = await osv(abruf, 'crates.io', 'vaultwarden', '1.30.5');
     const z = zusammenfuehren([n, o]);
     const c = z.find(x => x.id === 'CVE-2024-55225')!;
@@ -345,5 +345,46 @@ describe('v1994 Anwendungsversion aus den Image-Metadaten (Realfall 02.12. mongo
     expect(imageVersion(meta(null, ['A_VERSION=1.0', 'B_VERSION=2.0']), 'x/app:latest')).toBeUndefined();
     expect(imageVersion('kein json', 'x')).toBeUndefined();
     expect(imageVersion(meta(null, ['APP_VERSION=3.1.0']), 'x/other:1')).toEqual({ version: '3.1.0', quelle: 'ENV APP_VERSION' });
+  });
+});
+
+// v2041 — Realfall 26.12.: die NVD-Suche liefert auch Lücken anderer Versionen
+describe('NVD: nur Lücken, die die laufende Version betreffen', () => {
+  const k = (...cpeMatch: object[]) => [{ nodes: [{ cpeMatch }] }] as never;
+  const c = (v: string, extra: object = {}, p = 'postgresql:postgresql', u = '*') => ({ vulnerable: true, criteria: `cpe:2.3:a:${p}:${v}:${u}:*:*:*:*:*:*`, ...extra });
+  const P = 'postgresql:postgresql';
+  it('genannte Einzelversionen und Bereiche', () => {
+    expect(nvdLage(k(c('9.5'), c('9.5.1')), P, '17.12')).toEqual({ betroffen: false });
+    expect(nvdLage(k(c('9.5.1')), P, 'v9.5.1')).toEqual({ betroffen: true });
+    const b = k(c('*', { versionStartIncluding: '16.0', versionEndExcluding: '16.9' }), c('*', { versionStartIncluding: '17.0', versionEndExcluding: '17.13' }));
+    expect(nvdLage(b, P, '17.12')).toEqual({ betroffen: true, behoben: '17.13' });
+    expect(nvdLage(b, P, '17.13')).toEqual({ betroffen: false });
+    expect(nvdLage(b, P, '16.3-1.pgdg120+1')).toEqual({ betroffen: true, behoben: '16.9' });
+    expect(nvdLage(k(c('*', { versionStartExcluding: '7.0.11' })), P, '7.0.11').betroffen).toBe(false);
+    expect(nvdLage(k(c('*', { versionEndIncluding: '7.0.11' })), P, '7.0.11')).toEqual({ betroffen: true });
+  });
+  it('nicht anwendbar, nur Umgebung, Vorabversionen', () => {
+    expect(nvdLage(k(c('-')), P, '17.12').betroffen).toBe(false);
+    expect(nvdLage(k({ ...c('*'), vulnerable: false }, c('*', {}, 'x:gin-vue-admin')), P, '17.12').betroffen).toBe(false);
+    expect(nvdLage(k(c('17.0', {}, P, 'rc1')), P, '17.0').betroffen).toBe(false);
+    expect(nvdLage(k(c('17.0', {}, P, 'rc1')), P, '17.0-rc1').betroffen).toBe(true);
+  });
+  it('ohne Angaben zum Produkt oder ohne lesbare Version bleibt der Treffer stehen; alle Versionen treffen zu', () => {
+    expect(nvdLage(undefined, P, '17.12').betroffen).toBe(true);
+    expect(nvdLage(k(c('1.0', {}, 'andere:sache')), P, '17.12').betroffen).toBe(true);
+    expect(nvdLage(k(c('9.5')), P, 'main').betroffen).toBe(true);
+    expect(nvdLage(k(c('*')), P, '17.12').betroffen).toBe(true);
+  });
+  it('nvdCpe lässt nicht zutreffende weg und nennt die behobene Version', async () => {
+    const cve = (id: string, configurations: unknown) => ({ cve: { id, configurations, metrics: {} } });
+    const { abruf, urls } = abrufMit({ 'services.nvd.nist.gov': { vulnerabilities: [cve('CVE-2016-3065', k(c('9.5'))), cve('CVE-2026-1', k(c('*', { versionStartIncluding: '17.0', versionEndExcluding: '17.13' }))), cve('CVE-2026-2', undefined)] } });
+    // ganze Produktliste, keine Version in der Suche; abgeschnittene Liste ist ein Fehler
+    await nvdCpe(abruf, P, '17.12'); expect(urls.at(-1)).toContain('virtualMatchString=cpe%3A2.3%3Aa%3Apostgresql%3Apostgresql&resultsPerPage=2000');
+    await expect(nvdCpe(abrufMit({ 'services.nvd.nist.gov': { totalResults: 2001, vulnerabilities: [] } }).abruf, P, '17.12')).rejects.toThrow('unvollständig');
+    expect((await nvdCpe(abruf, P, '17.12')).map(x => [x.id, x.behoben])).toEqual([['CVE-2026-1', '17.13'], ['CVE-2026-2', undefined]]);
+  });
+  it('Kernel-Kopfdateien im Image zählen nicht', () => {
+    const v = (PkgName: string) => ({ VulnerabilityID: 'CVE-2024-1086', PkgName, InstalledVersion: '6.1', Severity: 'HIGH' });
+    expect(leseTrivy(JSON.stringify({ Results: [{ Class: 'os-pkgs', Vulnerabilities: [v('linux-libc-dev'), v('libc6')] }] })).treffer.map(t => t.paket)).toEqual(['libc6']);
   });
 });

@@ -5,6 +5,13 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — CVE-Überwachung: NVD-Lücken passend zur laufenden Version (v2041)
+
+- **Echte Lücken wurden übersehen:** Die Suche der US-Schwachstellendatenbank NVD mit Versionsangabe liefert nur einen Teil. Realfall MongoDB 7.0.11: 32 von 118 zutreffenden Lücken, es fehlte unter anderem CVE-2025-14847. Jetzt wird die ganze Produktliste geholt und selbst ausgewertet. Eine unvollständige Liste gilt als Fehler der Quelle.
+- **Falsche Lücken wurden gemeldet:** Dieselbe Suche lieferte auch Lücken anderer Versionen, etwa eine kritische aus PostgreSQL 9.5 für 17.12. Maßgeblich sind jetzt die angegebenen Versionen und Bereiche.
+- **Behobene Version bekannt:** Nennt NVD das Ende des betroffenen Bereichs, steht es beim Treffer und in der Planung.
+- **Kernel-Kopfdateien in Images zählen nicht mehr:** Im Container läuft der Kernel des Hosts, und den deckt dessen Paketliste ab.
+
 ### Added — CVE-Überwachung ohne blinde Flecken (v2040)
 
 - **Software außerhalb der Paketverwaltung:** Programme unter /opt, /usr/local und /srv werden jetzt mitgeprüft, mit Fundort je Programm. Am Host läuft nur das Auflisten, mit niedrigster Priorität, geprüftem Scan-Programm und einem Wegwerf-Ordner, der danach immer entfernt wird. Die Liste wird wöchentlich erneuert und täglich mit aktueller Datenbank bewertet.

@@ -4,7 +4,7 @@
  * Realfall 25.11. (Vaultwarden 1.30.5): OSV fand 7 Advisories, NVD per CPE 16, die Repo-Advisories des Herstellers 37 — darunter die
  * bei OSV/NVD fehlende GHSA-69q9-v8p6-xvx3 (8.1). Deshalb alle drei je Anwendung, zusammengeführt über CVE- bzw. GHSA-Kennung.
  */
-import { betroffen } from './versionen.js';
+import { betroffen, vergleiche, versionTeile } from './versionen.js';
 
 export type Abruf = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
@@ -46,17 +46,55 @@ export async function githubAdvisories(abruf: Abruf, repo: string, version: stri
   return aus;
 }
 
+export interface NvdKonfiguration { nodes?: Array<{ cpeMatch?: Array<{ vulnerable?: boolean; criteria: string; versionStartIncluding?: string; versionStartExcluding?: string; versionEndIncluding?: string; versionEndExcluding?: string }> }> }
+
+/**
+ * v2041 — die NVD-Suche mit Version ist unbrauchbar (Realfall 26.12.): Sie lieferte CVE-2016-3065 (nur PostgreSQL 9.5) für 17.12 und
+ * ließ bei MongoDB 7.0.11 86 von 118 zutreffenden Lücken aus. Deshalb wird die ganze Produktliste geholt und hier ausgewertet. Maßgeblich sind die mitgelieferten Angaben: genannte Version oder Bereich des Produkts. Version „-“ (nicht anwendbar) und
+ * das Produkt nur als Umgebung (vulnerable: false) treffen nicht zu. Fehlen Angaben zum Produkt ganz, bleibt der Treffer stehen.
+ * behoben: Ende des zutreffenden Bereichs.
+ */
+export function nvdLage(konfig: NvdKonfiguration[] | undefined, cpe: string, version: string): { betroffen: boolean; behoben?: string } {
+  const [hersteller, produkt] = cpe.toLowerCase().split(':');
+  const eigene = (konfig ?? []).flatMap(k => k.nodes ?? []).flatMap(n => n.cpeMatch ?? []).flatMap(m => {
+    // Trennzeichen „:“ kann im Feld maskiert vorkommen („\\:“)
+    const f = m.criteria.toLowerCase().split(/(?<!\\):/);
+    return f[3] === hersteller && f[4] === produkt ? [{ m, v: (f[5] ?? '*').replace(/\\/g, ''), update: f[6] ?? '*' }] : [];
+  });
+  if (!eigene.length || !versionTeile(version)) return { betroffen: true };
+  const vorabHier = /(?:^|[^a-z])(?:rc|alpha|beta|dev|pre|milestone)/i.test(version);
+  let betroffen = false; const fixe: string[] = [];
+  for (const { m, v, update } of eigene) {
+    if (m.vulnerable === false || v === '-') continue;
+    if (v !== '*') {
+      if (/^(rc|alpha|beta|dev|pre|milestone)/.test(update) && !vorabHier) continue;
+      const d = vergleiche(version, v);
+      if (d === undefined || d === 0) betroffen = true;
+      continue;
+    }
+    const ok = (grenze: string | undefined, pruefe: (d: number) => boolean) => { if (!grenze) return true; const d = vergleiche(version, grenze); return d === undefined || pruefe(d); };
+    if (!ok(m.versionStartIncluding, d => d >= 0) || !ok(m.versionStartExcluding, d => d > 0) || !ok(m.versionEndIncluding, d => d <= 0) || !ok(m.versionEndExcluding, d => d < 0)) continue;
+    betroffen = true;
+    if (m.versionEndExcluding) fixe.push(m.versionEndExcluding);
+  }
+  const behoben = fixe.sort((a, b) => vergleiche(a, b) ?? 0).pop();
+  return { betroffen, ...(betroffen && behoben ? { behoben } : {}) };
+}
+
 /** NVD über die CPE (vendor:product) und die laufende Version */
 export async function nvdCpe(abruf: Abruf, cpe: string, version: string, apiKey?: string): Promise<Advisory[]> {
-  const v = version.replace(/^v/i, '').split(/[-+]/)[0]!;
-  const r = await abruf(`https://services.nvd.nist.gov/rest/json/cves/2.0?virtualMatchString=${encodeURIComponent(`cpe:2.3:a:${cpe}:${v}:*:*:*:*:*:*:*`)}&resultsPerPage=200`, { headers: apiKey ? { apiKey } : {} });
+  const r = await abruf(`https://services.nvd.nist.gov/rest/json/cves/2.0?virtualMatchString=${encodeURIComponent(`cpe:2.3:a:${cpe}`)}&resultsPerPage=2000`, { headers: apiKey ? { apiKey } : {} });
   if (!r.ok) throw new Error(`NVD ${cpe}: HTTP ${r.status}`);
-  const j = await r.json() as { vulnerabilities?: Array<{ cve: { id: string; descriptions?: Array<{ lang: string; value: string }>; metrics?: Record<string, Array<{ cvssData: { baseScore: number; vectorString: string } }>> } }> };
-  return (j.vulnerabilities ?? []).map(({ cve }) => {
+  const j = await r.json() as { totalResults?: number; vulnerabilities?: Array<{ cve: { id: string; configurations?: NvdKonfiguration[]; descriptions?: Array<{ lang: string; value: string }>; metrics?: Record<string, Array<{ cvssData: { baseScore: number; vectorString: string } }>> } }> };
+  // nie eine abgeschnittene Liste als vollständig werten (größtes Produkt am 26.12.: 431 Einträge)
+  if ((j.totalResults ?? 0) > (j.vulnerabilities ?? []).length) throw new Error(`NVD ${cpe}: Liste unvollständig (${(j.vulnerabilities ?? []).length} von ${j.totalResults})`);
+  return (j.vulnerabilities ?? []).flatMap(({ cve }) => {
+    const lage = nvdLage(cve.configurations, cpe, version);
+    if (!lage.betroffen) return [];
     const m = cve.metrics ?? {};
     const s = (m.cvssMetricV31 ?? m.cvssMetricV30 ?? m.cvssMetricV40 ?? [])[0]?.cvssData;
-    return { id: cve.id, aliase: [cve.id], titel: (cve.descriptions?.find(d => d.lang === 'en')?.value ?? '').slice(0, 300), ...(s ? { cvss: s.baseScore, vektor: s.vectorString } : {}),
-      schwere: schwereAusScore(s?.baseScore), link: `https://nvd.nist.gov/vuln/detail/${cve.id}`, quellen: ['nvd'] };
+    return [{ id: cve.id, aliase: [cve.id], titel: (cve.descriptions?.find(d => d.lang === 'en')?.value ?? '').slice(0, 300), ...(lage.behoben ? { behoben: lage.behoben } : {}), ...(s ? { cvss: s.baseScore, vektor: s.vectorString } : {}),
+      schwere: schwereAusScore(s?.baseScore), link: `https://nvd.nist.gov/vuln/detail/${cve.id}`, quellen: ['nvd'] }];
   });
 }
 
