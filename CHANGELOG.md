@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Update am Gerät bricht keine Abnahme mehr ab (v2051)
+
+- **Neustart erst in Ruhe:** Nach einem Update startet der Satellit erst neu, wenn 30 Sekunden lang keine Aktion und kein Auftrag läuft. Realfall eRolla 26.12.: Das Update begann genau zwischen Etappenende und Abnahme, der Neustart brach die Abnahme ab. Das abgebrochene Unity lief weiter und sperrte das Projekt. Die Wiederholung war deshalb rot, und ein unnötiger Fix-Versuch startete.
+- **Unterbrochene Abnahme zählt nicht sofort als rot:** Wird eine Abnahme unterbrochen (Gerät weg oder Alfred neu gestartet) und ist die Wiederholung rot, prüft Alfred nach einigen Minuten noch einmal, bevor er reparieren lässt.
+
 ### Fixed — Nacharbeit landet immer im hochgeladenen Build (v2050)
 
 - **Altes Archiv verworfen:** Arbeitet ein Lauf wegen offener Kriterien nach, baut er danach ein neues Archiv. Bisher wäre ein schon gemeldetes Archiv ohne die Nacharbeit zu TestFlight gegangen.

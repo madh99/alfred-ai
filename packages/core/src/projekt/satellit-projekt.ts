@@ -89,6 +89,8 @@ export interface ProjektStand {
   kriterienNacharbeit?: boolean;
   /** v2048 — feste Vorgaben aus der Nachricht des Owners: mit dem Ja zum Plan ins Projekt */
   neueVorgaben?: string[];
+  /** v2051 — die Abnahme wurde unterbrochen und wird wiederholt: das erste rote Ergebnis kann von Resten des abgebrochenen Laufs kommen */
+  pruefUnterbrochen?: boolean;
   /** v2048 — Bilder der laufenden Etappe */
   bilder?: { nr: number; vorher: string[]; nachher: string[]; nachgefragt?: boolean; gebessert?: boolean; bericht?: string; notiz?: string };
 }
@@ -230,7 +232,7 @@ export class SatellitProjekte {
         const w = s.schritt;
         if (s.status !== 'laeuft' || !w || this.imSchritt.has(s.id)) return;
         if (this.jetzt() - w.seit > 24 * 3_600_000) { s.schritt = undefined; await this.beende(s, 'angehalten', `${s.geraet} seit 24 h nicht verbunden`); return; }
-        if (w.art === 'pruefen') { await this.pruefeEtappe(s, s.plan[s.nr - 1]!, s.etappeLauf?.text ?? s.letzterText ?? '', w.seit); return; }
+        if (w.art === 'pruefen') { s.pruefUnterbrochen ??= true; await this.pruefeEtappe(s, s.plan[s.nr - 1]!, s.etappeLauf?.text ?? s.letzterText ?? '', w.seit); return; }
         const da = await this.d.aktion(s.geraetId, 'auftraege', {}, 20_000).catch(() => undefined);
         if (GERAET_WEG.test(da?.error ?? 'nicht verbunden') && !da?.success) return;
         s.schritt = undefined;
@@ -743,8 +745,15 @@ export class SatellitProjekte {
     try {
     const p = await this.d.aktion(s.geraetId, 'pruefen_befehl', { pruefungen: s.pruefBefehle.map(b => ({ art: 'befehl', ziel: b, cwd: s.projekt, timeoutS: 600 })) }, PRUEF_TIMEOUT_MS).catch((err: Error): AktionsErgebnis => ({ success: false, error: err.message }));
     if (s.status !== 'laeuft') { s.schritt = undefined; this.sichere(s); return; } // inzwischen gestoppt
-    if (!p.success && GERAET_WEG.test(p.error ?? '')) { this.d.logger.info({ id: s.id, etappe: s.nr }, 'v2034 Abnahme wartet auf das Gerät'); return; } // kein rotes Ergebnis
+    if (!p.success && GERAET_WEG.test(p.error ?? '')) { s.pruefUnterbrochen = undefined; this.sichere(s); this.d.logger.info({ id: s.id, etappe: s.nr }, 'v2034 Abnahme wartet auf das Gerät'); return; } // kein rotes Ergebnis
     const ok = p.success && (p.data as { ok?: boolean } | undefined)?.ok === true;
+    if (!ok && s.pruefUnterbrochen) { // v2051 — der 10-min-Job wiederholt einmal, erst dann zählt rot
+      s.pruefUnterbrochen = false; this.sichere(s);
+      this.d.logger.info({ id: s.id, etappe: s.nr }, 'v2051 Abnahme nach Unterbrechung rot — wird wiederholt');
+      await this.d.melde(s, `⏳ Etappe ${s.nr}: Die Abnahme wurde unterbrochen und ihre Wiederholung war rot. Ich prüfe in einigen Minuten noch einmal, bevor etwas repariert wird.`).catch(() => undefined);
+      return;
+    }
+    s.pruefUnterbrochen = undefined;
     if (ok && await this.bildAbnahme(s, etappe, text)) return; // v2048
     s.schritt = undefined;
     if (s.status !== 'laeuft') return;

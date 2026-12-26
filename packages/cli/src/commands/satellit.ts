@@ -11,7 +11,7 @@ import { aktualisiereWennNeuer, bestaetigeAktuell, merkeReleaseKey, NEUSTART_COD
 import { vergleicheVersion, raeumeVersionen } from '@alfred/core';
 import { getVersion } from '../version.js';
 import { ladeKonfig, speichereKonfig, konfigPfad, type GeraetKonfig } from './pair.js';
-import { cliOrdner, updateWeiterWarten, UPDATE_START, type UpdateZaehler } from './satellit-update.js'; // v1274, v1516
+import { NEUSTART_RUHE_MS, ruheSeit, cliOrdner, updateWeiterWarten, UPDATE_START, type UpdateZaehler } from './satellit-update.js'; // v1274, v1516
 import { installiereDienst, entferneDienst, dienstStatus, dienstLogPfad, laeuftErhoeht } from './satellit-dienst.js';
 import { installiereStarter } from './satellit-starter.js'; // v1304
 import { installieren, pruefeInstallation, INSTALL_QUELLEN } from './satellit-installieren.js'; // v1410 R3c
@@ -902,6 +902,7 @@ export function starteSatellit(k: GeraetKonfig, opts: { einmal?: boolean; log?: 
   let aktiv: WebSocket | undefined;
   // v1258 — Autoupdate: nach dem Willkommen prüfen, nur im Leerlauf, dann mit Code 75 beenden (der Starter startet die neue Version)
   let aktionenLaufend = 0;
+  let letzteAktion = 0; // v2051
   let updateLaeuft = false;
   let manifestAbgewiesen = 0; // v1278
   const pruefeUpdate = (serverVersion: string) => {
@@ -917,7 +918,21 @@ export function starteSatellit(k: GeraetKonfig, opts: { einmal?: boolean; log?: 
       log('Update-Prüfung beim Server …');
       try {
         const neu = await aktualisiereWennNeuer(k, version, log);
-        if (neu) { log(`Update auf ${neu} installiert — Neustart über den Starter`); ereignis('update', `Update auf ${neu} installiert — Neustart`); setTimeout(() => { stop(); process.exit(NEUSTART_CODE); }, 500); return; }
+        if (neu) {
+          // v2051 — während der Installation kann Arbeit begonnen haben: erst neu starten, wenn Aktionen und Aufträge ruhen
+          let ruhig: number | undefined = Date.now() - NEUSTART_RUHE_MS; let gemeldet = false;
+          const neustart = () => {
+            let a = 0; try { a = laufendeAuftraege(); } catch { /* Ordner nicht lesbar: nicht blockieren */ }
+            ruhig = ruheSeit({ jetzt: Date.now(), beschaeftigt: aktionenLaufend > 0 || a > 0, letzteAktion, bisher: ruhig });
+            if (ruhig === undefined || Date.now() - ruhig < NEUSTART_RUHE_MS) {
+              if (!gemeldet) { gemeldet = true; log(`Update auf ${neu} installiert — Neustart, sobald laufende Arbeit fertig ist`); }
+              setTimeout(neustart, 5_000); return;
+            }
+            log(`Update auf ${neu} installiert — Neustart über den Starter`); ereignis('update', `Update auf ${neu} installiert — Neustart`);
+            setTimeout(() => { stop(); process.exit(NEUSTART_CODE); }, 500);
+          };
+          neustart(); return;
+        }
         // v1265 — Server ist neuer, hat sein Release aber noch nicht bereit (kurz nach dem Start): später erneut
         const n = updateWeiterWarten(z, 'nichtBereit');
         if (n) { log(`Release ${serverVersion} noch nicht bereit — neuer Versuch in 60 s`); setTimeout(() => versuch(n), 60_000); return; }
@@ -1046,7 +1061,7 @@ export function starteSatellit(k: GeraetKonfig, opts: { einmal?: boolean; log?: 
             let r: Ergebnis;
             aktionenLaufend += 1;
             try { r = await fuehreAus(k, n.aktion, n.params ?? {}); } catch (err) { r = { success: false, error: (err as Error).message }; }
-            finally { aktionenLaufend -= 1; }
+            finally { aktionenLaufend -= 1; letzteAktion = Date.now(); }
             sende({ typ: 'aktion_ergebnis', id: n.id, success: r.success, data: r.data, display: r.display, error: r.error, dauerMs: Date.now() - start });
             log(`  → ${r.success ? 'ok' : 'Fehler: ' + r.error}`);
             ereignis('ergebnis', `${n.aktion}: ${r.success ? (r.display ?? 'ok').split('\n')[0]!.slice(0, 120) : 'Fehler: ' + (r.error ?? '').slice(0, 120)}`);

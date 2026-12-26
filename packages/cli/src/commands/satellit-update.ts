@@ -73,6 +73,16 @@ export function updateWeiterWarten(z: UpdateZaehler, grund: keyof UpdateZaehler)
   return z[grund] >= UPDATE_GRENZEN[grund] ? undefined : { ...z, [grund]: z[grund] + 1 };
 }
 
+/**
+ * v2051 — Neustart nach dem Update erst, wenn das Gerät eine Weile ruhig ist. Realfall eRolla 26.12.: Zwischen Etappenende und Abnahme
+ * war kurz nichts los, das Update begann, und der Neustart brach die eben gestartete Abnahme ab. Ihr Unity lief weiter und sperrte das
+ * Projekt, die Wiederholung war dadurch rot. Liefert den Beginn der Ruhe (undefined = beschäftigt).
+ */
+export const NEUSTART_RUHE_MS = 30_000;
+export function ruheSeit(o: { jetzt: number; beschaeftigt: boolean; letzteAktion: number; bisher?: number }): number | undefined {
+  return o.beschaeftigt ? undefined : Math.max(o.bisher ?? o.jetzt, o.letzteAktion);
+}
+
 export async function aktualisiereWennNeuer(k: GeraetKonfig, eigene: string, log: (z: string) => void): Promise<string | undefined> {
   const tStart = Date.now();
   const info = await geraetJson<UpdateInfo>(k, 'GET', '/api/geraete/update');

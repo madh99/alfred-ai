@@ -280,6 +280,20 @@ describe('Autopilot: Unterbrechungen', () => {
     await a.p.nachholen(); await a.ruhe();
     expect(a.p.hole(s.id)!.nr).toBe(2);
   });
+  it('v2051 unterbrochene Abnahme: rote Wiederholung wird einmal wiederholt, erst dann repariert', async () => {
+    const rot = { success: true, data: { ok: false }, display: 'Projekt gesperrt' };
+    const weg = { success: false, error: 'Gerät nicht verbunden' };
+    const lauf = async (folge: Array<Erg | undefined>) => {
+      const a = aufbau({ geraet: (k, _p, n) => k === 'pruefen_befehl' ? folge[n - 1] : undefined });
+      const s = await a.los({ pruefBefehle: ['npm test'] }); await a.ende(s);
+      for (let i = 1; i < folge.length; i++) { expect(a.von('auftrag_starten')).toHaveLength(1); await a.p.nachholen(); await a.ruhe(); }
+      return a.p.hole(s.id)!;
+    };
+    expect(await lauf([weg, rot, undefined])).toMatchObject({ nr: 2, fixVersuch: 0 }); // Realfall eRolla: Rest des abgebrochenen Laufs
+    expect(await lauf([weg, rot, rot])).toMatchObject({ nr: 1, fixVersuch: 1 }); // wirklich rot
+    expect(await lauf([weg, rot, weg, rot, undefined])).toMatchObject({ nr: 2, fixVersuch: 0 }); // erneut unterbrochen
+    expect(await lauf([rot])).toMatchObject({ nr: 1, fixVersuch: 1 }); // ohne Unterbrechung wie bisher
+  });
   it('nach einem Fix geht kein altes Archiv zu Apple', async () => {
     const a = aufbau({ plan: ['Spiel'], geraet: (k, _p, n) => k === 'pruefen_befehl' && n === 1 ? { success: true, data: { ok: false }, display: 'rot' } : undefined });
     const s = await a.los({ ...ziel, pruefBefehle: ['x'] });
