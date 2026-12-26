@@ -75,7 +75,8 @@ export function laufendeVersion(image: string, label?: string, weitere: Array<st
   if (label && /^v?\d+(\.\d+)*([-+.][\w.]+)?$/.test(label)) return label;
   const tag = /:([\w.-]+)$/.exec(image.split('@')[0]!)?.[1];
   const ausTag = tag ? /^(v?\d+(?:\.\d+)*)(?:-(?:\d{1,3}|(?:alpine|slim|bookworm|bullseye|trixie|jammy|noble|debian|ubuntu|management|apache|fpm)[\w.-]*))?$/.exec(tag)?.[1] : undefined;
-  if (ausTag?.includes('.')) return ausTag;
+  // v2042 — Realfall 26.12. mysql:8.0: der Tag nennt nur die Reihe, das Image die genaue Version (sonst zählen alle Lücken seit 8.0.0)
+  if (ausTag?.includes('.')) return weitere.find(v => !!v && /^v?\d+(\.\d+)+/.test(v) && v.replace(/^v/, '').startsWith(`${ausTag.replace(/^v/, '')}.`)) ?? ausTag;
   return weitere.find(v => !!v && /^v?\d+(\.\d+)+/.test(v)) ?? ausTag;
 }
 

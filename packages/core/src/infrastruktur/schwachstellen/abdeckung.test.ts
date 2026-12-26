@@ -12,6 +12,7 @@ import { befunde, EIGENBAU_HINWEIS } from './bewertung.js';
 import { alsKomponente, uebersicht, type AnsichtKomponente } from './ansicht.js';
 import { planungsKandidaten } from './planung.js';
 import { versionsTag } from '../anwendungs-updates.js';
+import { nvdCpe, nvdLage } from './quellen.js';
 
 const ORDNER = '/var/tmp/alfred-trivy-0123456789abcdef';
 const trivy = (v: object[], klasse = 'lang-pkgs', target = 'lib/docker/cli-plugins/docker-compose') => JSON.stringify({ Results: [{ Target: target, Class: klasse, Vulnerabilities: v }] });
@@ -164,5 +165,54 @@ describe('v2040 Ablage der Stücklisten', () => {
       docker: async (a) => { if (a[0] === 'create') return 'd'.repeat(64); if (a[0] === 'cp') await writeFile(a[2]!, 'falsch'); return ''; } });
     await expect(d.host('pve1')).rejects.toThrow('Prüfsumme des Scan-Programms');
     expect(await readdir(ordner)).toEqual([]);
+  });
+});
+
+describe('v2042 — genauere Versionen', () => {
+  it('Tag nennt nur die Reihe (mysql:8.0) → die genauere Version des Images derselben Reihe gewinnt', () => {
+    expect(laufendeVersion('mysql:8.0', undefined, [undefined, '8.0.44-1.el9'])).toBe('8.0.44-1.el9');
+    expect(laufendeVersion('mysql:8.4', undefined, ['8.4.7'])).toBe('8.4.7');
+    // andere Reihe (Version eines Hilfsprogramms) überstimmt den Tag nicht
+    expect(laufendeVersion('mysql:8.0', undefined, ['8.1.2'])).toBe('8.0');
+    expect(laufendeVersion('mysql:8.0', undefined, ['8.01.2'])).toBe('8.0');
+    expect(laufendeVersion('postgres:17.12', undefined, ['17.12-1.pgdg12+1'])).toBe('17.12');
+  });
+  it('nginx Plus (r22 bis r27, r1) trifft das freie nginx nicht', () => {
+    const c = (v: string, mehr = {}) => ({ vulnerable: true, criteria: `cpe:2.3:a:f5:nginx:${v}:*:*:*:*:*:*:*`, ...mehr });
+    const konfig = [{ nodes: [{ cpeMatch: [c('*', { versionStartIncluding: '1.1.3', versionEndIncluding: '1.22.0' }), c('*', { versionStartIncluding: 'r22', versionEndIncluding: 'r27' }), c('1.23.1'), c('r1')] }] }];
+    expect(nvdLage(konfig, 'f5:nginx', '1.31.10').betroffen).toBe(false);
+    expect(nvdLage(konfig, 'f5:nginx', '1.22.0').betroffen).toBe(true);
+    expect(nvdLage(konfig, 'f5:nginx', '1.23.1').betroffen).toBe(true);
+  });
+  it('nicht mehr gepflegter Zweig zwischen zwei betroffenen Zweigen gilt als betroffen (Realfall MariaDB 11.3.2)', () => {
+    const c = (von: string, bis: string) => ({ vulnerable: true, criteria: 'cpe:2.3:a:mariadb:mariadb:*:*:*:*:*:*:*:*', versionStartIncluding: von, versionEndExcluding: bis });
+    const k = (...m: Array<ReturnType<typeof c>>) => [{ nodes: [{ cpeMatch: m }] }];
+    const alle = k(c('10.6.1', '10.6.28'), c('10.11.1', '10.11.19'), c('11.4.1', '11.4.13'), c('11.8.1', '11.8.9'));
+    expect(nvdLage(alle, 'mariadb:mariadb', '11.3.2')).toEqual({ betroffen: true, behoben: '11.4.13' });
+    // Zweig genannt und Stand schon behoben
+    expect(nvdLage(alle, 'mariadb:mariadb', '10.11.19').betroffen).toBe(false);
+    expect(nvdLage(alle, 'mariadb:mariadb', '11.4.13').betroffen).toBe(false);
+    // erst ab 11.4 eingeführt bzw. nur ältere Zweige betroffen
+    expect(nvdLage(k(c('11.4.1', '11.4.10'), c('11.8.1', '11.8.6')), 'mariadb:mariadb', '11.3.2').betroffen).toBe(false);
+    expect(nvdLage(k(c('10.6.0', '10.6.6'), c('10.7.0', '10.7.2')), 'mariadb:mariadb', '11.3.2').betroffen).toBe(false);
+  });
+  it('zählt das Produkt Zweige nach der Hauptversion (PostgreSQL), ist eine behobene Unterversion nicht betroffen', () => {
+    const c = (von: string, bis: string) => ({ vulnerable: true, criteria: 'cpe:2.3:a:postgresql:postgresql:*:*:*:*:*:*:*:*', versionStartIncluding: von, versionEndExcluding: bis });
+    const k = [{ nodes: [{ cpeMatch: [c('15.0', '15.16'), c('16.0', '16.12'), c('17.0', '17.8'), c('18.0', '18.2')] }] }];
+    expect(nvdLage(k, 'postgresql:postgresql', '17.12').betroffen).toBe(false);
+    expect(nvdLage(k, 'postgresql:postgresql', '16.3')).toEqual({ betroffen: true, behoben: '16.12' });
+  });
+  it('gepflegter Zweig: fehlt er nur in einer Meldung, ist er dort nicht betroffen (Realfall PostgreSQL 17.12, CVE-2026-14673)', async () => {
+    const cve = (id: string, published: string, ...b: Array<[string, string]>) => ({ cve: { id, published, configurations: [{ nodes: [{ cpeMatch: b.map(([von, bis]) => ({ vulnerable: true, criteria: 'cpe:2.3:a:x:x:*:*:*:*:*:*:*:*', versionStartIncluding: von, versionEndExcluding: bis })) }] }] } });
+    const ids = async (version: string, ...l: Array<ReturnType<typeof cve>>) => (await nvdCpe((async () => ({ ok: true, status: 200, json: async () => ({ totalResults: l.length, vulnerabilities: l }) })) as never, 'x:x', version)).map(a => a.id);
+    const ohne17 = cve('CVE-1', '2026-08-13T10:00:00.000', ['16.0', '16.15'], ['18.0', '18.5']);
+    expect(await ids('17.12', ohne17, cve('CVE-2', '2026-05-14T10:00:00.000', ['16.0', '16.14'], ['17.0', '17.10'], ['18.0', '18.4']))).toEqual([]);
+    // Zweig zuletzt vor Jahren genannt → ausgelaufen
+    expect(await ids('17.12', ohne17, cve('CVE-3', '2024-05-14T10:00:00.000', ['16.0', '16.3'], ['17.0', '17.10']))).toEqual(['CVE-1']);
+    expect(await ids('17.12', ohne17)).toEqual(['CVE-1']);
+    // MariaDB: 11.4 und 11.8 sind eigene Zweige — eine Meldung nur zu 11.4 hält 11.3 nicht für gepflegt
+    const m1 = cve('CVE-4', '2026-08-13T10:00:00.000', ['10.11.1', '10.11.19'], ['11.4.1', '11.4.13'], ['11.8.1', '11.8.9']);
+    const m2 = cve('CVE-5', '2026-09-13T10:00:00.000', ['10.11.1', '10.11.20'], ['11.4.1', '11.4.14']);
+    expect(await ids('11.3.2', m1, m2)).toEqual(['CVE-4', 'CVE-5']);
   });
 });

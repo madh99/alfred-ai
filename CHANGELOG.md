@@ -5,6 +5,12 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — CVE-Überwachung: ausgelaufene Versionszweige und genauere Versionen (v2042)
+
+- **Ausgelaufene Zweige gelten nicht mehr als sicher:** Hersteller nennen in ihren Meldungen nur gepflegte Zweige. Realfall MariaDB 11.3.2: Die Meldungen nennen 10.11 und 11.4, der Zweig 11.3 fehlt; seit v2041 waren deshalb 21 Lücken ausgeblendet, vier davon kritisch. Liegt die laufende Version zwischen zwei betroffenen Zweigen, gilt sie jetzt als betroffen, mit der behobenen Version des nächsten gepflegten Zweigs. Wird der eigene Zweig noch gepflegt und nur in einer Meldung nicht genannt, zählt diese Meldung nicht.
+- **Genaue Version statt Reihe:** Nennt der Tag nur die Reihe (`mysql:8.0`), wird die genaue Version aus dem Image verwendet. Bisher zählten alle Lücken seit 8.0.0.
+- **nginx Plus:** Lücken der Kaufausgabe mit eigener Zählung (r22 bis r27) werden dem freien nginx nicht mehr zugerechnet.
+
 ### Fixed — CVE-Überwachung: NVD-Lücken passend zur laufenden Version (v2041)
 
 - **Echte Lücken wurden übersehen:** Die Suche der US-Schwachstellendatenbank NVD mit Versionsangabe liefert nur einen Teil. Realfall MongoDB 7.0.11: 32 von 118 zutreffenden Lücken, es fehlte unter anderem CVE-2025-14847. Jetzt wird die ganze Produktliste geholt und selbst ausgewertet. Eine unvollständige Liste gilt als Fehler der Quelle.

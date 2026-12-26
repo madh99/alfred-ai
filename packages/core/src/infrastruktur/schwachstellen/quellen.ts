@@ -48,24 +48,31 @@ export async function githubAdvisories(abruf: Abruf, repo: string, version: stri
 
 export interface NvdKonfiguration { nodes?: Array<{ cpeMatch?: Array<{ vulnerable?: boolean; criteria: string; versionStartIncluding?: string; versionStartExcluding?: string; versionEndIncluding?: string; versionEndExcluding?: string }> }> }
 
+/** Angaben einer NVD-Konfiguration zu genau diesem Produkt (vendor:product) */
+function eigeneAngaben(konfig: NvdKonfiguration[] | undefined, cpe: string) {
+  const [hersteller, produkt] = cpe.toLowerCase().split(':');
+  return (konfig ?? []).flatMap(k => k.nodes ?? []).flatMap(n => n.cpeMatch ?? []).flatMap(m => {
+    // Trennzeichen „:“ kann im Feld maskiert vorkommen („\\:“)
+    const f = m.criteria.toLowerCase().split(/(?<!\\):/);
+    return f[3] === hersteller && f[4] === produkt ? [{ m, v: (f[5] ?? '*').replace(/\\/g, ''), update: f[6] ?? '*' }] : [];
+  });
+}
+
 /**
  * v2041 — die NVD-Suche mit Version ist unbrauchbar (Realfall 26.12.): Sie lieferte CVE-2016-3065 (nur PostgreSQL 9.5) für 17.12 und
  * ließ bei MongoDB 7.0.11 86 von 118 zutreffenden Lücken aus. Deshalb wird die ganze Produktliste geholt und hier ausgewertet. Maßgeblich sind die mitgelieferten Angaben: genannte Version oder Bereich des Produkts. Version „-“ (nicht anwendbar) und
  * das Produkt nur als Umgebung (vulnerable: false) treffen nicht zu. Fehlen Angaben zum Produkt ganz, bleibt der Treffer stehen.
  * behoben: Ende des zutreffenden Bereichs.
  */
-export function nvdLage(konfig: NvdKonfiguration[] | undefined, cpe: string, version: string): { betroffen: boolean; behoben?: string } {
-  const [hersteller, produkt] = cpe.toLowerCase().split(':');
-  const eigene = (konfig ?? []).flatMap(k => k.nodes ?? []).flatMap(n => n.cpeMatch ?? []).flatMap(m => {
-    // Trennzeichen „:“ kann im Feld maskiert vorkommen („\\:“)
-    const f = m.criteria.toLowerCase().split(/(?<!\\):/);
-    return f[3] === hersteller && f[4] === produkt ? [{ m, v: (f[5] ?? '*').replace(/\\/g, ''), update: f[6] ?? '*' }] : [];
-  });
+export function nvdLage(konfig: NvdKonfiguration[] | undefined, cpe: string, version: string, zweige: { gepflegt?: boolean; stellen?: 1 | 2 } = {}): { betroffen: boolean; behoben?: string } {
+  const eigene = eigeneAngaben(konfig, cpe);
   if (!eigene.length || !versionTeile(version)) return { betroffen: true };
   const vorabHier = /(?:^|[^a-z])(?:rc|alpha|beta|dev|pre|milestone)/i.test(version);
   let betroffen = false; const fixe: string[] = [];
   for (const { m, v, update } of eigene) {
     if (m.vulnerable === false || v === '-') continue;
+    // v2042 — eigene Zählung einer Kaufausgabe (nginx Plus r22 bis r27) ist mit 1.31.10 nicht vergleichbar und gilt hier nicht
+    if (!/^r\d/i.test(version) && [v, m.versionStartIncluding, m.versionStartExcluding, m.versionEndIncluding, m.versionEndExcluding].some(x => /^r\d/i.test(x ?? ''))) continue;
     if (v !== '*') {
       if (/^(rc|alpha|beta|dev|pre|milestone)/.test(update) && !vorabHier) continue;
       const d = vergleiche(version, v);
@@ -77,19 +84,61 @@ export function nvdLage(konfig: NvdKonfiguration[] | undefined, cpe: string, ver
     betroffen = true;
     if (m.versionEndExcluding) fixe.push(m.versionEndExcluding);
   }
+  if (!betroffen && !zweige.gepflegt) {
+    const ziel = ausgelassenerZweig(bereicheVon(eigene), version, zweige.stellen);
+    if (ziel) return { betroffen: true, behoben: ziel };
+  }
   const behoben = fixe.sort((a, b) => vergleiche(a, b) ?? 0).pop();
   return { betroffen, ...(betroffen && behoben ? { behoben } : {}) };
 }
+
+/**
+ * v2042 — Realfall 26.12. MariaDB 11.3.2: Hersteller melden nur gepflegte Zweige (… 10.11, 11.4, 11.8). Ein ausgelaufener Zweig
+ * dazwischen fehlt in den Bereichen, ist aber betroffen und bekommt keine Korrektur mehr. Liegt die Version zwischen einem betroffenen
+ * älteren und einem betroffenen neueren Zweig und ist ihr eigener Zweig nicht genannt, gilt sie als betroffen; Ergebnis ist die
+ * behobene Version des nächsten neueren Zweigs. Nennt der Hersteller den Zweig zeitnah oder später noch (gepflegt), gilt die Regel
+ * nicht: dann ist er in dieser Meldung bewusst nicht betroffen (Realfall PostgreSQL 17.12, CVE-2026-14673).
+ */
+function ausgelassenerZweig(bereiche: Bereich[], version: string, stellen: 1 | 2 = zweigStellen([bereiche], version)): string | undefined {
+  const b = geschlossen(bereiche); const genannt = nenntZweig(bereiche, version, stellen);
+  if (b.length < 2 || genannt) return undefined;
+  if (!b.some(x => (vergleiche(version, x.bis) ?? -1) >= 0)) return undefined;
+  return b.filter(x => (vergleiche(version, x.von) ?? 1) < 0).sort((x, y) => vergleiche(x.von, y.von) ?? 0)[0]?.bis;
+}
+
+interface Bereich { versionStartIncluding?: string; versionEndExcluding?: string }
+
+const bereicheVon = (angaben: ReturnType<typeof eigeneAngaben>): Bereich[] => angaben.filter(e => e.m.vulnerable !== false && e.v === '*').map(e => e.m);
+const geschlossen = (bereiche: Bereich[]) => bereiche.flatMap(m => m.versionStartIncluding && m.versionEndExcluding ? [{ von: m.versionStartIncluding, bis: m.versionEndExcluding }] : []);
+const zweigVon = (v: string, stellen: number) => v.replace(/^v/i, '').split(/[.\-+]/).slice(0, stellen).join('.');
+
+/**
+ * Zählweise der Zweige beim Produkt: zweistellig, sobald eine Meldung zur Hauptversion der laufenden Version zwei Zweige nennt
+ * (MariaDB 11.4 und 11.8), sonst ist die Hauptversion der Zweig (PostgreSQL 17). Maßgeblich ist die ganze Produktliste.
+ */
+function zweigStellen(meldungen: Bereich[][], version: string): 1 | 2 {
+  const haupt = zweigVon(version, 1);
+  return meldungen.some(m => new Set(geschlossen(m).filter(x => zweigVon(x.von, 1) === haupt).map(x => zweigVon(x.von, 2))).size > 1) ? 2 : 1;
+}
+const nenntZweig = (bereiche: Bereich[], version: string, stellen: number) => geschlossen(bereiche).some(x => [x.von, x.bis].some(g => zweigVon(g, stellen) === zweigVon(version, stellen)));
+
+/** So lange nach der letzten Nennung gilt ein Zweig noch als gepflegt */
+const ZWEIG_FRIST_MS = 180 * 86_400_000;
 
 /** NVD über die CPE (vendor:product) und die laufende Version */
 export async function nvdCpe(abruf: Abruf, cpe: string, version: string, apiKey?: string): Promise<Advisory[]> {
   const r = await abruf(`https://services.nvd.nist.gov/rest/json/cves/2.0?virtualMatchString=${encodeURIComponent(`cpe:2.3:a:${cpe}`)}&resultsPerPage=2000`, { headers: apiKey ? { apiKey } : {} });
   if (!r.ok) throw new Error(`NVD ${cpe}: HTTP ${r.status}`);
-  const j = await r.json() as { totalResults?: number; vulnerabilities?: Array<{ cve: { id: string; configurations?: NvdKonfiguration[]; descriptions?: Array<{ lang: string; value: string }>; metrics?: Record<string, Array<{ cvssData: { baseScore: number; vectorString: string } }>> } }> };
+  const j = await r.json() as { totalResults?: number; vulnerabilities?: Array<{ cve: { id: string; published?: string; configurations?: NvdKonfiguration[]; descriptions?: Array<{ lang: string; value: string }>; metrics?: Record<string, Array<{ cvssData: { baseScore: number; vectorString: string } }>> } }> };
   // nie eine abgeschnittene Liste als vollständig werten (größtes Produkt am 26.12.: 431 Einträge)
   if ((j.totalResults ?? 0) > (j.vulnerabilities ?? []).length) throw new Error(`NVD ${cpe}: Liste unvollständig (${(j.vulnerabilities ?? []).length} von ${j.totalResults})`);
+  const zeit = (p: string | undefined) => Date.parse(p ? (/[zZ]|[+-]\d\d:\d\d$/.test(p) ? p : `${p}Z`) : '');
+  const meldungen = (j.vulnerabilities ?? []).map(({ cve }) => ({ zeit: zeit(cve.published), bereiche: bereicheVon(eigeneAngaben(cve.configurations, cpe)) }));
+  const stellen = zweigStellen(meldungen.map(m => m.bereiche), version);
+  const zuletzt = Math.max(...meldungen.filter(m => Number.isFinite(m.zeit) && nenntZweig(m.bereiche, version, stellen)).map(m => m.zeit), -Infinity);
   return (j.vulnerabilities ?? []).flatMap(({ cve }) => {
-    const lage = nvdLage(cve.configurations, cpe, version);
+    const t = zeit(cve.published);
+    const lage = nvdLage(cve.configurations, cpe, version, { stellen, gepflegt: Number.isFinite(t) && zuletzt >= t - ZWEIG_FRIST_MS });
     if (!lage.betroffen) return [];
     const m = cve.metrics ?? {};
     const s = (m.cvssMetricV31 ?? m.cvssMetricV30 ?? m.cvssMetricV40 ?? [])[0]?.cvssData;
