@@ -30,6 +30,7 @@ describe('v2048 Regeln', () => {
     expect(istSichtbar('Datenmodell und Speicherstand erweitern')).toBe(false);
     expect(istSichtbar('Archiv mit neuem Icon für TestFlight bauen')).toBe(false);
     expect(letzteArbeitsetappe(['A', 'B', 'Archiv für TestFlight'])).toBe(2);
+    expect(letzteArbeitsetappe(['A', 'Abgenommenen iOS-Stand mit der nächsten freien Buildnummer lokal exportieren und übergeben'])).toBe(1); // v2050 Realfall
   });
   it('Bildpfade nur im Projekt', () => {
     const z = bildZeilen('BILD vorher: docs/bilder/a.png\n**BILD nachher: `/x/spiel/docs/bilder/b.jpg`**\nBILD nachher: ../../.ssh/k.png\nBILD nachher: /etc/x.png', '/x/spiel');
@@ -110,6 +111,15 @@ describe('v2048 Ablauf', () => {
     await a.ende(s, 'KRITERIUM 1: offen — 50 fps');
     expect(s.plan).toHaveLength(2); expect(s.status).not.toBe('laeuft');
     expect(a.meldungen.at(-1)).toContain('❌ Läuft mit 60 fps — 50 fps'); expect(a.meldungen.at(-1)).toContain('✅ Speichert alles');
+  });
+  it('v2050 offene Kriterien verwerfen ein schon gemeldetes Archiv', async () => {
+    const a = aufbau({ plan: ['Spiel bauen und verpacken'], ziel: 'Spiel bis TestFlight' }); const s = await a.start({ kriterien: ['Läuft mit 60 fps'], autopilot: { upload: true } }); await a.ja(s);
+    await a.ende(s, 'KRITERIUM 1: offen — 40 fps\nTESTFLIGHT: Builds/alt.xcarchive');
+    expect(a.aufrufe.some(x => x.aktion === 'testflight_hochladen')).toBe(false); expect(s.testflight?.archiv).toBeUndefined();
+    await a.ende(s, 'KRITERIUM 1: erfüllt — 60 fps');
+    expect(a.aufrufe.some(x => x.aktion === 'testflight_hochladen')).toBe(false); expect(a.auftraege().at(-1)).toContain('iOS-Archiv mit neuer Buildnummer');
+    await a.ende(s, 'TESTFLIGHT: Builds/neu.xcarchive');
+    expect(a.aufrufe.filter(x => x.aktion === 'testflight_hochladen').map(x => x.params.archiv)).toEqual(['Builds/neu.xcarchive']);
   });
   it('Bilder fehlen: einmal nachfordern, dann zeigen und abnehmen', async () => {
     const a = aufbau({ plan: ['Grafik der Stadt', 'Tests ergänzen'], urteile: [{ ok: true, maengel: [] }] }); const s = await a.start(); await a.ja(s);

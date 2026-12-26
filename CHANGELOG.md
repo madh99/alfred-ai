@@ -5,6 +5,12 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Nacharbeit landet immer im hochgeladenen Build (v2050)
+
+- **Altes Archiv verworfen:** Arbeitet ein Lauf wegen offener Kriterien nach, baut er danach ein neues Archiv. Bisher wäre ein schon gemeldetes Archiv ohne die Nacharbeit zu TestFlight gegangen.
+- **Festplattenanzeige:** Dasselbe Laufwerk erscheint nicht mehr doppelt, wenn während der Messung darauf geschrieben wird.
+- **Auslieferung besser erkannt:** Auch Etappen wie „iOS-Stand mit nächster Buildnummer exportieren“ zählen als Auslieferung. Die Kriterien werden damit in der letzten Arbeitsetappe geprüft, also vor dem Archiv.
+
 ### Fixed — Apple fragt nicht mehr nach der Verschlüsselung (v2049)
 
 - **Angabe schon vor dem Upload:** War die letzte Antwort zu einer App „nein“, trägt das Gerät sie vor dem Signieren ins Archiv ein. Apple stellt die Frage dann gar nicht erst. Realfall eRolla Build 12 (26.12.): Bisher kam die Antwort erst nach dem Upload, mit bis zu 10 Minuten Verzögerung, und die Frage stand inzwischen in App Store Connect. Eine Angabe aus dem Projekt selbst bleibt unverändert. Die erste Antwort zu einer neuen App gibt weiterhin der Owner (Satellit ab v2049).

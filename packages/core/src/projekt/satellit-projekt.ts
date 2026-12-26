@@ -924,6 +924,7 @@ export class SatellitProjekte {
     const offen = s.autopilot && !s.kriterienNacharbeit && s.nr >= letzteArbeitsetappe(s.plan) ? (s.kriterien ?? []).filter((_, i) => s.kriterienStand?.[i + 1]?.stand === 'offen') : [];
     if (offen.length) {
       s.kriterienNacharbeit = true;
+      this.archivVerwerfen(s); // v2050 — ein schon gemeldetes Archiv enthält die Nacharbeit nicht
       s.plan = [...s.plan.slice(0, s.nr), `Noch offene Kriterien erfüllen: ${offen.join(' | ')}`, ...s.plan.slice(s.nr)];
       this.d.logger.info({ id: s.id, offen: offen.length }, 'v2048 Nacharbeit für offene Kriterien');
       await this.d.melde(s, `🎯 Noch nicht erfüllt, ich arbeite daran weiter:\n${offen.map(k => `• ${k}`).join('\n')}`).catch(() => undefined);

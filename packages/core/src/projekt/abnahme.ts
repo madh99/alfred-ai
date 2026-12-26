@@ -80,7 +80,7 @@ export function kriterienStand(bericht: string, anzahl: number): Record<number, 
   return aus;
 }
 
-const istAuslieferung = (etappe: string) => /test\s?flight|xcarchive|\barchiv/i.test(etappe);
+const istAuslieferung = (etappe: string) => /test\s?flight|xcarchive|\barchiv|buildnummer|build-nummer|\bipa\b|\bapp store\b/i.test(etappe); // v2050 — auch „iOS-Stand mit nächster Buildnummer exportieren“
 /** 1-basierte Nummer der letzten Etappe, in der noch am Ergebnis gearbeitet wird (Archiv und Upload zählen nicht). */
 export function letzteArbeitsetappe(plan: string[]): number {
   for (let i = plan.length; i > 0; i--) if (!istAuslieferung(plan[i - 1]!)) return i;

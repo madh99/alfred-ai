@@ -8,7 +8,7 @@
  * von getHealth (alfred.ts) für den synthetischen Node-Eintrag.
  */
 import os from 'node:os';
-import { statfs } from 'node:fs/promises';
+import { stat, statfs } from 'node:fs/promises';
 
 export interface DiskMetric {
   path: string;
@@ -49,8 +49,10 @@ export async function collectNodeMetrics(diskPaths: string[]): Promise<NodeMetri
       // Durchlaufs = mit sehr hoher Wahrscheinlichkeit dasselbe Filesystem
       // (z.B. '/' und './data' auf derselben Partition).
       const fsKey = `${total}:${Number(s.bfree)}:${Number(s.type)}`;
-      if (seenFs.has(fsKey)) continue;
-      seenFs.add(fsKey);
+      // v2050 — der Freiraum ändert sich zwischen zwei Abfragen, sobald jemand schreibt; die Gerätekennung bleibt gleich
+      const geraet = await stat(p).then(x => `dev:${x.dev}`, () => fsKey);
+      if (seenFs.has(fsKey) || seenFs.has(geraet)) continue;
+      seenFs.add(fsKey).add(geraet);
       disks.push({
         path: p,
         totalGb: round1(total / 1024 ** 3),
