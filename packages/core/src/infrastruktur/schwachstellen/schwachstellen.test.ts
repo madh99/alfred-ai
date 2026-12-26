@@ -205,7 +205,7 @@ describe('Lauf über die Infrastruktur', () => {
     const { abruf } = abrufMit({
       'repos/dani-garcia/vaultwarden/security-advisories': [{ ghsa_id: 'GHSA-569v', cve_id: 'CVE-2026-43912', severity: 'high', cvss_severities: { cvss_v3: { score: 8.7 } }, vulnerabilities: [{ vulnerable_version_range: '<=1.35.4', patched_versions: '1.35.5' }] }],
       'services.nvd.nist.gov': { vulnerabilities: [{ cve: { id: 'CVE-2026-43912', metrics: { cvssMetricV31: [{ cvssData: { baseScore: 8.7, vectorString: 'V' } }] } } }] },
-      'api.osv.dev': { vulns: [{ id: 'USN-1', aliases: ['CVE-2026-9'], database_specific: { severity: 'HIGH' } }] },
+      'api.osv.dev': { vulns: [{ id: 'DEBIAN-CVE-2026-9', upstream: ['CVE-2026-9'], severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H' }], affected: [{ package: { ecosystem: 'Debian:13', name: 'openssl' }, ranges: [{ events: [{ fixed: '3.5.1-1+deb13u1' }] }] }] }] },
       'api.first.org': { data: [{ cve: 'CVE-2026-9', epss: '0.5', percentile: '0.98' }] },
       'cisa.gov': { vulnerabilities: [] },
     });

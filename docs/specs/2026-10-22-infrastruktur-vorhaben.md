@@ -108,7 +108,7 @@ Alfred
 **E4-V Vorlagen-Fabrik (Proxmox):**
 - *Linux-Cloud-Images:* offizielle Images (Debian 12/13, Ubuntu 24.04 LTS, Rocky/Alma 9, ggf. Alpine/Fedora) laden, Prüfsumme gegen Herausgeber-Signatur prüfen, Disk importieren, Cloud-Init-Laufwerk, qemu-guest-agent, serielle Konsole, als Vorlage markieren, Name mit Version und Datum, CMDB-Eintrag.
 - *Grundhärtung je Vorlage:* SSH nur Schlüssel, unattended-upgrades/dnf-automatic nach Owner-Wahl, Zeit/Locale, Docker-Variante optional.
-- *Aktualisierung:* Vorlagen monatlich neu bauen (Job-Register), alte behalten bis keine VM mehr darauf verweist.
+- *Aktualisierung:* Vorlagen monatlich neu bauen (Job-Register), alte behalten bis keine VM mehr darauf verweist. **Umgesetzt v2046 (26.12.2026)** als Standard-Vorlage (b) `vorlage_neu_bauen` für Linux und Windows, ausgelöst nach dem täglichen CVE-Lauf: ab 28 Tagen, bei kritischen Lücken sofort (Windows frühestens nach 7 Tagen, nachts). Ablauf: laden → bauen (Windows mit allen Updates) → `probe_vorlage` (VM ohne Netz) → `vorlagen_aufraeumen` (letzte Vorgängerin und Vorlagen mit verknüpften Klonen bleiben). Herkunft, Probe und Ersatz stehen in der Beschreibung der Vorlage (`PROBE`, `ERSETZT`). Offen: Live-Beweis, LXC-Vorlagen, Windows 11 Pro (kein automatischer Bezug), CMDB-Pflege entfernter Vorlagen.
 - *LXC:* Appliance-Vorlagen über pveam aktualisieren/laden.
 - *Auswahl:* E1/E2 wählen die Distribution je Aufgabe (Begründung im Architektur-Dokument, z. B. Debian für Server-Dienste, Ubuntu wo Hersteller es verlangen, Rocky für RHEL-Abhängigkeiten).
 

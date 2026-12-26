@@ -5,6 +5,8 @@
  * bei OSV/NVD fehlende GHSA-69q9-v8p6-xvx3 (8.1). Deshalb alle drei je Anwendung, zusammengeführt über CVE- bzw. GHSA-Kennung.
  */
 import { betroffen, vergleiche, versionTeile } from './versionen.js';
+import { cvss3Wert } from './cvss.js';
+import { vergleicheDeb } from './debian-version.js';
 
 export type Abruf = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
@@ -197,8 +199,70 @@ export async function osv(abruf: Abruf, oekosystem: string, paket: string, versi
     // v2043 — mehrere Zweige: die nächsthöhere behobene Version (Realfall ws 8.21.0 → „5.2.8“); Debian/Ubuntu-Versionen sind so nicht vergleichbar
     const fix = /^(Debian|Ubuntu)/.test(oekosystem) ? fixe[0] : fixe.filter(f => (vergleiche(f, version) ?? 1) > 0).sort((a, b) => vergleiche(a, b) ?? 0)[0];
     const vektor = x.severity?.find(s => s.type === 'CVSS_V3')?.score ?? x.severity?.find(s => s.type === 'CVSS_V4')?.score;
-    return { id: cve ?? x.id, aliase: [...new Set([x.id, ...(x.aliases ?? [])])], titel: (x.summary ?? x.details ?? '').slice(0, 300), ...(vektor ? { vektor } : {}),
-      schwere: schwereAusText(x.database_specific?.severity), ...(fix ? { behoben: fix } : {}), link: `https://osv.dev/vulnerability/${x.id}`, quellen: ['osv'] };
+    const cvss = cvss3Wert(vektor); const text = schwereAusText(x.database_specific?.severity);
+    return { id: cve ?? x.id, aliase: [...new Set([x.id, ...(x.aliases ?? [])])], titel: (x.summary ?? x.details ?? '').slice(0, 300), ...(cvss !== undefined ? { cvss } : {}), ...(vektor ? { vektor } : {}),
+      schwere: text === 'unbekannt' ? schwereAusScore(cvss) : text, ...(fix ? { behoben: fix } : {}), link: `https://osv.dev/vulnerability/${x.id}`, quellen: ['osv'] };
+  });
+}
+
+interface OsvLinux { id: string; aliases?: string[]; upstream?: string[]; summary?: string; details?: string; severity?: Array<{ type: string; score: string }>; affected?: Array<{ package?: { ecosystem?: string; name?: string }; ranges?: Array<{ events?: Array<{ fixed?: string }> }> }> }
+
+/**
+ * v2046 — OSV für Debian/Ubuntu, nur über das QUELLPAKET (quellpakete.ts). Die Einträge heißen dort DEBIAN-CVE-…/UBUNTU-CVE-…, die
+ * CVE-Nummer steht in der Kennung statt in aliases — ohne sie griffen weder KEV noch EPSS. Geliefert wird nur, was in genau dieser
+ * Ausgabe behoben ist (bei `bis`: spätestens mit dieser Version); für alles andere gibt es am Host nichts einzuspielen.
+ */
+export async function osvLinux(abruf: Abruf, oekosystem: string, quellpaket: string, version: string, bis?: string): Promise<Advisory[]> {
+  const eintraege: OsvLinux[] = []; let token: string | undefined;
+  for (let seite = 0; seite < 30; seite++) {
+    const r = await abruf('https://api.osv.dev/v1/query', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ package: { ecosystem: oekosystem, name: quellpaket }, version, ...(token ? { page_token: token } : {}) }) });
+    if (!r.ok) throw new Error(`OSV ${oekosystem}/${quellpaket}: HTTP ${r.status}`);
+    const j = await r.json() as { vulns?: OsvLinux[]; next_page_token?: string };
+    eintraege.push(...(j.vulns ?? [])); token = j.next_page_token; if (!token) break;
+  }
+  if (token) throw new Error(`OSV ${oekosystem}/${quellpaket}: Antwort unvollständig`);
+  const aus: Advisory[] = [];
+  for (const x of eintraege) {
+    const fixe = (x.affected ?? []).filter(a => !a.package || (a.package.ecosystem === oekosystem && a.package.name === quellpaket)).flatMap(a => a.ranges ?? []).flatMap(g => g.events ?? [])
+      .flatMap(e => (e.fixed && vergleicheDeb(e.fixed, version) > 0 ? [e.fixed] : [])).sort(vergleicheDeb);
+    const fix = fixe[0]; if (!fix || (bis && vergleicheDeb(fix, bis) > 0)) continue;
+    const cves = [...new Set([x.id, ...(x.aliases ?? []), ...(x.upstream ?? [])].flatMap(i => /CVE-\d{4}-\d+$/.exec(i)?.[0] ?? []))];
+    const vektor = x.severity?.find(s => s.type === 'CVSS_V3')?.score ?? x.severity?.find(s => s.type === 'CVSS_V4')?.score; const cvss = cvss3Wert(vektor);
+    aus.push({ id: /CVE-\d{4}-\d+$/.exec(x.id)?.[0] ?? (cves.length === 1 ? cves[0]! : x.id), aliase: [...new Set([x.id, ...cves])], titel: (x.summary ?? x.details ?? '').slice(0, 300), ...(cvss !== undefined ? { cvss } : {}), ...(vektor ? { vektor } : {}),
+      schwere: cvss !== undefined ? schwereAusScore(cvss) : schwereAusText(x.severity?.find(s => s.type === 'Ubuntu')?.score), behoben: fix, link: `https://osv.dev/vulnerability/${x.id}`, quellen: ['osv'] });
+  }
+  // Sammelmeldungen (DSA, DLA, USN) nur, wo sie eine CVE nennen, die nicht schon einzeln dasteht
+  const einzeln = new Set(aus.filter(a => a.id.startsWith('CVE-')).map(a => a.id));
+  return zusammenfuehren([aus.filter(a => a.id.startsWith('CVE-')), aus.filter(a => !a.id.startsWith('CVE-') && !(a.aliase.length > 1 && a.aliase.slice(1).every(c => einzeln.has(c))))]);
+}
+
+const HINTER_ALLEM = '999999';
+/**
+ * v2046 — Kernel über die reinen Kennungen (Sammelabfrage): die Volltexte sind hunderte MB groß (jede Lücke mit allen Kernel-Varianten,
+ * gemessen 26.12.: 50 MB je Seite), die Kennungen unter 1 MB. Was die installierte Version hat und die neue nicht mehr, behebt das
+ * Update; ohne `bis` zählt alles, wofür es überhaupt einen Fix gibt. CVSS fehlt hier — die Stufe kommt aus KEV und EPSS.
+ */
+export async function osvKernel(abruf: Abruf, oekosystem: string, version: string, bis: string | undefined, speicher: Map<string, Promise<Set<string>>>): Promise<Advisory[]> {
+  const ids = (v: string): Promise<Set<string>> => {
+    const key = `${oekosystem}|${v}`;
+    if (!speicher.has(key)) speicher.set(key, (async () => {
+      const aus = new Set<string>(); let token: string | undefined;
+      for (let seite = 0; seite < 60; seite++) {
+        const r = await abruf('https://api.osv.dev/v1/querybatch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ queries: [{ package: { ecosystem: oekosystem, name: 'linux' }, version: v, ...(token ? { page_token: token } : {}) }] }) });
+        if (!r.ok) throw new Error(`OSV ${oekosystem}/linux: HTTP ${r.status}`);
+        const l = (await r.json() as { results?: Array<{ vulns?: Array<{ id: string }>; next_page_token?: string } | null> }).results;
+        if (!Array.isArray(l) || l.length !== 1) throw new Error(`OSV ${oekosystem}/linux: Antwort unvollständig`);
+        for (const x of l[0]?.vulns ?? []) aus.add(x.id);
+        token = l[0]?.next_page_token; if (!token) return aus;
+      }
+      throw new Error(`OSV ${oekosystem}/linux: Antwort unvollständig`);
+    })());
+    return speicher.get(key)!;
+  };
+  const alt = await ids(version); const neu = await ids(bis ?? HINTER_ALLEM);
+  return [...alt].filter(i => !neu.has(i)).flatMap(i => {
+    const cve = /CVE-\d{4}-\d+$/.exec(i)?.[0]; if (!cve) return []; // USN/DSA nennen dieselben CVE noch einmal
+    return [{ id: cve, aliase: [i, cve], titel: 'Linux-Kernel', schwere: 'unbekannt' as Schwere, behoben: bis ?? 'neuerer Kernel', link: `https://osv.dev/vulnerability/${i}`, quellen: ['osv'] }];
   });
 }
 

@@ -5,6 +5,20 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — VM-Vorlagen erneuern sich selbst (v2046)
+
+- **Standard-Vorlage „VM-Vorlage neu bauen“:** Nach einmaliger Freigabe erneuert Alfred seine Linux- und Windows-Vorlagen monatlich, bei kritischen oder aktiv ausgenutzten Lücken sofort (Windows in der folgenden Nacht). Immer eine nach der anderen; laufende VMs und fremde Vorlagen bleiben unberührt.
+- **Windows mit allen Updates:** Der Bau spielt die Windows-Updates samt Neustarts ein, bevor die Vorlage entsteht. Das neueste ISO von Microsoft ist oft selbst Monate alt. Bleibt ein Sicherheitsupdate offen, entsteht keine Vorlage.
+- **Probe vor dem Umschalten:** Aus der neuen Vorlage startet eine VM ohne Netz. Erst wenn sie sauber hochfährt, verwenden neue VMs die neue Vorlage, auch wenn ein Plan noch die alte VMID nennt. Die letzte alte Vorlage bleibt als Rückfall, ältere samt nicht mehr gebrauchter Images werden gelöscht.
+- **Eigene Zeilen in der Schwachstellen-Überwachung:** Jede Vorlage steht mit Stand und Lücken in der Liste. Rocky, Alma und Fedora veröffentlichen keine Paketliste zum Image; das steht als Grund dabei.
+- **Vorhandene Images:** Ein schon geladenes Image wird übernommen, und der Rückweg eines Changes löscht es nicht.
+
+### Fixed — Lücken in Debian- und Ubuntu-Paketen zu harmlos eingestuft (v2046)
+
+- **Quellpaket statt Paketname:** Die Datenbank OSV führt Debian- und Ubuntu-Lücken nur unter dem Quellpaket. `libssl3t64` ergab deshalb keinen Treffer, `openssl` in derselben Version 52.
+- **Schweregrad berechnet:** Die Quelle nennt oft nur den CVSS-Vektor. Alfred berechnet daraus jetzt die Punktzahl; bisher galt so eine Lücke als „niedrig“.
+- **Ubuntu-Kennungen:** Einträge mit eigener Ubuntu-Kennung werden der CVE zugeordnet und damit auch gegen die Liste ausgenutzter Lücken geprüft.
+
 ### Security — Bibliotheken aktualisiert (v2045)
 
 - **Direkt genutzte Pakete:** `@whiskeysockets/baileys` 6.7.22 (CVE-2026-48063), `mongodb` 7 (CVE-2026-126837), `mssql` 12, `nodemailer` 10, `sharp` 0.35, `puppeteer` 26, `ccxt`, `ws`. Version für `baileys` bleibt fest vorgegeben; Herkunft und Unterschiede jeder neuen Version wurden geprüft.

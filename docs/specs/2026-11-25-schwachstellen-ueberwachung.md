@@ -268,3 +268,11 @@ Die Prüfung geht nicht von einer festen Liste aus, sondern vom Bestand:
 - Beim Prüfen des v2042-Laufs gefunden (MySQL 635 → 0): NVD-Kennungen wechseln (`oracle:mysql_server`, `f5:nginx_open_source`, `element:synapse`). `cpe` darf mehrere Kennungen nennen. Alle übrigen Kennungen am 26.12. auf neueste Einträge geprüft.
 - `verstummterZweig`: Hinweis, wenn mindestens 3 neuere Meldungen nur noch neuere Zweige nennen.
 - Offen: Ein künftiger Kennungswechsel wird nicht selbst erkannt. MySQL-Meldungen nennen „bis einschließlich“, daher fehlt dort die behobene Version.
+
+### v2046 (26.12.2026) — Linux-Quellpakete und VM-Vorlagen
+
+- Drei Ursachen für zu harmlose Host-Bewertungen behoben: OSV kennt nur Quellpakete (`quellpakete.ts`, Paketlisten der Distribution, 7 Tage zwischengespeichert), Kennungen wie `UBUNTU-CVE-…` wurden nicht als CVE erkannt, und der CVSS-Wert fehlte, wenn die Quelle nur den Vektor nennt (`cvss.ts`).
+- Der Kernel wird über die Differenz der Kennungen geprüft (`osvKernel`): Die vollständige OSV-Abfrage liefert 50 MB je Seite.
+- VM-Vorlagen als Host „VM-Vorlagen“ (`vorlagen-pflege.ts`): Ubuntu und Debian über die Paketliste des Herausgebers, Windows über den Build. Rocky, Alma und Fedora sowie fremde Vorlagen stehen als „nicht geprüft“. Sie erzeugen keine Befunde und keine Meldung, sondern lösen die Erneuerung aus.
+- Gemessen am 26.12.: Ubuntu-Image 20261017 1 kritisch (CVE-2026-111497, ausgenutzt) und 6 hoch, Image 20261213 0 kritisch und 3 hoch.
+- Offen: Live-Lauf mit v2046.

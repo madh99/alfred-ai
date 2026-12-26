@@ -203,7 +203,10 @@ export function cachePflegeBefehl(befehl: string): boolean {
 /** Endgültiges Entfernen von Bestehendem — nur in einem eigenen Stilllegungs-Change (Owner 22.10.: Altes mindestens 7 Tage) */
 const LOESCH_MUSTER = /^(delete_vm|delete_backup(?!_job)|destroy|destroy_vm|delete_lxc|delete_container|remove_container|purge|wipe|format|delete_volume|remove_volume|prune|decommission)/;
 /** Ändernde Aktionen, für die es keinen Rückweg geben kann (Grund ist anzugeben) */
-const OHNE_RUECKWEG_MOEGLICH = new Set(['delete_snapshot', 'kopieren', 'datenbank_kopieren', 'geheim_uebernehmen', 'isolate_vm', 'image_hochladen', 'image_holen',
+const OHNE_RUECKWEG_MOEGLICH = new Set([
+  // v2046 — Vorlagenpflege: die Probe räumt ihre VM selbst weg; Aufräumen entfernt nur ersetzte eigene Vorlagen, die letzte Vorgängerin bleibt
+  'probe_vorlage', 'vorlagen_aufraeumen',
+  'delete_snapshot', 'kopieren', 'datenbank_kopieren', 'geheim_uebernehmen', 'isolate_vm', 'image_hochladen', 'image_holen',
   // I8c — Active Directory: Hochstufen, Beitritt, Papierkorb sind nicht sinnvoll zurückzunehmen (Herabstufen/Austritt = eigener Change); Sicherung und Beweis wirken nur additiv
   'wald_anlegen', 'dc_hinzufuegen', 'beitreten', 'grundstruktur', 'sicherung_einrichten', 'sicherung_jetzt', 'papierkorb_beweis',
   // I8d — windows_cluster: Platten einrichten und Features installieren wirken additiv (Entfernen = eigener Change), Validieren schreibt nur einen Bericht
@@ -231,6 +234,8 @@ const OHNE_RUECKWEG_MOEGLICH = new Set(['delete_snapshot', 'kopieren', 'datenban
   'sql_medien_laden', 'sql_installieren', 'hadr_aktivieren', 'pruefdaten_schreiben', 'sql_sicherung', 'wiederherstellung_testen']); // v1658 Registry: zusätzliches Image, kein laufender Dienst betroffen; // v1614 isolate_vm macht eine Rettungskopie nur sicherer
 /** Aktionen, die ihr Ergebnis selbst prüfen (Prüfsumme, Zeilenzahl, Größe, Datei) — eigene Prüfung optional */
 const SELBST_GEPRUEFT = new Set([
+  // v2046 — Probe liest ihren Vermerk zurück, Aufräumen meldet jede nicht entfernte Vorlage als Fehler
+  'probe_vorlage', 'vorlagen_aufraeumen',
   // v1865/v1866 — ISO hashgeprüft, CD-Laufwerk nachgelesen; PKI-Lab-Bausteine weisen ihr Ergebnis selbst nach (Marker LAB_…/EXPECTED_TLS_FAILURE)
   'iso_ablegen', 'attach_iso', 'detach_iso', 'remove_orphan_zone_networks', 'lab_namen_setzen', 'lab_ca_einrichten', 'lab_root_vertrauen', 'lab_sql_installieren', 'lab_zertifikat_ausstellen', 'lab_zertifikat_sperren', 'lab_crl_dienst', 'lab_zertifikat_binden', 'tls_negativtest',
   // v2003 — datei_ablegen liest Größe und SHA-256 am Ziel nach dem Umbenennen nach

@@ -4,7 +4,7 @@
  */
 import { osv, type Abruf, type Advisory } from './quellen.js';
 
-export interface EigenesPaket { oekosystem: 'npm' | 'Pub'; name: string; version: string }
+export interface EigenesPaket { /** npm, Pub oder (v2046) eine Linux-Ausgabe wie Debian:12 */ oekosystem: string; name: string; version: string }
 
 /** Installierte npm-Pakete, je Name und Version einmal; die eigenen Pakete von Alfred zählen nicht */
 export function leseNpmBestand(json: string): EigenesPaket[] {
@@ -32,20 +32,28 @@ export function leseAppBestand(json: string): EigenesPaket[] {
 const BLOCK = 500;
 
 /** OSV-Sammelabfrage; Einzelheiten nur für Pakete mit Treffern */
-export async function osvPakete(abruf: Abruf, pakete: EigenesPaket[]): Promise<{ treffer: Array<Advisory & { paket: string; installiert: string }>; abfragen: number }> {
-  const treffer: Array<Advisory & { paket: string; installiert: string }> = []; let abfragen = 0;
+/** v2046 — nur die Pakete, zu denen OSV überhaupt etwas kennt (Sammelabfrage) */
+export async function osvBetroffene(abruf: Abruf, pakete: EigenesPaket[]): Promise<{ betroffen: EigenesPaket[]; abfragen: number }> {
+  const betroffen: EigenesPaket[] = []; let abfragen = 0;
   for (let i = 0; i < pakete.length; i += BLOCK) {
     const teil = pakete.slice(i, i + BLOCK); abfragen++;
-    const r = await abruf('https://api.osv.dev/v1/querybatch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ queries: teil.map(p => ({ package: { ecosystem: p.oekosystem, name: p.name }, version: p.version })) }) });
-    if (!r.ok) throw new Error(`OSV-Sammelabfrage: HTTP ${r.status}`);
-    const l = (await r.json() as { results?: Array<{ vulns?: unknown[] } | null> }).results;
-    // jede Anfrage braucht ihre Antwort — sonst gälte ein Paket ohne Prüfung als sicher
-    if (!Array.isArray(l) || l.length !== teil.length) throw new Error(`OSV-Sammelabfrage: ${l?.length ?? 0} von ${teil.length} Antworten`);
-    for (const [j, p] of teil.entries()) {
-      if (!l[j]?.vulns?.length) continue;
-      abfragen++;
-      for (const a of await osv(abruf, p.oekosystem, p.name, p.version)) treffer.push({ ...a, paket: p.name, installiert: p.version });
-    }
+    betroffen.push(...await sammelabfrage(abruf, teil));
   }
-  return { treffer, abfragen };
+  return { betroffen, abfragen };
+}
+
+export async function osvPakete(abruf: Abruf, pakete: EigenesPaket[]): Promise<{ treffer: Array<Advisory & { paket: string; installiert: string }>; abfragen: number }> {
+  const treffer: Array<Advisory & { paket: string; installiert: string }> = [];
+  const b = await osvBetroffene(abruf, pakete);
+  for (const p of b.betroffen) for (const a of await osv(abruf, p.oekosystem, p.name, p.version)) treffer.push({ ...a, paket: p.name, installiert: p.version });
+  return { treffer, abfragen: b.abfragen + b.betroffen.length };
+}
+
+async function sammelabfrage(abruf: Abruf, teil: EigenesPaket[]): Promise<EigenesPaket[]> {
+  const r = await abruf('https://api.osv.dev/v1/querybatch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ queries: teil.map(p => ({ package: { ecosystem: p.oekosystem, name: p.name }, version: p.version })) }) });
+  if (!r.ok) throw new Error(`OSV-Sammelabfrage: HTTP ${r.status}`);
+  const l = (await r.json() as { results?: Array<{ vulns?: unknown[] } | null> }).results;
+  // jede Anfrage braucht ihre Antwort — sonst gälte ein Paket ohne Prüfung als sicher
+  if (!Array.isArray(l) || l.length !== teil.length) throw new Error(`OSV-Sammelabfrage: ${l?.length ?? 0} von ${teil.length} Antworten`);
+  return teil.filter((_, j) => !!l[j]?.vulns?.length);
 }

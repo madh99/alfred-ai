@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { evalLinks, serverSeiten, WIN11_SEITE, WIN_ISO_URL, VIRTIO_URL, CLOUDBASE_URL, VIRTIO_ARCHIV, buildAusUrl, neuesteVirtio, isoDateiname, ISO_DATEI, ISO_VOLUME, SPRACHE, istWinVariante, WIN_VARIANTEN, waehleAbbild, virtioOrdner, VIRTIO_TREIBER, autounattend, sysprepUnattend, setupSkript, CLOUDBASE_CONF, CLOUDBASE_UNATTEND_CONF, windowsBauKonfig, knotenJson, zufallsKennwort, windowsBenutzerDaten, WIN_EINRICHTUNG_NACHHOLEN, win11ProIso, lizenzHinweis, bewerteMedienpruefung, medienAusBeschreibung, varianteAusBeschreibung, medienPruefSkript, lizenzSkript, bewerteLizenz, MEDIEN_DATEI, MEDIEN_ABGEHOLT, MEDIEN_MARKE, SETUP_STATUS_DATEI, BOOT_TASTEN, type MedienErgebnis, type WimAbbild, type WinVariante } from './windows-fabrik.js';
 import { tlsFetch } from './social/tls-fetch.js'; // v1385 — Zertifikatsprüfung request-lokal statt prozessweit
 import { getrennteNetze, alleNetzeGetrennt, sicherungsJobPruefung, SICHERUNGSJOB_ID, type SicherungsJobVorhanden, vlanBridgePlan, sicherungsAusnahme, ALFRED_BRIDGE_KOMMENTAR, type NetzIface, DISTROS, istDistro, neuesterStand, imageAngabe, summenUrl, distroAusImage, pruefeDownload, vorlagenKonfig, cloudInitBenutzerDaten, snippetDatei, IMPORT_VOLUME, VM_NAME, type Distro, type ImageAngabe } from './proxmox-fabrik.js';
+import { vorlageAus, mitProbeMarken, nachfolgerin, ueberzaehlige, verknuepfteVorlagen, freieVorlagenVmid, probeVmName, probeWinErgebnis, PROBE_VM_TEXT, PROBE_VMID, PROBE_CLOUD_INIT, PROBE_WIN_BEFEHL, type VmVorlage } from './vorlagen-pflege.js';
 
 /** I5 — was die Vorlagen-Fabrik vom Server braucht (SSH auf den Knoten, Fernzugang, CMDB); verdrahtet in alfred.ts */
 export interface VmFabrikDeps {
@@ -52,6 +53,8 @@ interface VmEntry {
   netout?: number;
   /** v2021 — Zustand unter Proxmox-Hochverfügbarkeit (fehlt, wenn nicht verwaltet) */
   hastate?: string;
+  /** v2046 — 1 bei Vorlagen */
+  template?: number;
 }
 
 /**
@@ -117,13 +120,13 @@ const VM_LESE_AKTIONEN = new Set(['vm_status', 'list_snapshots', 'wait_ready', '
 const WATCHDOG_MODELL = 'i6300esb';
 const WATCHDOG_WERT = `model=${WATCHDOG_MODELL},action=reset`;
 
-const FABRIK_AKTIONEN = ['list_cloud_images', 'download_image', 'delete_image', 'create_template', 'provision_vm', 'delete_vm', 'delete_backup', 'list_backup_jobs', 'create_backup_job', 'delete_backup_job', 'restore_backup', 'isolate_vm', 'list_windows_images', 'download_iso', 'build_windows_template', 'windows_build_log', 'finish_windows_template', 'delete_iso', 'provision_windows_vm', 'create_vlan_bridge', 'delete_vlan_bridge', 'backup_job_exclude', 'set_vm_resources', 'set_vm_watchdog', 'provision_windows_offline', 'check_offline_isolation', 'attach_iso', 'detach_iso', 'check_windows_media', 'windows_lizenz', 'windows_aktivieren'] as const;
+const FABRIK_AKTIONEN = ['list_vorlagen', 'probe_vorlage', 'vorlagen_aufraeumen', 'list_cloud_images', 'download_image', 'delete_image', 'create_template', 'provision_vm', 'delete_vm', 'delete_backup', 'list_backup_jobs', 'create_backup_job', 'delete_backup_job', 'restore_backup', 'isolate_vm', 'list_windows_images', 'download_iso', 'build_windows_template', 'windows_build_log', 'finish_windows_template', 'delete_iso', 'provision_windows_vm', 'create_vlan_bridge', 'delete_vlan_bridge', 'backup_job_exclude', 'set_vm_resources', 'set_vm_watchdog', 'provision_windows_offline', 'check_offline_isolation', 'attach_iso', 'detach_iso', 'check_windows_media', 'windows_lizenz', 'windows_aktivieren'] as const;
 /** Owner 22.10. („die alten Sicherungen kann man löschen“): nur echte vzdump-Sicherungsdateien */
 const SICHERUNG_VOLUME = /^[a-zA-Z][\w-]{0,40}:backup\/vzdump-(qemu|lxc)-\d{1,9}-\d{4}_\d{2}_\d{2}-\d{2}_\d{2}_\d{2}\.(vma|tar)(\.(zst|gz|lzo))?$/;
 /** v1771 — PBS-Sicherung einer VM (Realfall 07.11. Change 6f8f54d1: Wiederherstellungstest von VM 100 aus pbs-pve2); nur zum Wiederherstellen */
 const PBS_VM_SICHERUNG = /^[a-zA-Z][\w-]{0,40}:backup\/vm\/\d{1,9}\/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 /** Spec I5: Anlegen und Entfernen laufen nur als Schritte freigegebener Changes (Freigabe, Rückweg, Protokoll) — nie direkt aus dem Chat */
-const NUR_IM_CHANGE = new Set<string>(['download_image', 'delete_image', 'create_template', 'provision_vm', 'delete_vm', 'delete_backup', 'create_backup_job', 'delete_backup_job', 'restore_backup', 'isolate_vm', 'download_iso', 'build_windows_template', 'finish_windows_template', 'delete_iso', 'provision_windows_vm', 'create_vlan_bridge', 'delete_vlan_bridge', 'backup_job_exclude', 'set_vm_resources', 'set_vm_watchdog', 'provision_windows_offline', 'attach_iso', 'detach_iso']);
+const NUR_IM_CHANGE = new Set<string>(['probe_vorlage', 'vorlagen_aufraeumen', 'download_image', 'delete_image', 'create_template', 'provision_vm', 'delete_vm', 'delete_backup', 'create_backup_job', 'delete_backup_job', 'restore_backup', 'isolate_vm', 'download_iso', 'build_windows_template', 'finish_windows_template', 'delete_iso', 'provision_windows_vm', 'create_vlan_bridge', 'delete_vlan_bridge', 'backup_job_exclude', 'set_vm_resources', 'set_vm_watchdog', 'provision_windows_offline', 'attach_iso', 'detach_iso']);
 /** v1626 — Wartezeit auf den Gast-Agent nach der Bereitstellung (Paketinstallation beim ersten Start braucht etwas) */
 const AGENT_WARTEN_MS = 180_000;
 const AGENT_ABSTAND_MS = 10_000;
@@ -212,6 +215,7 @@ export class ProxmoxSkill extends Skill {
       'Vorlagen-Fabrik (I5, nur als Schritte freigegebener Changes): "list_cloud_images" (distro → datierter Stand, url, checksum, filename) → "download_image" (node, storage mit Inhalt import, url, checksum, checksum_algorithm, filename) → "create_template" (node, storage, image=Volume, new_vmid, hostname=Name) → "provision_vm" (template, hostname, node, storage, ip CIDR, gateway; Benutzer alfred, Host-Schlüssel von Alfred, Fernzugang + CMDB automatisch). Rückwege: delete_image (volid), delete_vm (vmid + vm_name zur Bestätigung, force_stop). ' +
       'Rettungskopie (nur Change): "restore_backup" (node, volid der vzdump-Sicherung, new_vmid frei, storage, hostname) stellt als NEUE VM wieder her, ohne Start, mit neuen MACs — danach sofort "isolate_vm" (vmid, vm_name) trennt alle Netzwerkkarten, Autostart aus; Rückweg delete_vm. ' +
       'Windows-Vorlagen (I8a, nur als Schritte freigegebener Changes außer den Lese-Aktionen): "list_windows_images" (sprache, z. B. en-us) → aktuellste Server-Testversion und Windows 11 Enterprise (url, build, filename), VirtIO-ISO, Cloudbase-Init-MSI → "download_iso" (node, storage mit Inhalt iso — nicht backupshare, der ist fast voll —, url, filename) → "build_windows_template" (node, storage für die Platten, iso=Volume des Windows-ISO, virtio_iso=Volume, variante server-standard-core|server-standard-desktop|server-datacenter-core|server-datacenter-desktop|win11 (Enterprise-Testversion, Standard)|win11-pro (Windows 11 Pro: kein Testversions-Download — das Mehrfach-Edition-ISO Win11_<Version>_<Sprache>_x64.iso liegt schon im ISO-Speicher, Sprache aus dem Namen oder sprache angeben; Installation mit Microsofts KMS-Client-Schlüssel, Pro bleibt unaktiviert — Aktivierung braucht eine eigene Lizenz KMS/MAK/Retail), cloudbase_url aus list_windows_images, new_vmid, hostname) startet die unbeaufsichtigte Installation; die VM schaltet sich nach sysprep selbst aus (Warten bis vm_status „stopped“, 45–150 min — OpenSSH aus Windows Update braucht oft lange; bei Zeitüberschreitung "windows_build_log" (vmid) liest das Einrichtungsprotokoll über den Gast-Agenten) → "finish_windows_template" (vmid, vm_name) entfernt CDs und Antwort-ISO und macht die Vorlage; Rückweg delete_vm. Medienprüfung (Ruling R35) vor sysprep im Gast: Secure Boot aktiv, Kernsystemdateien Microsoft-signiert, VirtIO-Treiber signiert, Cloudbase-Init-MSI von Cloudbase Solutions signiert; vm_status holt das Ergebnis ab und hält es in der VM-Beschreibung fest, erst dann läuft sysprep; finish_windows_template macht nur mit bestandener Prüfung eine Vorlage (Zeile MEDIEN_SIGNIERT …), bei Fehlschlag bleibt die VM an. "check_windows_media" (vmid oder vm; lesend, auch außerhalb von Changes) prüft dasselbe auf jeder laufenden Windows-VM über den Gast-Agenten (Cloudbase-Init als installiertes Programm) → MEDIEN_SIGNIERT bzw. MEDIEN_NICHT_BELEGT. Lizenz (Ruling R44): Windows-Testversionen aktivieren sich nur online — ohne Aktivierung fährt ein Klon nach Ablauf der Frist stündlich herunter. "windows_lizenz" (vmid; lesend, auch außerhalb von Changes) → WINDOWS_LIZENZIERT … gültig bis … bzw. WINDOWS_NICHT_LIZENZIERT; "windows_aktivieren" (vmid; Change-Schritt nach provision_windows_vm, Rückweg keiner — Aktivierung ist nicht umkehrbar und harmlos) aktiviert online; dafür im Change VORHER eine TEMP-Firewall-Policy der neuen VM ins Internet (External) TCP 443 und 80 anlegen, 60 s warten, danach ausschalten (wie das SSMS-Webfenster) — Prüfung windows_lizenz erwartet „WINDOWS_LIZENZIERT“. "delete_iso" (volid) entfernt ein ISO. "provision_windows_vm" (template = Windows-Vorlage, hostname höchstens 15 Zeichen, node, storage, ip CIDR, gateway, nameserver, memory, cores, disk_size; zeitlimitS 2400; Rückweg delete_vm mit force_stop) — Konto alfred mit Alfreds Schlüssel, Host-Schlüssel von Alfred, Kennwort im Tresor (win-<name>-admin), Fernzugang (Windows, Leseliste) + CMDB; extra_disk_size = zweite Platte (scsi1); extra_disks = mehrere Zusatzplatten [GB, …] als scsi1…scsiN (verschiedene Größen; einrichten mit windows_cluster platten_einrichten). ' +
+      'VORLAGENPFLEGE (v2046): "list_vorlagen" (lesend: alle VM-Vorlagen mit Stand, Alter, Probe). Eine Vorlage neu bauen läuft über die Standard-Vorlage „vorlage_neu_bauen“; nur dort als Schritte: "probe_vorlage" (vmid, vm_name, ersetzt = VMID der alten) startet eine Probe-VM ohne Netz und löscht sie wieder, "vorlagen_aufraeumen" (vmid, vm_name) entfernt überholte eigene Vorlagen, die letzte Vorgängerin bleibt. provision_* nimmt statt einer ersetzten Vorlage von selbst die erprobte neue; vorlage_genau: true erzwingt die genannte. ' +
       'NETZLOS (v1810, Offline-Root-CA): "provision_windows_offline" (template, hostname, node, storage, memory, cores, disk_size, extra_disks, new_vmid; KEINE ip/gateway/bridge; zeitlimitS 3000; Rückweg delete_vm mit force_stop) — entfernt net0 der Vorlage vor dem ersten Start, Autostart aus, Kennwort im Tresor, kein Fernzugang; Nachweis Rechnername über den Gastagenten. "check_offline_isolation" (vmid, vm_name; lesend) — Ergebnis „ROOT_ISOLATED“ nur ohne Netzwerkkarte und ohne Autostart, dazu Agent, Wechselmedien und erfassende Sicherungsjobs. ' +
       'v1865 (nur in Changes): "attach_iso" (vmid, volid = ISO im Speicher des Knotens der VM, laufwerk ide2|ide3) legt das ISO als CD ein — fehlt das Laufwerk an einer laufenden VM, wirksam erst nach "reboot_vm" (Ergebnis sagt es); Rückweg "detach_iso" (vmid, laufwerk) entfernt nur ein CD-Laufwerk. ' +
     'I8c (nur in Changes): "set_vm_resources" (vmid, memory MiB, cores) — alte Werte im Ergebnis (Rückweg), bei laufender VM wirksam nach "reboot_vm". "set_vm_watchdog" (vmid, model i6300esb oder null = entfernen) — Watchdog-Gerät i6300esb mit Aktion reset für SBD-Fencing, alter Wert im Ergebnis (Rückweg: gleicher Aufruf mit vorher), wirksam erst nach "stop_vm"/"start_vm" (neues QEMU-Gerät, reboot_vm genügt nicht); "provision_vm" setzt es mit watchdog i6300esb schon vor dem ersten Start. "create_vlan_bridge" (node, vlan, ueber = nicht VLAN-fähige Bridge wie vmbr0, bridge optional) legt eine Bridge mit Port <ueber>.<vlan> an und lädt das Netz neu — nur wenn auf dem Knoten nichts anderes aussteht; ist ueber VLAN-fähig, VM stattdessen mit vlan_tag anbinden; Rückweg "delete_vlan_bridge" (node, bridge; nur Alfreds Bridges ohne VMs). "backup_job_exclude" (job_id alfred-…, add_vmids / remove_vmids) ändert die Ausnahmeliste eines Jobs „alle VMs“; Rückweg mit vertauschten Listen. ' +
@@ -358,6 +362,8 @@ export class ProxmoxSkill extends Skill {
         owner_konto: { type: 'string', description: 'provision_vm/provision_windows_vm: eigenes Konto des Owners (Standard madh, leer = keins). Linux: nur Schlüssel-Anmeldung mit dem Tresor-Schlüssel owner-ssh-oeffentlich, sudo. Windows: Administrator, Kennwort im Tresor win-<name>-<konto>' },
         rdp: { type: 'boolean', description: 'provision_windows_vm: Remotedesktop einschalten (nur auf Wunsch des Owners; mit NLA)' },
         image: { type: 'string', description: 'create_template: Volume des Images, z. B. backupshare:import/ubuntu-24.04-20261017.qcow2' },
+        ersetzt: { type: 'number', description: 'probe_vorlage: VMID der Vorlage, die die neue ersetzt (gleiche Distribution bzw. Ausprägung und Sprache)' },
+        vorlage_genau: { type: 'boolean', description: 'provision_vm/provision_windows_*: genau die angegebene Vorlage verwenden, auch wenn eine neuere sie ersetzt' },
         volid: { type: 'string', description: 'delete_image: Volume im import-Speicher; attach_iso: ISO-Volume (z. B. local:iso/x.iso)' },
         laufwerk: { type: 'string', description: 'attach_iso/detach_iso: ide2 (Standard) oder ide3' },
         nameserver: { type: 'string', description: 'provision_vm: DNS-Server (IP, mehrere mit Leerzeichen)' },
@@ -424,6 +430,11 @@ export class ProxmoxSkill extends Skill {
       if (input.template === undefined || !/^\d+$/.test(String(input.template))) return 'provision_vm: template als VMID';
       try { linuxZusatzPlatten(input); } catch (err) { return (err as Error).message; }
       if (input.watchdog !== undefined && input.watchdog !== WATCHDOG_MODELL) return `provision_vm: watchdog nur '${WATCHDOG_MODELL}' (Aktion reset)`;
+      return undefined;
+    }
+    if (action === 'probe_vorlage' || action === 'vorlagen_aufraeumen') {
+      if (!Number.isInteger(Number(input.vmid)) || Number(input.vmid) < 1) return `${action} braucht die vmid der neuen Vorlage`;
+      if (typeof input.vm_name !== 'string' || !input.vm_name.trim()) return `${action} braucht vm_name zur Bestätigung`;
       return undefined;
     }
     if (action === 'delete_image' && (typeof input.volid !== 'string' || !IMPORT_VOLUME.test(input.volid))) return 'delete_image: volid eines import-Volumes';
@@ -545,6 +556,12 @@ export class ProxmoxSkill extends Skill {
           return await this.agentStatus(input.vmid as number | undefined, input.node as string | undefined);
 
         // ── I5 VORLAGEN-FABRIK ────────────────────────────────
+        case 'list_vorlagen':
+          return await this.listVorlagen();
+        case 'probe_vorlage':
+          return await this.probeVorlage(input);
+        case 'vorlagen_aufraeumen':
+          return await this.vorlagenAufraeumen(input);
         case 'list_cloud_images':
           return await this.listCloudImages(input);
         case 'download_image':
@@ -734,7 +751,7 @@ export class ProxmoxSkill extends Skill {
     if (Array.isArray(cluster)) for (const h of cluster) {
       if (!Number.isInteger(h.vmid) || (h.type !== 'qemu' && h.type !== 'lxc')) continue;
       const e = entries.find(x => x.vmid === h.vmid);
-      if (!e) entries.push({ vmid: h.vmid!, node: String(h.node ?? ''), type: h.type, ...(h.name ? { name: h.name } : {}), ...(h.status ? { status: h.status } : {}), ...(h.hastate ? { hastate: h.hastate } : {}) });
+      if (!e) entries.push({ vmid: h.vmid!, node: String(h.node ?? ''), type: h.type, ...(h.name ? { name: h.name } : {}), ...(h.status ? { status: h.status } : {}), ...(h.hastate ? { hastate: h.hastate } : {}), ...(h.template ? { template: h.template } : {}) });
       else if (h.hastate) e.hastate = h.hastate;
     }
 
@@ -1641,7 +1658,8 @@ export class ProxmoxSkill extends Skill {
     if (!String(st.content ?? '').split(',').includes('import')) return { success: false, error: `Speicher ${storage} hat keinen Inhalt „import“ (${st.content ?? '-'})` };
     const volid = `${storage}:import/${input.filename as string}`;
     const vorhanden = await this.get<Array<{ volid: string }>>(`/nodes/${node}/storage/${storage}/content?content=import`).catch(() => [] as Array<{ volid: string }>);
-    if (vorhanden.some(v => v.volid === volid)) return { success: false, error: `${volid} gibt es schon — vorhandenes Image verwenden oder zuerst delete_image` };
+    // v2046 — gleicher Name = gleicher datierter Stand, beim Laden geprüft: übernehmen (wie download_iso)
+    if (vorhanden.some(v => v.volid === volid)) return { success: true, data: { node, storage, volid, vorhanden: true }, display: `${volid} ist schon vorhanden` };
     const upid = await this.post<string>(`/nodes/${node}/storage/${storage}/download-url`, {
       content: 'import', filename: input.filename, url: input.url, checksum: input.checksum, 'checksum-algorithm': input.checksum_algorithm, 'verify-certificates': 1,
     });
@@ -2070,7 +2088,7 @@ export class ProxmoxSkill extends Skill {
    */
   private async provisionWindowsVm(input: Record<string, unknown>): Promise<SkillResult> {
     if (!this.fabrik?.kennwortSichern) return { success: false, error: 'Windows-Fabrik ist nicht eingerichtet (Tresor/Fernzugriff fehlt)' };
-    const name = String(input.hostname ?? ''); const ip = String(input.ip ?? ''); const tpl = Number(input.template);
+    const name = String(input.hostname ?? ''); const ip = String(input.ip ?? ''); const ersatz = await this.vorlageErsetzen(input); const tpl = ersatz.vmid;
     if (!VM_NAME.test(name) || name.length > 15) return { success: false, error: 'hostname: Kleinbuchstaben, Ziffern, -, höchstens 15 Zeichen (Windows-Computername)' };
     if (!/^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/.test(ip) || typeof input.gateway !== 'string') return { success: false, error: 'ip als CIDR (z. B. 10.203.28.5/28) und gateway angeben' };
     try { zusatzPlatten(input); } catch (err) { return { success: false, error: (err as Error).message }; }
@@ -2101,7 +2119,7 @@ export class ProxmoxSkill extends Skill {
     const schritte: string[] = [];
     await this.aufgabeOderFehler(await this.post<string>(`/nodes/${vorlage.node}/qemu/${tpl}/clone`, clone), 1_800_000, 'Klonen');
     this.vmCache = null;
-    schritte.push(`VM ${name} (VMID ${vmid}) aus Windows-Vorlage ${tpl} (${variante}) auf ${node} geklont`);
+    schritte.push(`VM ${name} (VMID ${vmid}) aus Windows-Vorlage ${tpl} (${variante}) auf ${node} geklont${ersatz.hinweis}`);
     if (verschiebenNach) {
       const vorher = await this.get<Record<string, unknown>>(`/nodes/${node}/qemu/${vmid}/config`);
       const platten = ['scsi0', 'efidisk0', 'tpmstate0'].filter(k => typeof vorher[k] === 'string' && !String(vorher[k]).startsWith(`${verschiebenNach}:`));
@@ -2180,7 +2198,7 @@ export class ProxmoxSkill extends Skill {
    */
   private async provisionWindowsOffline(input: Record<string, unknown>): Promise<SkillResult> {
     if (!this.fabrik?.kennwortSichern) return { success: false, error: 'Windows-Fabrik ist nicht eingerichtet (Tresor fehlt)' };
-    const name = String(input.hostname ?? ''); const tpl = Number(input.template);
+    const name = String(input.hostname ?? ''); const ersatz = await this.vorlageErsetzen(input); const tpl = ersatz.vmid;
     if (!VM_NAME.test(name) || name.length > 15) return { success: false, error: 'hostname: Kleinbuchstaben, Ziffern, -, höchstens 15 Zeichen (Windows-Computername)' };
     if (input.ip || input.gateway || input.bridge || input.vlan_tag) return { success: false, error: 'provision_windows_offline legt eine VM OHNE Netz an — keine ip/gateway/bridge/vlan_tag angeben' };
     try { zusatzPlatten(input); } catch (err) { return { success: false, error: (err as Error).message }; }
@@ -2205,7 +2223,7 @@ export class ProxmoxSkill extends Skill {
     const schritte: string[] = [];
     await this.aufgabeOderFehler(await this.post<string>(`/nodes/${vorlage.node}/qemu/${tpl}/clone`, clone), 1_800_000, 'Klonen');
     this.vmCache = null;
-    schritte.push(`VM ${name} (VMID ${vmid}) aus Windows-Vorlage ${tpl} (${variante}) auf ${node} geklont`);
+    schritte.push(`VM ${name} (VMID ${vmid}) aus Windows-Vorlage ${tpl} (${variante}) auf ${node} geklont${ersatz.hinweis}`);
     // Netzwerkkarten SOFORT entfernen — vor jeder weiteren Einstellung und vor dem ersten Start
     const roh = await this.get<Record<string, unknown>>(`/nodes/${node}/qemu/${vmid}/config`);
     const karten = Object.keys(roh).filter(k => /^net\d+$/.test(k));
@@ -2572,6 +2590,165 @@ export class ProxmoxSkill extends Skill {
     return { success: true, data: { vmid, name, node, storage, image, template: true }, display: `Vorlage ${name} (VMID ${vmid}) auf ${node}/${storage} aus ${image}` };
   }
 
+  // ── v2046 Vorlagenpflege ─────────────────────────────────────
+
+  /** Alle VM-Vorlagen des Clusters; eine nicht lesbare Konfiguration ist ein Fehler, keine fehlende Vorlage */
+  private async vorlagenBestand(): Promise<VmVorlage[]> {
+    const tpl = (await this.getAllVms()).filter(v => v.type === 'qemu' && v.template);
+    return Promise.all(tpl.map(async v => vorlageAus(v, await this.get<Record<string, unknown>>(`/nodes/${v.node}/qemu/${v.vmid}/config`))));
+  }
+
+  private async listVorlagen(): Promise<SkillResult> {
+    this.vmCache = null;
+    const vorlagen = (await this.vorlagenBestand()).sort((a, b) => a.vmid - b.vmid);
+    const belegt = (await this.getAllVms()).map(v => v.vmid);
+    const zeile = (v: VmVorlage) => `- ${v.vmid} ${v.name} (${v.node}): ${v.art === 'fremd' ? 'nicht von Alfred gebaut' : `${v.familie ?? v.variante}, Stand ${v.stand ?? '?'}, gebaut ${v.gebaut ?? '?'}`}${v.probe ? `, erprobt ${v.probe}` : ''}${v.ersetzt.length ? `, ersetzt ${v.ersetzt.join(', ')}` : ''}`;
+    return { success: true, data: { vorlagen, naechste: { linux: freieVorlagenVmid('linux', belegt, vorlagen), windows: freieVorlagenVmid('windows', belegt, vorlagen) } }, display: vorlagen.map(zeile).join('\n') || 'Keine VM-Vorlagen' };
+  }
+
+  /** Angefragte Vorlage oder ihre erprobte Nachfolgerin (Baupläne und alte Pläne nennen feste VMIDs) */
+  private async vorlageErsetzen(input: Record<string, unknown>): Promise<{ vmid: number; hinweis: string }> {
+    const vmid = Number(input.template);
+    if (input.vorlage_genau === true) return { vmid, hinweis: '' };
+    const neu = nachfolgerin(await this.vorlagenBestand().catch(() => [] as VmVorlage[]), vmid);
+    return neu ? { vmid: neu.vmid, hinweis: ` (Vorlage ${vmid} ist durch ${neu.vmid} ${neu.name} ersetzt, Stand ${neu.stand ?? '?'})` } : { vmid, hinweis: '' };
+  }
+
+  private probeAbstandMs = 15_000;
+
+  /**
+   * Neue Vorlage erproben: Klon ohne Netzwerkkarte starten, bis die Einrichtung im Gast durch ist, dann löschen. Linux beweist es, indem
+   * Cloud-Init am Ende ausschaltet; Windows meldet es über den Gast-Agenten. Erst danach gilt die Vorlage als Ersatz der alten.
+   */
+  private async probeVorlage(input: Record<string, unknown>): Promise<SkillResult> {
+    const f = this.pruefeEingabe({ ...input, action: 'probe_vorlage' });
+    if (f) return { success: false, error: f };
+    if (!this.fabrik) return { success: false, error: 'Vorlagen-Fabrik ist nicht eingerichtet (Fernzugriff fehlt)' };
+    const vmid = Number(input.vmid);
+    this.vmCache = null;
+    const bestand = await this.vorlagenBestand();
+    const v = bestand.find(x => x.vmid === vmid);
+    if (!v) return { success: false, error: `${vmid} ist keine Vorlage` };
+    if (v.name !== String(input.vm_name).trim()) return { success: false, error: `VMID ${vmid} heißt „${v.name}“, nicht „${String(input.vm_name)}“` };
+    if (v.art === 'fremd') return { success: false, error: `${v.name} ist keine Vorlage von Alfred` };
+    let ersetzt: number[] = v.ersetzt;
+    if (input.ersetzt !== undefined && input.ersetzt !== null) {
+      const alt = bestand.find(x => x.vmid === Number(input.ersetzt));
+      if (!alt) return { success: false, error: `ersetzt: ${String(input.ersetzt)} ist keine Vorlage` };
+      if (alt.vmid === vmid || !v.familie || alt.familie !== v.familie) return { success: false, error: `${v.name} (${v.familie ?? '?'}) kann ${alt.name} (${alt.familie ?? 'fremd'}) nicht ersetzen — nur gleiche Distribution bzw. Ausprägung und Sprache` };
+      ersetzt = [...new Set([...ersetzt, alt.vmid, ...alt.ersetzt])].filter(x => x !== vmid);
+    }
+    const node = v.node; const name = probeVmName(vmid);
+    const rest = (await this.getAllVms()).find(x => x.name === name);
+    if (rest) {
+      const c = await this.get<Record<string, unknown>>(`/nodes/${rest.node}/qemu/${rest.vmid}/config`);
+      if (!String(c.description ?? '').startsWith(PROBE_VM_TEXT)) return { success: false, error: `${name} (VMID ${rest.vmid}) gibt es schon und ist keine Probe-VM von Alfred — nichts verändert` };
+      const w = await this.deleteVm({ vmid: rest.vmid, vm_name: name, force_stop: true });
+      if (!w.success) return { success: false, error: `Rest einer früheren Probe nicht entfernbar: ${w.error ?? '?'}` };
+    }
+    const belegt = new Set((await this.getAllVms()).map(x => x.vmid));
+    let probe = PROBE_VMID.von as number;
+    while (belegt.has(probe)) probe++;
+    if (probe > PROBE_VMID.bis) return { success: false, error: `keine freie VMID für die Probe (${PROBE_VMID.von}–${PROBE_VMID.bis})` };
+    const text = `${PROBE_VM_TEXT}: aus Vorlage ${vmid} ${v.name}, ${new Date().toISOString().slice(0, 10)}. Ohne Netz, wird nach der Probe gelöscht.`;
+    const klonen = async (full: 0 | 1) => this.aufgabeOderFehler(await this.post<string>(`/nodes/${node}/qemu/${vmid}/clone`, { newid: probe, name, full, description: text }), 1_800_000, 'Probe-VM klonen');
+    let snippet: string | undefined; let ergebnis: { ok: boolean; text: string };
+    try {
+      // verknüpfter Klon ist in Sekunden da; kann der Speicher das nicht, vollständig klonen
+      try { await klonen(0); } catch { this.vmCache = null; await klonen(1); }
+      this.vmCache = null;
+      const pfad = `/nodes/${node}/qemu/${probe}/config`;
+      const roh = await this.get<Record<string, unknown>>(pfad);
+      const karten = Object.keys(roh).filter(k => /^net\d+$/.test(k));
+      await this.post(pfad, { description: text, onboot: 0, ...(karten.length ? { delete: karten.join(',') } : {}) });
+      if (v.art === 'linux') {
+        const sp = await this.get<{ path?: string }>('/storage/local');
+        const datei = `${sp.path ?? '/var/lib/vz'}/snippets/${snippetDatei(probe)}`;
+        await this.fabrik.snippetSchreiben(node, datei, PROBE_CLOUD_INIT);
+        snippet = datei;
+        await this.post(pfad, { cicustom: `user=local:snippets/${snippetDatei(probe)}` });
+      }
+      const vorStart = await this.get<Record<string, unknown>>(pfad);
+      if (Object.keys(vorStart).some(k => /^net\d+$/.test(k))) throw new Error('Netzwerkkarte ließ sich nicht entfernen — nicht gestartet');
+      await this.aufgabeOderFehler(await this.post<string>(`/nodes/${node}/qemu/${probe}/status/start`, {}), 120_000, 'Probe-VM starten');
+      ergebnis = v.art === 'linux' ? await this.probeLinux(node, probe) : await this.probeWindows(node, probe);
+    } catch (err) {
+      ergebnis = { ok: false, text: (err as Error).message };
+    } finally {
+      if (snippet) await this.fabrik.snippetEntfernen(node, snippet).catch(() => undefined);
+    }
+    const weg = await this.deleteVm({ vmid: probe, vm_name: name, force_stop: true }).catch((err: Error) => ({ success: false, error: err.message } as SkillResult));
+    const hinweis = weg.success ? 'Probe-VM gelöscht' : `⚠️ Probe-VM ${name} (VMID ${probe}) nicht gelöscht: ${weg.error ?? '?'}`;
+    if (!ergebnis.ok) return { success: false, error: `Probe von ${v.name} nicht bestanden: ${ergebnis.text}. ${hinweis}. Die bisherige Vorlage gilt weiter.`, data: { vmid, name: v.name, node } };
+    const cfgPfad = `/nodes/${node}/qemu/${vmid}/config`;
+    const vorher = String((await this.get<Record<string, unknown>>(cfgPfad)).description ?? '');
+    await this.api('PUT', cfgPfad, { description: mitProbeMarken(vorher, new Date().toISOString().slice(0, 10), ergebnis.text, ersetzt) });
+    const nach = vorlageAus(v, await this.get<Record<string, unknown>>(cfgPfad));
+    if (!nach.probe || ersetzt.some(x => !nach.ersetzt.includes(x))) return { success: false, error: `Probe bestanden, aber der Vermerk steht nicht in der Beschreibung von ${v.name}`, data: { vmid, name: v.name, node } };
+    return { success: true, data: { vmid, name: v.name, node, probe: nach.probe, ersetzt, ergebnis: ergebnis.text, probeVmGeloescht: weg.success }, display: `✅ Vorlage ${v.name} (VMID ${vmid}) erprobt: ${ergebnis.text}. ${hinweis}.${ersetzt.length ? ` Neue VMs nehmen sie ab jetzt statt ${ersetzt.join(', ')}.` : ''}` };
+  }
+
+  private async probeLinux(node: string, vmid: number): Promise<{ ok: boolean; text: string }> {
+    if (!(await this.warteZustand(node, 'qemu', vmid, 'running', 60_000))) return { ok: false, text: 'Probe-VM läuft nach dem Start nicht' };
+    const aus = await this.warteZustand(node, 'qemu', vmid, 'stopped', 900_000);
+    return aus ? { ok: true, text: 'gestartet, Cloud-Init bis zum Ende durchgelaufen, selbst ausgeschaltet' } : { ok: false, text: 'nach 15 min ist Cloud-Init nicht durchgelaufen' };
+  }
+
+  private async probeWindows(node: string, vmid: number): Promise<{ ok: boolean; text: string }> {
+    const ende = Date.now() + 2_400_000; let letzter = 'Gast-Agent antwortet nicht';
+    while (Date.now() < ende) {
+      await new Promise(res => setTimeout(res, this.probeAbstandMs));
+      try {
+        const e = probeWinErgebnis((await this.gastAusfuehren(node, vmid, ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', PROBE_WIN_BEFEHL], undefined, 60_000)).stdout);
+        if (e.fertig) return { ok: true, text: e.text };
+        letzter = e.text;
+      } catch (err) { letzter = (err as Error).message.slice(0, 120); } // Agent noch nicht da oder Neustart während der Einrichtung
+    }
+    return { ok: false, text: `nach 40 min nicht fertig eingerichtet (zuletzt: ${letzter})` };
+  }
+
+  /** Überholte eigene Vorlagen entfernen (die letzte Vorgängerin bleibt) samt Images und ISOs, die niemand mehr braucht */
+  private async vorlagenAufraeumen(input: Record<string, unknown>): Promise<SkillResult> {
+    const f = this.pruefeEingabe({ ...input, action: 'vorlagen_aufraeumen' });
+    if (f) return { success: false, error: f };
+    this.vmCache = null;
+    const bestand = await this.vorlagenBestand();
+    const neu = bestand.find(x => x.vmid === Number(input.vmid));
+    if (!neu || neu.name !== String(input.vm_name).trim()) return { success: false, error: `Vorlage ${String(input.vmid)} „${String(input.vm_name)}“ gibt es nicht` };
+    if (!neu.probe) return { success: false, error: `${neu.name} ist noch nicht erprobt (probe_vorlage) — nichts gelöscht` };
+    // eine nicht lesbare Konfiguration könnte ein verknüpfter Klon sein: dann wirft get und es wird nichts gelöscht
+    const konfigs = await Promise.all((await this.getAllVms()).filter(x => x.type === 'qemu').map(async x => ({ vmid: x.vmid, node: x.node, cfg: await this.get<Record<string, unknown>>(`/nodes/${x.node}/qemu/${x.vmid}/config`) })));
+    const { weg, behalten } = ueberzaehlige(bestand, neu, verknuepfteVorlagen(konfigs));
+    const entfernt: VmVorlage[] = []; const fehler: string[] = [];
+    for (const v of weg) {
+      const r = await this.deleteVm({ vmid: v.vmid, vm_name: v.name });
+      if (r.success) entfernt.push(v); else fehler.push(`${v.vmid} ${v.name}: ${r.error ?? '?'}`);
+    }
+    const bleibt = bestand.filter(v => !entfernt.includes(v));
+    const inKonfig = (volid: string) => konfigs.some(k => !entfernt.some(e => e.vmid === k.vmid) && Object.entries(k.cfg).some(([f2, w]) => f2 !== 'description' && String(w).startsWith(`${volid},`)));
+    const dateien: Array<{ volid: string; node: string; art: 'import' | 'iso' }> = [
+      // ein Import-Image steckt nach dem Bau vollständig in der Vorlage
+      ...[neu, ...entfernt].filter(v => v.image).map(v => ({ volid: v.image!, node: v.node, art: 'import' as const })),
+      ...entfernt.flatMap(v => [v.iso, v.virtioIso].filter((x): x is string => !!x && !bleibt.some(b => b.node === v.node && (b.iso === x || b.virtioIso === x)) && !inKonfig(x)).map(volid => ({ volid, node: v.node, art: 'iso' as const }))),
+    ];
+    const geloescht: string[] = [];
+    for (const d of dateien) {
+      if (geloescht.includes(`${d.node} ${d.volid}`)) continue;
+      try {
+        const da = await this.get<Array<{ volid: string }>>(`/nodes/${d.node}/storage/${d.volid.split(':')[0]}/content?content=${d.art}`);
+        if (!da.some(x => x.volid === d.volid)) continue;
+        const r = d.art === 'iso' ? await this.deleteIso(d) : await this.deleteImage(d);
+        if (r.success) geloescht.push(`${d.node} ${d.volid}`); else fehler.push(`${d.volid}: ${r.error ?? '?'}`);
+      } catch (err) { fehler.push(`${d.volid}: ${(err as Error).message.slice(0, 120)}`); }
+    }
+    const display = [
+      entfernt.length ? `Entfernt: ${entfernt.map(v => `${v.vmid} ${v.name}`).join(', ')}` : 'Keine überholte Vorlage zu entfernen',
+      ...behalten.map(b => `Behalten: ${b.v.vmid} ${b.v.name} — ${b.grund}`),
+      ...(geloescht.length ? [`Dateien gelöscht: ${geloescht.join(', ')}`] : []), ...fehler.map(x => `⚠️ ${x}`),
+    ].join('\n');
+    return { success: fehler.length === 0, data: { entfernt: entfernt.map(v => v.vmid), behalten: behalten.map(b => b.v.vmid), dateien: geloescht, fehler }, display, ...(fehler.length ? { error: `Aufräumen unvollständig: ${fehler.join('; ')}` } : {}) };
+  }
+
   /** Neue VM aus einer Vorlage: Benutzer alfred, Host-Schlüssel von Alfred (Snippet am Knoten), feste IP, Fernzugang + CMDB */
   private async provisionVm(input: Record<string, unknown>): Promise<SkillResult> {
     if (!this.fabrik) return { success: false, error: 'Vorlagen-Fabrik ist nicht eingerichtet (Fernzugriff fehlt)' };
@@ -2579,7 +2756,8 @@ export class ProxmoxSkill extends Skill {
     if (f) return { success: false, error: f };
     const name = input.hostname as string;
     const ip = input.ip as string;
-    const tpl = Number(input.template);
+    const ersatz = await this.vorlageErsetzen(input);
+    const tpl = ersatz.vmid;
     const zusatz = linuxZusatzPlatten(input);
     const alle = await this.getAllVms();
     const vorlage = alle.find(v => v.vmid === tpl);
@@ -2637,7 +2815,7 @@ export class ProxmoxSkill extends Skill {
     }
     await this.aufgabeOderFehler(await this.post<string>(`/nodes/${vorlage.node}/qemu/${tpl}/clone`, clone), 900_000, 'Klonen');
     this.vmCache = null;
-    schritte.push(`VM ${name} (VMID ${vmid}) aus Vorlage ${tpl} auf ${node} geklont`);
+    schritte.push(`VM ${name} (VMID ${vmid}) aus Vorlage ${tpl} auf ${node} geklont${ersatz.hinweis}`);
     if (verschiebenNach) {
       await this.aufgabeOderFehler(await this.post<string>(`/nodes/${node}/qemu/${vmid}/move_disk`, { disk: 'scsi0', storage: verschiebenNach, delete: 1 }), 1_800_000, 'Platte verschieben');
       const nachher = await this.get<{ scsi0?: string }>(`/nodes/${node}/qemu/${vmid}/config`);

@@ -173,7 +173,7 @@ export function autounattend(o: { variante: WinVariante; index: number; regional
   const oobe = KOMP('Microsoft-Windows-Shell-Setup', [
     '      <OOBE><HideEULAPage>true</HideEULAPage><HideLocalAccountScreen>true</HideLocalAccountScreen><HideOEMRegistrationScreen>true</HideOEMRegistrationScreen><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE><ProtectYourPC>3</ProtectYourPC><SkipUserOOBE>true</SkipUserOOBE><SkipMachineOOBE>true</SkipMachineOOBE></OOBE>',
     `      <UserAccounts>${win11 ? '' : `<AdministratorPassword>${pw(o.kennwort)}</AdministratorPassword>`}<LocalAccounts><LocalAccount wcm:action="add"><Name>alfred</Name><Group>Administrators</Group><DisplayName>Alfred</DisplayName><Password>${pw(o.kennwort)}</Password></LocalAccount></LocalAccounts></UserAccounts>`,
-    `      <AutoLogon><Username>alfred</Username><Enabled>true</Enabled><LogonCount>3</LogonCount><Password>${pw(o.kennwort)}</Password></AutoLogon>`,
+    `      <AutoLogon><Username>alfred</Username><Enabled>true</Enabled><LogonCount>10</LogonCount><Password>${pw(o.kennwort)}</Password></AutoLogon>`,
     '      <FirstLogonCommands><SynchronousCommand wcm:action="add"><Order>1</Order><RequiresUserInput>false</RequiresUserInput>',
     '        <CommandLine>cmd /c for %d in (D E F G H I J K) do if exist %d:\\alfred-setup.ps1 powershell -NoProfile -ExecutionPolicy Bypass -File %d:\\alfred-setup.ps1</CommandLine>',
     '      </SynchronousCommand></FirstLogonCommands>',
@@ -237,7 +237,7 @@ export const CLOUDBASE_CONF = ['[DEFAULT]', ...CB_GEMEINSAM, 'logfile=cloudbase-
 
 /**
  * Einrichtungsskript beim ersten Anmelden in der Bau-VM: Gast-Werkzeuge (Treiber + Gast-Agent), OpenSSH-Server (PowerShell als
- * Standard-Shell, Host-Schlüssel der Vorlage entfernt), Cloudbase-Init mit Alfreds Konfiguration, Aufräumen (Kennwörter aus der
+ * Standard-Shell, Host-Schlüssel der Vorlage entfernt), Windows-Updates (v2046, mit Neustarts), Cloudbase-Init mit Alfreds Konfiguration, Aufräumen (Kennwörter aus der
  * Panther-Ablage), dann sysprep /generalize /shutdown — die VM schaltet sich aus, wenn die Vorlage fertig ist.
  */
 export function setupSkript(o: { variante: WinVariante }): string {
@@ -260,6 +260,9 @@ export function setupSkript(o: { variante: WinVariante }): string {
     'Remove-Item -LiteralPath $mpDatei,$mpAbgeholt -Force -ErrorAction SilentlyContinue',
     'function MpSchreiben { [IO.File]::WriteAllText($mpDatei, (ConvertTo-Json -InputObject $mp -Depth 5 -Compress), (New-Object Text.UTF8Encoding $false)) }',
     'function MpFehlschlag { $mp.ok = $false; MpSchreiben; Marke "MEDIENPRUEFUNG_FEHLER $($mp.fehler -join "; ")"; Stop-Transcript; exit 1 }',
+    // v2046 — nach einem Neustart zwischen den Updates läuft das Skript von vorn; die Gast-Werkzeuge sind dann schon da
+    `$upDatei = "${UPDATE_STAND_DATEI}"; $weiter = Test-Path -LiteralPath $upDatei`,
+    'if (-not $weiter) {',
     'Marke "Gast-Werkzeuge"',
     'Start-Process -FilePath "$virtio\\virtio-win-guest-tools.exe" -ArgumentList "/install","/quiet","/norestart" -Wait',
     ...(win11 ? [
@@ -267,6 +270,7 @@ export function setupSkript(o: { variante: WinVariante }): string {
       'New-Item -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\WindowsStore" -Force | Out-Null',
       'Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\WindowsStore" -Name AutoDownload -Value 2 -Type DWord',
     ] : []),
+    '}',
     `Marke "OpenSSH (Windows Update, hoechstens ${OPENSSH_ZEITLIMIT_S / 60} min)"`,
     '$cap = Get-WindowsCapability -Online -Name "OpenSSH.Server*" | Select-Object -First 1',
     // Ruling R37 (I8e L6): Add-WindowsCapability lädt aus Windows Update und kann ohne Fehler hängen — eigener Job mit Zeitlimit,
@@ -281,6 +285,7 @@ export function setupSkript(o: { variante: WinVariante }): string {
     'Set-ItemProperty -Path "HKLM:\\SOFTWARE\\OpenSSH" -Name DefaultShell -Value "$env:WINDIR\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"',
     'Set-Service -Name sshd -StartupType Automatic',
     ...SSH_FIREWALL,
+    ...windowsUpdatePs(),
     'Marke "Cloudbase-Init"',
     // Ruling R35 (I8e L6): MSI erst nach gültiger Signatur von Cloudbase Solutions installieren — sonst Ergebnis schreiben, kein sysprep
     ...medienPsCloudbaseMsi('"$antwort\\CloudbaseInitSetup_x64.msi"'),
@@ -295,6 +300,7 @@ export function setupSkript(o: { variante: WinVariante }): string {
     'Set-Service -Name cloudbase-init -StartupType Automatic',
     'Marke "Aufraeumen"',
     'powercfg /hibernate off',
+    ...WINDOWS_UPDATE_AUFRAEUMEN,
     'Get-ChildItem "C:\\ProgramData\\ssh\\ssh_host_*" -ErrorAction SilentlyContinue | Remove-Item -Force',
     'Remove-Item "C:\\Windows\\Panther\\unattend.xml","C:\\Windows\\Panther\\Unattend\\unattend.xml" -Force -ErrorAction SilentlyContinue',
     'Remove-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon" -Name DefaultPassword,AutoAdminLogon -ErrorAction SilentlyContinue',
@@ -303,6 +309,8 @@ export function setupSkript(o: { variante: WinVariante }): string {
     'Marke "Medienpruefung"',
     medienPsPruefung(),
     'if (-not $mp.ok) { MpFehlschlag }',
+    // v2046 — Stand nach den Updates; finish/list_vorlagen und die CVE-Bewertung lesen ihn aus der Beschreibung
+    '$cv = Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"; $mp.build = "$($cv.CurrentBuild).$($cv.UBR)"',
     'MpSchreiben',
     'Marke "Medienpruefung bestanden, warte auf Abholung durch Alfred"',
     '$bis = (Get-Date).AddHours(6)',
@@ -313,6 +321,98 @@ export function setupSkript(o: { variante: WinVariante }): string {
     '',
   ].join('\r\n');
 }
+
+// ── v2046: Windows-Updates beim Bau ──────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Stand der Update-Runden in der Bau-VM („Runden;Startzeit“) — überlebt die Neustarts */
+export const UPDATE_STAND_DATEI = 'C:\\Windows\\Setup\\Alfred\\updates.txt';
+const UPDATE_AUFGABE = 'AlfredVorlagenbau';
+/** Höchstens so viele Runden (suchen, laden, einspielen) bzw. Minuten; das ISO liegt oft viele Monate zurück */
+export const UPDATE_RUNDEN = 8;
+export const UPDATE_MINUTEN = 120;
+/** Kategorien von Windows Update: Funktionsupdates (neue Windows-Version) nie, offene Sicherheitsupdates verhindern die Vorlage */
+const KAT_FUNKTIONSUPDATE = '3689bdc8-b205-4af4-8d4e-a63924c5e9d5';
+const KAT_SICHERHEIT = '0fa1201d-4330-4fa8-8ae9-b877473b6441';
+
+/**
+ * Owner 26.12.: Vorlagen sollen die Updates schon enthalten — ein frisch geladenes ISO ist selbst Monate alt. Suchen, laden, einspielen,
+ * bei Bedarf neu starten (geplante Aufgabe startet das Skript nach der automatischen Anmeldung wieder), bis nichts mehr offen ist.
+ * Bleibt ein Sicherheitsupdate offen, gibt es keine Vorlage; übrige Reste stehen nur als Marke im Protokoll.
+ */
+export function windowsUpdatePs(): string[] {
+  return [
+    // kein eigener Lauf des Update-Dienstes neben diesem; wird beim Aufräumen zurückgenommen
+    '$au = "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU"',
+    'New-Item -Path $au -Force | Out-Null; Set-ItemProperty -Path $au -Name NoAutoUpdate -Value 1 -Type DWord',
+    '$upRunde = 0; $upStart = Get-Date',
+    'if ($weiter) { $w = (Get-Content -LiteralPath $upDatei -TotalCount 1) -split ";"; $upRunde = [int]$w[0]; $upStart = [datetime]::ParseExact($w[1], "s", [Globalization.CultureInfo]::InvariantCulture) }',
+    '$upJob = {',
+    '  param($nurSuchen, $funktion, $sicherheit)',
+    '  $ErrorActionPreference = "Stop"',
+    '  $sitzung = New-Object -ComObject Microsoft.Update.Session',
+    '  $suche = $sitzung.CreateUpdateSearcher(); $suche.ServerSelection = 2',
+    '  $treffer = $null; $grund = ""',
+    `  for ($i = 1; $i -le 5 -and -not $treffer; $i++) { try { $treffer = $suche.Search("IsInstalled=0 and IsHidden=0 and Type='Software' and BrowseOnly=0") } catch { $grund = $_.Exception.Message; Start-Sleep -Seconds 60 } }`,
+    '  if (-not $treffer) { throw "Suche fehlgeschlagen: $grund" }',
+    '  $liste = New-Object -ComObject Microsoft.Update.UpdateColl; $offen = @{}',
+    '  foreach ($u in $treffer.Updates) {',
+    '    $kat = @($u.Categories | ForEach-Object { ([string]$_.CategoryID).ToLower() })',
+    '    if ($kat -contains $funktion -or $u.InstallationBehavior.CanRequestUserInput) { continue }',
+    '    if (-not $u.EulaAccepted) { $u.AcceptEula() }',
+    '    [void]$liste.Add($u); $offen[[string]$u.Identity.UpdateID] = [pscustomobject]@{ titel = [string]$u.Title; sicherheit = ($kat -contains $sicherheit) }',
+    '  }',
+    '  $gefunden = $liste.Count; $neustart = $false; $installiert = 0',
+    '  if ($gefunden -gt 0 -and -not $nurSuchen) {',
+    '    $lader = $sitzung.CreateUpdateDownloader(); $lader.Updates = $liste; [void]$lader.Download()',
+    '    $bereit = New-Object -ComObject Microsoft.Update.UpdateColl; foreach ($u in $liste) { if ($u.IsDownloaded) { [void]$bereit.Add($u) } }',
+    '    if ($bereit.Count -gt 0) {',
+    '      $einspieler = $sitzung.CreateUpdateInstaller(); $einspieler.Updates = $bereit; $erg = $einspieler.Install(); $neustart = [bool]$erg.RebootRequired',
+    '      for ($i = 0; $i -lt $bereit.Count; $i++) { if ($erg.GetUpdateResult($i).ResultCode -in 2, 3) { $installiert++; $offen.Remove([string]$bereit.Item($i).Identity.UpdateID) } }',
+    '    }',
+    '  }',
+    '  [pscustomobject]@{ gefunden = $gefunden; installiert = $installiert; neustart = $neustart; offen = @($offen.Values | ForEach-Object { $_.titel }); sicherheit = @($offen.Values | Where-Object { $_.sicherheit } | ForEach-Object { $_.titel }) }',
+    '}',
+    'function UpdateRunde($nurSuchen, $minuten) {',
+    `  $j = Start-Job -ScriptBlock $upJob -ArgumentList $nurSuchen, "${KAT_FUNKTIONSUPDATE}", "${KAT_SICHERHEIT}"`,
+    '  if (-not (Wait-Job -Job $j -Timeout ([int]($minuten * 60)))) { Stop-Job -Job $j; throw "Windows Update nach $([int]$minuten) min nicht fertig" }',
+    '  $e = Receive-Job -Job $j -ErrorAction Stop | Select-Object -Last 1',
+    '  if ($null -eq $e -or $null -eq $e.gefunden) { throw "Windows Update ohne Ergebnis" }',
+    '  $e',
+    '}',
+    'function NeustartOffen { (Test-Path "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired") -or (Test-Path "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending") }',
+    '$upFertig = $false',
+    'while (-not $upFertig) {',
+    `  $rest = ${UPDATE_MINUTEN} - ((Get-Date) - $upStart).TotalMinutes`,
+    `  if ($upRunde -ge ${UPDATE_RUNDEN} -or $rest -lt 5) { break }`,
+    '  $upRunde++; Set-Content -LiteralPath $upDatei -Value "$upRunde;$($upStart.ToString("s"))" -Encoding ASCII',
+    '  Marke "Updates Runde $upRunde"',
+    '  $e = UpdateRunde $false $rest',
+    '  Marke "Updates Runde ${upRunde}: $($e.gefunden) gefunden, $($e.installiert) eingespielt"',
+    '  if ($e.neustart -or (NeustartOffen)) {',
+    '    Marke "Neustart fuer Updates"',
+    `    $aktion = New-ScheduledTaskAction -Execute "cmd.exe" -Argument '/c for %d in (D E F G H I J K) do if exist %d:\\alfred-setup.ps1 powershell -NoProfile -ExecutionPolicy Bypass -File %d:\\alfred-setup.ps1'`,
+    '    $wer = New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\\alfred" -LogonType Interactive -RunLevel Highest',
+    `    Register-ScheduledTask -TaskName "${UPDATE_AUFGABE}" -Action $aktion -Trigger (New-ScheduledTaskTrigger -AtLogOn -User "$env:COMPUTERNAME\\alfred") -Principal $wer -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 12)) -Force | Out-Null`,
+    '    Stop-Transcript; Restart-Computer -Force; Start-Sleep -Seconds 900; exit 1',
+    '  }',
+    '  if ($e.gefunden -eq 0) { $upFertig = $true }',
+    '}',
+    'if (-not $upFertig) {',
+    '  $e = UpdateRunde $true 20',
+    '  if (@($e.sicherheit).Count -gt 0) { throw "Sicherheitsupdates nicht eingespielt: $(@($e.sicherheit) -join "; ")" }',
+    '  if ($e.gefunden -gt 0) { Marke "Updates offen (keine Sicherheitsupdates): $(@($e.offen) -join "; ")" }',
+    '}',
+    'Marke "Updates fertig"',
+  ];
+}
+
+/** Spuren des Update-Laufs aus der Vorlage nehmen; belegter reservierter Speicher ließe sysprep scheitern */
+export const WINDOWS_UPDATE_AUFRAEUMEN = [
+  `Unregister-ScheduledTask -TaskName "${UPDATE_AUFGABE}" -Confirm:$false -ErrorAction SilentlyContinue`,
+  'Remove-ItemProperty -Path $au -Name NoAutoUpdate -ErrorAction SilentlyContinue',
+  'Remove-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon" -Name AutoLogonCount -ErrorAction SilentlyContinue',
+  'try { Set-WindowsReservedStorageState -State Disabled -ErrorAction Stop | Out-Null } catch { Marke "Reservierter Speicher unveraendert: $($_.Exception.Message)" }',
+];
 
 // ── Ruling R35 (I8e L6): Medienprüfung im Gast ───────────────────────────────────────────────────────────────────────────────────
 // Echtheit der installierten Medien technisch belegt statt nur über die HTTPS-Herkunft: Secure Boot aktiv (UEFI mit den

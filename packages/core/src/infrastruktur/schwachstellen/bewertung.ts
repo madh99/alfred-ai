@@ -59,6 +59,9 @@ export interface Komponente {
   quellenFehler: boolean;
 }
 
+/** v2046 — Host-Name der VM-Vorlagen. Ihre Lücken behebt die Vorlagen-Pflege durch Neubau — sichtbar in der Ansicht, aber kein Befund und keine Meldung */
+export const VORLAGEN_HOST = 'VM-Vorlagen';
+
 const STUFEN: Stufe[] = ['kritisch', 'hoch', 'mittel', 'niedrig'];
 export const hoechste = (t: Treffer[]): Stufe | undefined => STUFEN.find(s => t.some(x => x.stufe === s));
 /** je CVE (Kennung) einmal, mit ihrer höchsten Stufe — eine Lücke in zehn Unterpaketen derselben Bibliothek zählt einmal */
@@ -109,6 +112,7 @@ export function befunde(k: Komponente[], jetzt = new Date()): Auffaelligkeit[] {
   const aus: Auffaelligkeit[] = [];
   const relevant = handlungsbedarf;
   for (const c of k) {
+    if (c.host === VORLAGEN_HOST) continue;
     const app = c.treffer.filter(t => !t.basis); const bas = c.treffer.filter(t => t.basis);
     const relApp = app.filter(relevant); const relBas = bas.filter(relevant);
     const h = hoechste([...relApp, ...relBas]);

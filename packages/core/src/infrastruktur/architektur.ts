@@ -12,7 +12,7 @@ import { groesseBytes } from './sammler.js';
 import { dnsText, domainsMitDns, type DnsEintrag, type NetzEintrag, type ProxyEintrag, type VmEintrag } from './bericht.js';
 
 // v1627 (Owner 24.10.) — nur, was die Vorlagen-Fabrik bauen kann; Alpine und Windows erst, wenn die Fabrik sie baut
-// I8c — Windows aus der Vorlagen-Fabrik (I8a): Server 2025 Core (Vorlage 9100), Server 2025 mit Desktop, Windows 11 (bei Bedarf gebaut)
+// I8c — Windows aus der Vorlagen-Fabrik (I8a): Server 2025 Core, Server 2025 mit Desktop, Windows 11 (bei Bedarf gebaut)
 export const DISTRIBUTIONEN = ['debian-12', 'debian-13', 'ubuntu-24.04', 'ubuntu-26.04', 'rocky-9', 'rocky-10', 'alma-9', 'alma-10', 'fedora-44', 'windows-server-2025-core', 'windows-server-2025', 'windows-11'] as const;
 export const NETZ_GERAETE = ['unifi', 'pfsense', 'mikrotik'] as const;
 /** Firewall-Zonen außer Netzen und Gruppen (I2-Nachschärfung 22.10.: Freitext-Zonen sind für Changes nicht verwendbar) */

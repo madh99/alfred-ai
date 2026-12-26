@@ -5,10 +5,11 @@
  *   danach EPSS und KEV je CVE, Stufe je Treffer. Gleiche Images/Versionen werden je Lauf nur einmal abgefragt.
  * Was nicht geprüft werden konnte, steht mit Grund an der Komponente; Quellenfehler im Ergebnis (nie still).
  */
-import { epss, githubAdvisories, kev, nvdCpe, osv, zusammenfuehren, type Abruf, type Advisory, type EpssWert } from './quellen.js';
+import { epss, githubAdvisories, kev, nvdCpe, osv, osvKernel, osvLinux, zusammenfuehren, type Abruf, type Advisory, type EpssWert } from './quellen.js';
 import { imageVersion, leseTrivy } from './trivy.js';
 import { msrc, type MsKomponente, type MsSpeicher } from './microsoft.js';
-import { osvPakete, type EigenesPaket } from './eigene-software.js';
+import { osvBetroffene, osvPakete, type EigenesPaket } from './eigene-software.js';
+import { quellpaket, type OsAngabe, type QuellListe } from './quellpakete.js';
 import { ANWENDUNGEN, imageRepo, laufendeVersion } from './zuordnung.js';
 import type { SbomScan } from './sbom-dienst.js';
 import { hostKennung } from './sbom.js';
@@ -31,6 +32,13 @@ export interface LaufDeps {
   geraete?: Array<{ host: string; name: string; anwendung: string; version?: string; cpe: string[]; fehler?: string }>;
   /** v2043 — Alfred selbst: installierte Pakete */
   eigene?: Array<{ host: string; name: string; anwendung: string; version?: string; pakete?: EigenesPaket[]; fehler?: string }>;
+  /**
+   * v2046 — VM-Vorlagen (Linux): Paketliste des Herausgebers zum Image-Stand. `fehler`: Liste nicht lesbar; `hinweis`: es gibt keine
+   * (RPM-Familie, fremde Vorlagen). Windows-Vorlagen laufen über `microsoft`.
+   */
+  vorlagen?: Array<{ host: string; name: string; anwendung: string; version?: string; os?: OsAngabe; pakete?: Array<{ name: string; version: string }>; fehler?: string; hinweis?: string }>;
+  /** v2046 — Zuordnung Binärpaket → Quellpaket je Ausgabe (OSV kennt nur Quellpakete); undefined = Ausgabe unbekannt */
+  quellpakete?: (os: OsAngabe) => Promise<QuellListe | undefined>;
   /** v2040 — Stückliste am Host erzeugen und zentral bewerten (sbom-dienst.ts) */
   amHostScan?: { image: (host: string, container: string) => Promise<SbomScan>; host: (host: string) => Promise<SbomScan> };
   abruf: Abruf;
@@ -132,6 +140,14 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
 
   // Ergebnis (nicht den verschluckten Fehler) zwischenspeichern: jeder Host, der einen Fehler aus dem Speicher liest, benennt ihn selbst
   const osvCache = new Map<string, Promise<{ adv: Advisory[] } | { fehler: string }>>();
+  const KERNEL_HINWEIS = 'Kernel-Lücken ohne CVSS-Wert (OSV-Kennungen) — Stufe nur aus KEV und EPSS';
+  const kernelIds = new Map<string, Promise<Set<string>>>();
+  /** ein Quellpaket einer Ausgabe; Ergebnis je Version nur einmal abgefragt (mehrere Hosts und Vorlagen mit demselben Stand) */
+  const linuxPaket = (eco: string, paket: string, alt: string, neu?: string) => {
+    const key = `${eco}|${paket}|${alt}|${neu ?? ''}`;
+    if (!osvCache.has(key)) { abfragen.osv++; osvCache.set(key, (paket === 'linux' ? osvKernel(d.abruf, eco, alt, neu, kernelIds) : osvLinux(d.abruf, eco, paket, alt, neu)).then(adv => ({ adv }), e => ({ fehler: (e as Error).message }))); }
+    return osvCache.get(key)!;
+  };
   for (const h of d.hosts) {
     const eco = OEKO(h.os);
     const k: Komponente = { schluessel: `${h.host}/sicherheitsupdates`, host: h.host, name: 'sicherheitsupdates', art: 'host', erreichbar: false, treffer: [], nichtGeprueft: [], geprueft: [], quellenFehler: false };
@@ -142,13 +158,25 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
     if (h.ohneApt) { k.nichtGeprueft.push('kein apt-System — Pakete nicht geprüft'); komponenten.push(k); continue; }
     if (!h.sicherheit.length) { k.geprueft.push('osv'); komponenten.push(k); continue; }
     if (!eco) { k.nichtGeprueft.push(`System ${h.os?.id ?? '?'} ${h.os?.version ?? ''} ohne OSV-Ökosystem — ${h.sicherheit.length} Sicherheitsupdates ausstehend`); komponenten.push(k); continue; }
+    // v2046 — Binärpakete auf ihre Quellpakete abbilden (libssl3t64 → openssl), je Quellpaket eine Abfrage; gezählt wird, was das
+    // ausstehende Update behebt. Ohne Liste gälte jede Bibliothek als sauber → Lauf dieses Hosts ist dann unvollständig.
+    let liste: QuellListe | undefined;
+    try { liste = await d.quellpakete?.(h.os!); if (d.quellpakete && !liste) k.nichtGeprueft.push(`keine Paketliste für ${h.os!.id} ${h.os!.version} — Bibliotheken evtl. nicht zugeordnet`); }
+    catch (e) { k.nichtGeprueft.push(`Quellpaket-Liste nicht abrufbar: ${(e as Error).message.slice(0, 160)}`); k.quellenFehler = true; }
+    const quellen = new Map<string, { paket: string; alt: string; neu: string }>();
     for (const p of h.sicherheit) {
-      const key = `${eco}|${p.paket}|${p.alt}`;
-      if (!osvCache.has(key)) { abfragen.osv++; osvCache.set(key, osv(d.abruf, eco, p.paket, p.alt).then(adv => ({ adv }), e => ({ fehler: (e as Error).message }))); }
-      const r = await osvCache.get(key)!;
-      if ('fehler' in r) { k.nichtGeprueft.push(`${p.paket}: ${r.fehler}`); k.quellenFehler = true; continue; }
-      for (const a of r.adv) k.treffer.push({ ...a, paket: p.paket, installiert: p.alt, behoben: a.behoben ?? p.neu, stufe: 'niedrig' });
+      const a = liste && quellpaket(liste, p.paket, p.alt); const n = liste && quellpaket(liste, p.paket, p.neu);
+      const q = a ? { paket: a.name, alt: a.version, neu: n?.version ?? p.neu } : p;
+      if (!quellen.has(q.paket)) quellen.set(q.paket, q);
     }
+    for (const p of quellen.values()) {
+      const r = await linuxPaket(eco, p.paket, p.alt, p.neu);
+      if ('fehler' in r) { k.nichtGeprueft.push(`${p.paket}: ${r.fehler}`); k.quellenFehler = true; continue; }
+      for (const a of r.adv) k.treffer.push({ ...a, paket: p.paket, installiert: p.alt, stufe: 'niedrig' });
+    }
+    if (k.treffer.some(t => t.paket === 'linux')) k.nichtGeprueft.push(KERNEL_HINWEIS);
+    const ohneCve = [...quellen.keys()].filter(q => !k.treffer.some(t => t.paket === q));
+    if (ohneCve.length && !k.quellenFehler) k.nichtGeprueft.push(`Sicherheitsupdate ausstehend, OSV nennt dazu keine CVE: ${ohneCve.slice(0, 8).join(', ')}${ohneCve.length > 8 ? ' …' : ''}`);
     if (!k.quellenFehler) k.geprueft.push('osv');
     komponenten.push(k);
   }
@@ -196,6 +224,28 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
     try {
       const r = await osvPakete(d.abruf, x.pakete); abfragen.osv += r.abfragen; k.geprueft.push('osv');
       for (const t of r.treffer) if (!k.treffer.some(y => y.id === t.id && y.paket === t.paket)) k.treffer.push({ ...t, stufe: 'niedrig' });
+    } catch (e) { ausfall(k, (e as Error).message); }
+  }
+  // v2046 — Linux-Vorlagen: jedes Paket des Images über sein Quellpaket; wie Pakete im Container-Image bewertet (`basis`)
+  for (const x of d.vorlagen ?? []) {
+    const k = zeile(x, x.version); komponenten.push(k);
+    if (x.fehler) { ausfall(k, x.fehler); continue; }
+    const eco = OEKO(x.os);
+    if (!x.pakete || !eco) { k.nichtGeprueft.push(x.hinweis ?? 'keine Paketliste zum Image'); continue; }
+    try {
+      const liste = await d.quellpakete?.(x.os!); if (!liste) throw new Error('keine Paketliste der Distribution');
+      const q = new Map<string, EigenesPaket>(); let fremd = 0;
+      for (const p of x.pakete) { const s = quellpaket(liste, p.name, p.version); if (s) q.set(`${s.name}@${s.version}`, { oekosystem: eco, ...s }); else fremd++; }
+      if (fremd) k.nichtGeprueft.push(`${fremd} von ${x.pakete.length} Paketen ohne Zuordnung zu einem Quellpaket`);
+      const kernel = [...q].filter(([, p]) => p.name === 'linux'); // Meta-Paket nur, wenn das Kernel-Paket selbst fehlt
+      if (kernel.some(([, p]) => !p.version.endsWith('.9999'))) for (const [s, p] of kernel) if (p.version.endsWith('.9999')) q.delete(s);
+      const b = await osvBetroffene(d.abruf, [...q.values()]); abfragen.osv += b.abfragen;
+      for (const p of b.betroffen) {
+        const r = await linuxPaket(eco, p.name, p.version); if ('fehler' in r) throw new Error(r.fehler);
+        for (const a of r.adv) if (!k.treffer.some(y => y.id === a.id && y.paket === p.name)) k.treffer.push({ ...a, paket: p.name, installiert: p.version, stufe: 'niedrig', basis: true });
+      }
+      if (k.treffer.some(t => t.paket === 'linux')) k.nichtGeprueft.push(KERNEL_HINWEIS);
+      k.geprueft.push('osv');
     } catch (e) { ausfall(k, (e as Error).message); }
   }
   for (const l of d.luecken ?? []) komponenten.push({ schluessel: `${l.host}/${l.name}`, host: l.host, name: l.name, art: 'host', erreichbar: false, treffer: [], nichtGeprueft: [l.grund], geprueft: [], quellenFehler: false });

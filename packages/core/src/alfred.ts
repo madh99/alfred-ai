@@ -8083,6 +8083,13 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
         const alfredUsersI4b = new AlfredUserRepoI4b(adapter);
         const { WartungsDienst } = await import('./infrastruktur/wartung-dienst.js');
         const ctxOwnerI4b = () => { const o = ownerFz() ?? ''; return { userId: o, masterUserId: o, platform: 'api', chatId: '', conversationId: '' } as never; };
+        /** v2046 — lesende Proxmox-Aktion als Owner; ein Fehlschlag wirft */
+        const proxmoxDaten = async (eingabe: Record<string, unknown>): Promise<unknown> => {
+          const sk = skillRegistry.get('proxmox'); if (!sk) throw new Error('Proxmox ist nicht eingerichtet');
+          const r = await skillSandbox.execute(sk, eingabe, ctxOwnerI4b());
+          if (!r.success) throw new Error(r.error ?? 'Proxmox ohne Antwort');
+          return r.data;
+        };
         const wartungLesen = {
           kalender: async (o: string) => (await wartungRepo.kalender(o)) as never as import('./infrastruktur/wartung.js').KalenderEintrag[],
           regeln: async (o: string) => (await wartungRepo.regeln(o)) as never as import('./infrastruktur/wartung.js').BenachrichtigungsRegel[],
@@ -8598,6 +8605,10 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 // S3 — bestätigtes Prüfprofil der VM
                 pruefprofil: (assetId) => pruefprofileRef ? pruefprofileRef.bestaetigt(o, assetId) : Promise.resolve(undefined),
                 istWindows: (z) => zugaenge.find(x => x.name === z)?.system === 'windows',
+                // Vorlage (b) — VM-Vorlagen und Bezugsquellen der Herausgeber (Fehler werfen: kein Change auf unvollständigem Bestand)
+                vmVorlagen: async () => await proxmoxDaten({ action: 'list_vorlagen' }) as never,
+                cloudImages: async (distro) => (await proxmoxDaten({ action: 'list_cloud_images', distro }) as { images: never[] }).images,
+                windowsQuellen: async (sprache) => await proxmoxDaten({ action: 'list_windows_images', sprache }) as never,
                 // Vorlage (f) — Zertifikat aus Nginx Proxy Manager
                 zertifikat: async (id) => {
                   const sk = skillRegistry.get('nginx_proxy_manager'); if (!sk) return undefined;
@@ -8942,6 +8953,24 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               return { kandidaten: kand.length + hostAnzahl, geplant, ohneChange, schonVersucht, ohneWirkung, fehler, nurHauptversion };
             } finally { planungLaeuft = false; }
           };
+          /**
+           * v2046 (Owner 26.12.) — VM-Vorlagen erneuern: nach jedem Lauf höchstens eine fällige (kritische Lücke zuerst, sonst ab 28 Tagen),
+           * nur ohne offenen Vorlagen-Change. Der Change entsteht aus der einmal freigegebenen Standard-Vorlage (b).
+           */
+          const vorlagePflegen = async (o: string, vorlagen: import('./infrastruktur/vorlagen-pflege.js').VmVorlage[], kritisch: Set<string>) => {
+            if (!standardRef) return;
+            const { faelligeVorlage, gepflegte } = await import('./infrastruktur/vorlagen-pflege.js');
+            const stand = (await standardRef.liste(o)).find(v => v.key === 'vorlage_neu_bauen')?.zustand ?? '';
+            if (!stand.startsWith('freigegeben')) { this.logger.info({ stand }, 'v2046 Vorlagenpflege: Standard-Vorlage (b) nicht freigegeben'); return; }
+            const offen = (await itsmI3.listChangeRequests(o, { limit: 500 })).filter(c => c.freigegebenUeber === 'standard:vorlage_neu_bauen' && ['draft', 'submitted', 'approved', 'in_progress'].includes(c.status));
+            if (offen.length) { this.logger.info({ offen: offen.map(c => c.id) }, 'v2046 Vorlagenpflege: ein Vorlagen-Change ist noch offen'); return; }
+            const images = gepflegte(vorlagen).some(v => v.art === 'linux') ? (await proxmoxDaten({ action: 'list_cloud_images' }) as { images: never[] }).images : [];
+            const f = faelligeVorlage({ vorlagen, kritisch, images, jetzt: new Date() });
+            if (!f) { this.logger.info({ vorlagen: vorlagen.length }, 'v2046 Vorlagenpflege: nichts fällig'); return; }
+            const r = await standardRef.anlegen(o, 'vorlage_neu_bauen', { vorlage: f.v.vmid });
+            this.logger.info({ vorlage: f.v.name, kritisch: f.kritisch, ...(r.ok ? { change: r.change.id } : { fehler: r.fehler }) }, 'v2046 Vorlagenpflege');
+            if (r.ok) await this.meldeOhneModell(`🧩 VM-Vorlage ${f.v.name} wird erneuert (${f.kritisch ? 'kritische Lücke im bisherigen Stand' : 'älter als vier Wochen'}) — Change ${r.change.id.slice(0, 8)}. Laufende VMs sind nicht betroffen.`).catch(() => undefined);
+          };
           const schwachstellenLauf = async (grund: string): Promise<{ ok: boolean; zaehler: Record<string, number> }> => {
             const o = ownerFz(); const fz = this.fernzugriffRef;
             if (!o || !fz) return { ok: true, zaehler: { komponenten: 0 } };
@@ -8949,7 +8978,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             laeuft = true;
             try {
               const { schwachstellenLauf: lauf } = await import('./infrastruktur/schwachstellen/lauf.js');
-              const { befunde, lageText, zaehle, zaehleKomponenten, handlungsbedarf } = await import('./infrastruktur/schwachstellen/bewertung.js');
+              const { befunde, lageText, zaehle, zaehleKomponenten, handlungsbedarf, VORLAGEN_HOST } = await import('./infrastruktur/schwachstellen/bewertung.js');
               const { trivyArgumente } = await import('./infrastruktur/schwachstellen/trivy.js');
               const { veroeffentlichtePorts, vonAussenErreichbar, pruefReferenz, vmsOhneZugang } = await import('./infrastruktur/schwachstellen/zuordnung.js');
               const { istSicherheitsSchluessel } = await import('./infrastruktur/befund-problems.js');
@@ -8993,7 +9022,15 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               const geraete = geraeteBestand((await cmdbFz.listAssets(o, { assetType: 'network_device' } as never).catch(() => [] as Awaited<ReturnType<typeof cmdbFz.listAssets>>)).filter(a => a.assetType === 'network_device') as never);
               const { fileURLToPath } = await import('node:url');
               const eigene = await eigenerBestand(path.dirname(fileURLToPath(import.meta.url)));
+              // v2046 — VM-Vorlagen: Paketlisten der Herausgeber bzw. Windows-Build; Bestand nicht lesbar → letzte Zeilen bleiben stehen
+              const { quellpaketDienst } = await import('./infrastruktur/schwachstellen/quellpakete.js');
+              const { vorlagenZeilen } = await import('./infrastruktur/vorlagen-pflege.js');
+              const holeRoh = async (url: string) => { const x = await fetch(url, { signal: AbortSignal.timeout(120_000) }); if (!x.ok) throw new Error(`HTTP ${x.status}`); return Buffer.from(await x.arrayBuffer()); };
+              const vmVorlagen = await proxmoxDaten({ action: 'list_vorlagen' }).then(d => (d as { vorlagen: import('./infrastruktur/vorlagen-pflege.js').VmVorlage[] }).vorlagen)
+                .catch((err: Error) => { this.logger.warn({ err: err.message }, 'v2046 VM-Vorlagen nicht lesbar'); return undefined; });
+              const vz = vmVorlagen ? await vorlagenZeilen(vmVorlagen, async (url) => (await holeRoh(url)).toString('utf8')) : undefined;
               const r = await lauf({
+                quellpakete: quellpaketDienst(path.resolve(datenOrdner, 'quellpakete'), holeRoh), ...(vz ? { vorlagen: vz.vorlagen } : {}),
                 container: e.r.container.map(c => ({ host: c.host, name: c.name, image: pruefReferenz(c), ...(c.version ? { label: c.version } : {}), ...(c.digest ? { digest: c.digest } : {}),
                   ...(c.versionAusTag ? { versionAusTag: c.versionAusTag } : {}),
                   // v2040 — ohne Registry-Digest nie in einer öffentlichen Registry suchen (gleichnamiges fremdes Image), sondern am Host prüfen
@@ -9001,7 +9038,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 luecken: [
                   ...ohneZugang.map(v => ({ host: v.name, name: 'ohne-fernzugang', grund: `kein Fernzugang (${v.typ === 'lxc' ? 'LXC' : 'VM'}${v.vmid ? ` ${v.vmid}` : ''}${v.node ? ` auf ${v.node}` : ''}) — Betriebssystem und Software nicht geprüft` })),
                 ],
-                microsoft, msSpeicher: msSpeicher(path.resolve(datenOrdner, 'msrc')), geraete, eigene,
+                microsoft: [...microsoft, ...(vz?.microsoft ?? [])], msSpeicher: msSpeicher(path.resolve(datenOrdner, 'msrc')), geraete, eigene,
                 amHostScan: sbom,
                 hosts: e.r.hosts.map(h => ({ host: h.host, ...(h.os ? { os: h.os } : {}), ...(h.fehler === 'kein apt-System' ? { ohneApt: true } : h.fehler?.startsWith('Container: ') ? { hinweis: `Container nicht lesbar — ${h.fehler.slice(11, 160)}` } : h.fehler ? { fehler: vmAus(h.host) ? 'VM ist ausgeschaltet' : h.fehler } : {}), sicherheit: h.apt.filter(a => a.sicherheit).map(a => ({ paket: a.paket, alt: a.alt, neu: a.neu })) })),
                 abruf: async (url, init) => { const x = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(60_000) }); return { ok: x.ok, status: x.status, json: () => x.json() }; },
@@ -9017,7 +9054,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 erkannt: (k) => vorher.get(k) ?? new Map(),
               });
               const gespeichert = await repo.speichereLauf(o, r.komponenten.map(k => ({ schluessel: k.schluessel, host: k.host, name: k.name, art: k.art, ...(k.image ? { image: k.image } : {}), ...(k.version ? { version: k.version } : {}),
-                ...(k.anwendung ? { anwendung: k.anwendung } : {}), erreichbar: k.erreichbar, nichtGeprueft: k.nichtGeprueft, zaehler: zaehle(k.treffer), geprueft: k.geprueft, treffer: k.treffer })), new Set([...erfasst,
+                ...(k.anwendung ? { anwendung: k.anwendung } : {}), erreichbar: k.erreichbar, nichtGeprueft: k.nichtGeprueft, zaehler: zaehle(k.treffer), geprueft: k.geprueft, treffer: k.treffer })), new Set([...erfasst, ...(vz ? [VORLAGEN_HOST] : []),
                 // v2040 — Lückenzeilen gehören dem Lauf: hat eine VM jetzt einen Zugang oder gibt es sie nicht mehr, verschwindet ihre Zeile
                 ...(vmListe.length ? (await repo.komponenten(o)).filter(k => k.art === 'host' && (k.name === 'ohne-fernzugang' || k.name === 'windows')).map(k => k.host) : [])]));
               // erstes Erkennen der gerade gespeicherten Treffer für die Fristen der Befunde
@@ -9033,7 +9070,8 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               await cmdbFz.saveDocument(o, { docType: 'inventory', title: `Schwachstellen ${new Date().toISOString().slice(0, 10)}`, content: text, format: 'markdown', generatedBy: 'alfred:schwachstellen' }).catch(() => undefined);
               // Owner 25.11.: sofort melden und Push nur bei neuem „kritisch“ — neu heißt: vorher nicht offen oder nicht kritisch (auch ein
               // späterer KEV-Eintrag zählt); je Komponente und CVE einmal, eine gebündelte Meldung (Kalibrierung nach dem ersten Lauf)
-              const neuJe = r.komponenten.map(k => {
+              // Vorlagen laufen nicht: keine Meldung, sondern Erneuerung (unten)
+              const neuJe = r.komponenten.filter(k => k.host !== VORLAGEN_HOST).map(k => {
                 const v = vorher.get(k.schluessel);
                 const neu = k.treffer.filter(t => t.stufe === 'kritisch' && handlungsbedarf(t) && v?.get(`${t.id}|${t.paket}`)?.stufe !== 'kritisch');
                 const app = new Set(neu.filter(t => !t.basis).map(t => t.id));
@@ -9051,7 +9089,9 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
               this.logger.info({ grund, komponenten: r.komponenten.length, erfasst: erfasst.size, ...z, neu: gespeichert.neu.length, neuKritisch, behoben: gespeichert.behoben, entfernt: gespeichert.entfernt,
                 befunde: bef.length, problemsNeu: pr.neu.length, problemsGeloest: pr.geloest.length, problemsAktualisiert: pr.aktualisiert?.length ?? 0, abfragen: r.abfragen, fehler: r.fehler, nichtGeprueft: r.komponenten.filter(k => k.nichtGeprueft.length).length }, 'Schwachstellen-Lauf');
               // A2 im Hintergrund nach dem Lauf (gibt die Lauf-Sperre frei; Planungsrunden dauern Minuten)
-              void planeSchwachstellen(o, r.komponenten).catch(err => this.logger.warn({ err: (err as Error).message }, 'A2 Schwachstellen-Planung fehlgeschlagen'));
+              if (vmVorlagen) void vorlagePflegen(o, vmVorlagen, new Set(r.komponenten.filter(k => k.host === VORLAGEN_HOST && k.treffer.some(t => t.stufe === 'kritisch' && handlungsbedarf(t))).map(k => k.name)))
+                .catch(err => this.logger.warn({ err: (err as Error).message }, 'v2046 Vorlagenpflege fehlgeschlagen'));
+              void planeSchwachstellen(o, r.komponenten.filter(k => k.host !== VORLAGEN_HOST)).catch(err => this.logger.warn({ err: (err as Error).message }, 'A2 Schwachstellen-Planung fehlgeschlagen'));
               return { ok: true, zaehler: { komponenten: r.komponenten.length, kritisch: z.kritisch, hoch: z.hoch, neu: gespeichert.neu.length, befunde: bef.length } };
             } finally { laeuft = false; }
           };
@@ -9072,6 +9112,8 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             const name = istHost ? `${k.host} (Sicherheitsupdates)` : `${k.host}/${k.name}`;
             // v1994 — „Migration planen“ bzw. ein gewählter Weg einer früheren Ablehnung (nur Container)
             if (istHost && (art.migration || art.weg !== undefined)) return { gestartet: false, text: 'Migration bzw. Weg planen gibt es nur für Container.' };
+            // v2046 — Vorlagen erneuert die Standard-Vorlage (b)
+            if (k.host === 'VM-Vorlagen') return { gestartet: false, text: 'VM-Vorlagen erneuert Alfred selbst: monatlich, bei kritischen Lücken sofort (Standard-Vorlage „VM-Vorlage neu bauen“, einmal freizugeben).' };
             // v2040 — nur ausstehende Sicherheitsupdates haben eine Host-Planung
             if (istHost && k.name !== 'sicherheitsupdates') return { gestartet: false, text: k.name === 'software' ? 'Software außerhalb der Paketverwaltung hat keinen einheitlichen Update-Weg — bitte Alfred im Chat beauftragen und das Programm nennen.' : k.name === 'windows' || k.name.startsWith('sql-server') ? 'Windows- und SQL-Server-Updates laufen über die eigenen Vorlagen — bitte Alfred im Infrastruktur-Faden beauftragen.' : 'Für diese Komponente gibt es keine automatische Planung — bitte Alfred im Infrastruktur-Faden beauftragen.' };
             const was = art.migration ? 'Migration' : art.weg !== undefined ? `Weg ${art.weg + 1}` : 'Change-Vorschlag';

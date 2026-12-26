@@ -15,6 +15,7 @@ import { fensterAus, fensterStart, osUpdateSchritte } from './os-updates.js';
 import { winUpdateSchritte } from './windows-updates.js';
 import { winGrundlinieSchritte } from './windows-grundlinie.js';
 import { profilSchritte } from './pruefprofile.js';
+import { linuxSchritte, windowsSchritte, neueresImage, gepflegte, KRITISCH_TAGE, type CloudImage, type VmVorlage, type WindowsQuellen } from './vorlagen-pflege.js';
 import { PLATZ_SCHAFFEN_BEFEHL } from './speicher.js';
 export { PLATZ_SCHAFFEN_BEFEHL };
 
@@ -38,6 +39,10 @@ export interface StandardKontext {
   istWindows?(zugang: string): boolean;
   /** Vorlage (f) — NPM-Zertifikat nach ID */
   zertifikat?(id: number): Promise<{ id: number; domains: string[]; provider: string; ablauf?: string } | undefined>;
+  /** v2046 — VM-Vorlagen des Clusters mit nächster freier VMID je Art, Bezugsquellen der Herausgeber */
+  vmVorlagen?(): Promise<{ vorlagen: VmVorlage[]; naechste: { linux: number; windows: number } }>;
+  cloudImages?(distro: string): Promise<CloudImage[]>;
+  windowsQuellen?(sprache: string): Promise<WindowsQuellen>;
   /** S3 — vom Owner bestätigtes Prüfprofil des Assets (undefined = keins) */
   pruefprofil?(assetId: string): Promise<Pruefung[] | undefined>;
   jetzt: Date;
@@ -123,7 +128,35 @@ export const VORLAGEN: Vorlage[] = [
       } };
     },
   },
-  { key: 'vorlage_neu_bauen', version: 1, titel: '(b) Vorlage neu bauen', beschreibung: 'Cloud-Init-Vorlage neu bauen.', parameter: {}, verfuegbar: false, folgt: 'mit I5 (Vorlagen-Fabrik)' },
+  {
+    key: 'vorlage_neu_bauen', version: 2, titel: '(b) VM-Vorlage neu bauen',
+    beschreibung: 'VM-Vorlagen von Alfred (Linux und Windows) aktuell halten: monatlich, bei kritischen oder aktiv ausgenutzten Lücken sofort (Windows in der folgenden Nacht). Linux: neues Image des Herausgebers mit Prüfsumme laden und Vorlage bauen. Windows: neuestes ISO von Microsoft und VirtIO laden, unbeaufsichtigt installieren und dabei alle Windows-Updates einspielen; bleibt ein Sicherheitsupdate offen, entsteht keine Vorlage. Danach startet eine Probe-VM ohne Netz; erst wenn sie sauber hochfährt, nehmen neue VMs die neue Vorlage. Die letzte alte Vorlage bleibt als Rückfall, ältere von Alfred gebaute samt nicht mehr gebrauchter Images werden gelöscht. Nie: laufende VMs, fremde Vorlagen, Wechsel der Server-Hauptversion. Eine Vorlage nach der anderen.',
+    parameter: { vorlage: 'VMID der Vorlage, die erneuert wird' }, verfuegbar: true,
+    async erzeuge(p, k) {
+      if (!k.vmVorlagen || !k.cloudImages || !k.windowsQuellen) return { fehler: 'Bestand der VM-Vorlagen ist hier nicht verfügbar' };
+      const { vorlagen, naechste } = await k.vmVorlagen();
+      const v = vorlagen.find(x => x.vmid === Number(p.vorlage));
+      if (!v) return { fehler: `VMID ${String(p.vorlage)} ist keine VM-Vorlage (proxmox list_vorlagen)` };
+      if (!gepflegte(vorlagen).includes(v)) return { fehler: `${v.name}: ${v.art === 'fremd' || !v.familie ? 'nicht von Alfred gebaut bzw. Herkunft nicht lesbar — wird nicht automatisch erneuert' : 'durch eine neuere Vorlage abgelöst'}` };
+      const merkmal = `vorlage:${v.familie!}`;
+      if (await k.anzahl('vorlage_neu_bauen', merkmal, k.jetzt.getTime() - KRITISCH_TAGE * 86_400_000) > 0) return { fehler: `${v.familie!}: höchstens 1× in ${KRITISCH_TAGE} Tagen` };
+      const knoten = (await k.zugangAsset(v.node)) ?? v.node;
+      const kopf = (name: string, was: string) => ({
+        titel: `Standard: VM-Vorlage ${v.familie!} erneuern (${v.name} → ${name})`, begruendung: `Standard-Change (b) — ${was}. Neue VMs starten damit ohne die Lücken des alten Stands; laufende VMs sind nicht betroffen.`,
+        typ: 'normal', risiko: 'niedrig', ausfallMinuten: 0, betroffen: [knoten], ohneSicherungGrund: 'es entsteht nur Neues; die bisherige Vorlage bleibt unverändert als Rückfall',
+      });
+      if (v.art === 'linux') {
+        const i = neueresImage(v, await k.cloudImages(v.distro!));
+        if (!i) return { fehler: `${v.name}: der Herausgeber hat keinen neueren Stand als ${v.stand ?? '?'}` };
+        const s = linuxSchritte(v, i, naechste.linux);
+        return 'fehler' in s ? s : { merkmal, plan: { ...kopf(s.name, `Stand ${v.stand ?? '?'} → ${i.stand}`), schritte: s.schritte } };
+      }
+      const s = windowsSchritte(v, await k.windowsQuellen(v.sprache!), naechste.windows, k.jetzt);
+      if ('fehler' in s) return s;
+      if (vorlagen.some(x => x.name === s.name)) return { fehler: `${s.name} gibt es schon` };
+      return { merkmal, plan: { ...kopf(s.name, `Build ${v.stand ?? '?'}, neu aus ${s.iso.split('/').pop()!} mit allen Windows-Updates; Testversion läuft ab dem Klonen neu`), ...fensterAb(k.jetzt, { von: '00:30', bis: '02:45' }), schritte: s.schritte } };
+    },
+  },
   {
     key: 'sicherheitsupdates', version: 1, titel: '(c) Sicherheitsupdates einspielen',
     beschreibung: 'Nur für Hosts mit Schalter „Sicherheitsupdates an“, die als Proxmox-VM laufen: Snapshot (3 Tage) → apt-get update → unattended-upgrade (nur Sicherheitsquellen) → Prüfung, dass keine Sicherheitsupdates offen sind, und Erreichbarkeit. Rückweg: Snapshot zurücksetzen. Im Wartungsfenster. Kein Neustart.',

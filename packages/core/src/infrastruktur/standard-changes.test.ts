@@ -81,7 +81,7 @@ describe('I4b Standard-Freigabe', () => {
       frage: async (_d, p) => { frage = p; return true; },
     });
     expect((await st.anlegen('o', 'snapshot_anlegen', { vm: 'test-ubuntu' })).ok).toBe(false);
-    expect(await st.freigabeAnfragen('o', 'vorlage_neu_bauen')).toContain('folgt mit I5');
+    expect((await st.anlegen('o', 'vorlage_neu_bauen', { vorlage: 9020 })).ok).toBe(false);
     await st.freigabeAnfragen('o', 'snapshot_anlegen');
     expect((await st.freigebenNachJa('o', 'snapshot_anlegen', 'erfunden')).ok).toBe(false);
     expect((await st.freigebenNachJa('o', 'snapshot_anlegen', frage!.freigabe)).ok).toBe(true);

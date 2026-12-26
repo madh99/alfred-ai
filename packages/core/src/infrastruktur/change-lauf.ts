@@ -347,8 +347,10 @@ export function textErfuellt(text: string, p: Pick<Pruefung, 'erwartet' | 'nicht
 
 /** Rückweg-Reihenfolge: erledigte Schritte mit Rückweg in umgekehrter Reihenfolge (ohne „keiner“). */
 export function rueckwegSchritte(schritte: ChangeSchritt[], ergebnisse: SchrittErgebnis[]): ChangeSchritt[] {
+  // v2046 — ein Image/ISO, das schon da war, hat dieser Change nicht geladen: beim Zurückrollen bleibt es (andere Vorlagen nutzen es)
+  const vorhanden = new Set(ergebnisse.filter(e => (e.daten as { vorhanden?: unknown } | undefined)?.vorhanden === true).map(e => e.nr));
   const erledigt = new Set(ergebnisse.filter(e => !e.uebersprungen && (e.ok || e.aktionOk || e.teilweise)).map(e => e.nr));
-  return [...schritte].reverse().filter(s => erledigt.has(s.nr) && s.rueckweg && !s.rueckweg.keiner && s.rueckweg.skill);
+  return [...schritte].reverse().filter(s => erledigt.has(s.nr) && !(vorhanden.has(s.nr) && (s.aktion === 'download_image' || s.aktion === 'download_iso')) && s.rueckweg && !s.rueckweg.keiner && s.rueckweg.skill);
 }
 
 /**
