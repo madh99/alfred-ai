@@ -1,3 +1,4 @@
+import { starteBrowser } from './browser-start.js';
 import type { SkillMetadata, SkillContext, SkillResult } from '@alfred/types';
 import { Skill } from '../skill.js';
 
@@ -577,10 +578,10 @@ export class ShoppingSkill extends Skill {
     }
 
     if (!this.puppeteerBrowser || !this.puppeteerBrowser.connected) {
-      this.puppeteerBrowser = await pup.launch({
+      this.puppeteerBrowser = await starteBrowser(() => pup.launch({
         headless: true,
         args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
-      });
+      }));
     }
 
     const page = await this.puppeteerBrowser.newPage();
@@ -608,10 +609,10 @@ export class ShoppingSkill extends Skill {
     if (!pup) return []; // fall back to regex parsing
 
     if (!this.puppeteerBrowser || !this.puppeteerBrowser.connected) {
-      this.puppeteerBrowser = await pup.launch({
+      this.puppeteerBrowser = await starteBrowser(() => pup.launch({
         headless: true,
         args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
-      });
+      }));
     }
 
     const page = await this.puppeteerBrowser.newPage();

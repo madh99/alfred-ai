@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { gunzipSync } from 'node:zlib';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
 import { vergleicheVersion, sha256Datei } from './releases.js';
 
@@ -126,10 +127,35 @@ export function npmBefehl(): { cmd: string; args: string[]; shell: boolean } {
   return { cmd: process.platform === 'win32' ? 'npm.cmd' : 'npm', args: [], shell: process.platform === 'win32' };
 }
 
+/** package.json aus einem npm-Tarball lesen (ustar: 512-Byte-Kopf, Name ab 0, Größe oktal ab 124) */
+export function tarballPaket(tgz: string): { name?: string; version?: string; overrides?: Record<string, unknown> } {
+  const b = gunzipSync(readFileSync(tgz));
+  for (let i = 0; i + 512 <= b.length && b[i] !== 0;) {
+    const name = b.toString('utf8', i, i + 100).replace(/\0.*$/s, ''); const groesse = parseInt(b.toString('ascii', i + 124, i + 136).replace(/\0/g, '').trim(), 8);
+    if (!Number.isFinite(groesse)) break;
+    if (name === 'package/package.json') return JSON.parse(b.toString('utf8', i + 512, i + 512 + groesse)) as ReturnType<typeof tarballPaket>;
+    i += 512 + Math.ceil(groesse / 512) * 512;
+  }
+  throw new Error('Tarball enthält keine package.json');
+}
+
+/**
+ * v2045 — npm beachtet `overrides` nur in der obersten package.json, nicht in der eines installierten Pakets. Damit indirekte Pakete mit
+ * bekannten Lücken (request, unzipper, domutils …) auch beim Selbstupdate ersetzt werden, übernimmt der Installationsordner die Vorgaben.
+ */
+export function schreibeVorgaben(tgz: string, ziel: string): void {
+  const overrides = tarballPaket(tgz).overrides;
+  if (overrides && Object.keys(overrides).length) writeFileSync(path.join(ziel, 'package.json'), JSON.stringify({ private: true, overrides }, null, 2));
+}
+
+/** Fehlergrund aus der npm-Ausgabe: Hinweise auf neue npm-Versionen und der Protokollpfad stehen am Ende und verdrängten ihn */
+export const npmGrund = (stderr: string): string => stderr.split(/\r?\n/).filter(z => z.trim() && !/^npm (notice|warn)\b/i.test(z) && !z.includes('A complete log of this run')).slice(0, 5).join(' | ').slice(0, 400);
+
 /** Installiert einen Tarball nach <ordner>/<version> (npm install --prefix) und liefert den Einstieg. */
 export async function installiereTarball(tgz: string, version: string, ordner = cliOrdner()): Promise<string> {
   const ziel = path.join(ordner, version);
   mkdirSync(ziel, { recursive: true });
+  schreibeVorgaben(tgz, ziel);
   const npm = npmBefehl();
   // v1290 — Install-Skripte von Abhängigkeiten rufen `node` beim Namen (sh -c node install/check.js). Läuft der
   // Satellit als ~/.alfred/bin/alfred-node (macOS, v1286), gibt es im PATH kein `node` → „node: command not found"
@@ -148,7 +174,7 @@ export async function installiereTarball(tgz: string, version: string, ordner = 
     // v1287 — ohne --silent: der Grund eines Fehlschlags muss im Protokoll stehen (Realfall Mac: „Command failed" ohne Text)
     // v1289 — eigener npm-Cache: ~/.npm des Owners enthält nach `sudo npm install -g` root-eigene Dateien, npm bricht
     // dann als Benutzer ab („Your cache folder contains root-owned files", Realfall MacBook 07.10.)
-    execFile(npm.cmd, [...npm.args, 'install', '--prefix', ziel, '--cache', path.join(ordner, '..', 'npm-cache'), '--no-audit', '--no-fund', '--omit=dev', '--loglevel=error', tgz], { timeout: 900_000, windowsHide: true, shell: npm.shell, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, PATH: pfad, PUPPETEER_SKIP_DOWNLOAD: '1', PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: '1' } }, (err, _out, stderr) => err ? reject(new Error(`npm install (${npm.args[0] ?? npm.cmd}):${String(stderr).trim().split('\n').slice(-4).join(' | ').slice(0, 400) || err.message}`)) : resolve());
+    execFile(npm.cmd, [...npm.args, 'install', '--prefix', ziel, '--cache', path.join(ordner, '..', 'npm-cache'), '--no-audit', '--no-fund', '--omit=dev', '--loglevel=error', tgz], { timeout: 900_000, windowsHide: true, shell: npm.shell, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, PATH: pfad, PUPPETEER_SKIP_DOWNLOAD: '1', PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: '1' } }, (err, _out, stderr) => err ? reject(new Error(`npm install (${npm.args[0] ?? npm.cmd}):${npmGrund(String(stderr)) || err.message}`)) : resolve());
   });
   const einstieg = einstiegVon(ordner, version);
   if (!existsSync(einstieg)) throw new Error(`Installation unvollständig: ${einstieg} fehlt`);

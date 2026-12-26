@@ -261,7 +261,7 @@ Die Prüfung geht nicht von einer festen Liste aus, sondern vom Bestand:
 - Home Assistant läuft als Container, daher gibt es keine Add-ons; der Kern wird seit A geprüft. Eigene Integrationen (HACS) werden nicht geprüft.
 - Nicht abgedeckt: .NET, Office und andere Microsoft-Produkte auf den Windows-Hosts; Access Points und Switches (NVD führt sie nicht); Verknüpfung der Mail mit dem Befund.
 - Windows- und SQL-Updates plant A2 nicht selbst, sie laufen über die eigenen Vorlagen.
-- Live-Beweis offen.
+- Live-Beweis 26.12. 10:53 (mit v2044): 128 Komponenten, 0 Quellenfehler, 13 MSRC-Abfragen, 9 neue Problems; vier Windows-Hosts auf dem Stand der Vorlage (26100.32230). pfSense fehlt in der CMDB und damit im Lauf; der Mail-Auslöser ist noch nicht live bewiesen.
 
 ### v2044 (26.12.2026) — NVD-Kennungen
 

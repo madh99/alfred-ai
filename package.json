@@ -14,7 +14,12 @@
   },
   "pnpm": {
     "overrides": {
-      "form-data": "^4.0.5"
+      "form-data": "^4.0.5",
+      "request": "npm:@cypress/request@^4.0.1",
+      "unzipper": "^0.12.5",
+      "basic-ftp": "^6.2.8",
+      "domutils": "^4.1.2",
+      "ccxt>ws": "^8.23.4"
     }
   },
   "devDependencies": {

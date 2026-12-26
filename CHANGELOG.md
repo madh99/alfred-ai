@@ -5,6 +5,14 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Security — Bibliotheken aktualisiert (v2045)
+
+- **Direkt genutzte Pakete:** `@whiskeysockets/baileys` 6.7.22 (CVE-2026-48063), `mongodb` 7 (CVE-2026-126837), `mssql` 12, `nodemailer` 10, `sharp` 0.35, `puppeteer` 26, `ccxt`, `ws`. Version für `baileys` bleibt fest vorgegeben; Herkunft und Unterschiede jeder neuen Version wurden geprüft.
+- **Indirekte Pakete:** Das Selbstupdate übernimmt `overrides` aus der Paketdatei in den Installationsordner. npm beachtet sie nur dort, bisher blieben `request`/`form-data` (CVE-2025-7783), `unzipper`, `domutils` und `basic-ftp` deshalb alt. Wirkt ab dem nächsten Update, weil die laufende Version installiert.
+- **Passender Browser:** Fehlt der von `puppeteer` verlangte Chrome, lädt Alfred genau diese Version beim ersten Start nach. Auf dem Server lag noch Chrome 148 vom Mai.
+- **Verständlicher Installationsfehler:** Die Meldung nennt den Grund statt der npm-Hinweise.
+- **Bewusst offen:** `zod` 3 (Speicherverbrauch bei übergroßen Sammlungen, Umstieg auf 4 ist eine eigene Umstellung), dazu vier mittlere Einträge zu `uuid` und `tough-cookie`.
+
 ### Fixed — Umbenannte Produkte und nicht mehr bewertete Zweige (v2044)
 
 - **Neue NVD-Kennungen:** NVD führt MySQL, nginx und Synapse inzwischen unter anderen Kennungen. Bisher fehlten dadurch alle neueren Lücken, bei MySQL seit Juli 2026. Alte und neue Kennung werden jetzt gemeinsam ausgewertet.

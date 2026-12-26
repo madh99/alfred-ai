@@ -1,3 +1,4 @@
+import { starteBrowser } from './browser-start.js';
 import type { SkillMetadata, SkillContext, SkillResult } from '@alfred/types';
 import path from 'node:path';
 import os from 'node:os';
@@ -149,10 +150,10 @@ export class BrowserSkill extends Skill {
       return this.browser;
     }
 
-    this.browser = await pup.launch({
+    this.browser = await starteBrowser(() => pup.launch({
       headless: true,
       args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
-    });
+    }));
 
     return this.browser;
   }
