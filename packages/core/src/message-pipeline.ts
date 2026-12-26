@@ -1021,6 +1021,7 @@ export class MessagePipeline {
       //    eigenen try/catch, Ergebnisse und Reihenfolge im Prompt sind unverändert.
       let memories: { key: string; value: string; category: string; type?: string; score?: number; updatedAt?: string }[] | undefined;
       const { istInterneMemory } = await import('./active-learning/interne-memories.js'); // v1216
+      const { istAbgeleiteterVorbehalt } = await import('./projekt/autopilot.js'); // v2047
       const syntheticInput = this.isSyntheticLabel(message.text);
       const hasAudioAttachment = message.attachments?.some(a => a.type === 'audio') ?? false;
       const skipMemories = syntheticInput && !hasAudioAttachment;
@@ -1048,12 +1049,12 @@ export class MessagePipeline {
               mem = [];
               for (const uid of kontextUserIds) {
                 for (const m of await this.embeddingService.semanticSearch(uid, message.text, 10)) {
-                  if (!istInterneMemory(m.key) && !seen.has(m.key)) { seen.add(m.key); mem.push(m); }
+                  if (!istInterneMemory(m.key) && !istAbgeleiteterVorbehalt(m) && !seen.has(m.key)) { seen.add(m.key); mem.push(m); }
                 }
               }
               for (const uid of kontextUserIds) {
                 for (const m of await this.memoryRepo.getRecentForPrompt(uid, 5)) {
-                  if (!istInterneMemory(m.key) && !seen.has(m.key)) { seen.add(m.key); mem.push(m); }
+                  if (!istInterneMemory(m.key) && !istAbgeleiteterVorbehalt(m) && !seen.has(m.key)) { seen.add(m.key); mem.push(m); }
                 }
               }
             } else {
@@ -1061,7 +1062,7 @@ export class MessagePipeline {
               mem = [];
               for (const uid of kontextUserIds) {
                 for (const m of await this.memoryRepo.getRecentForPrompt(uid, 20)) {
-                  if (!istInterneMemory(m.key) && !seen.has(m.key)) { seen.add(m.key); mem.push(m); }
+                  if (!istInterneMemory(m.key) && !istAbgeleiteterVorbehalt(m) && !seen.has(m.key)) { seen.add(m.key); mem.push(m); }
                 }
               }
             }
@@ -1089,7 +1090,7 @@ export class MessagePipeline {
         try {
           for (const uid of kontextUserIds) {
             for (const type of ['pattern', 'connection', 'correction'] as const) {
-              for (const m of await this.memoryRepo.getByType(uid, type, 5)) if (!istInterneMemory(m.key)) out.push({ key: m.key, value: m.value, category: m.category, type: m.type, updatedAt: m.updatedAt });
+              for (const m of await this.memoryRepo.getByType(uid, type, 5)) if (!istInterneMemory(m.key) && !istAbgeleiteterVorbehalt(m)) out.push({ key: m.key, value: m.value, category: m.category, type: m.type, updatedAt: m.updatedAt });
             }
           }
         } catch { /* non-critical */ }
@@ -1547,6 +1548,10 @@ export class MessagePipeline {
               lines.push(`\n### Anweisungen für diesen Projekt-Chat (Projekt auf einem Gerät)`);
               lines.push(`- **ZIEL-BINDUNG**: Arbeite NUR an diesem Projekt.`);
               lines.push(`- Bauen/Erweitern/Fixen ("baue X ein", "fix Y") → project_agent action=projekt_weiter projekt="${proj.name}" goal=<NUR der Wunsch des Owners>. Gerät, Verzeichnis, Prüfbefehle und Bestand kennt Alfred — nicht nachfragen.`);
+              // v2047 — Realfall eRolla 26.12.: erfundene Freigabeschritte und eine Rückfrage als Projektziel
+              lines.push(`- Freigaben: Der Owner bestätigt einen Lauf genau einmal mit der Startkarte. Push, Signieren, Upload zu TestFlight und die Abfrage bei Apple sind damit erledigt. NIE Sätze wie „vor dem Upload gesondert freigeben lassen“ in goal schreiben und dem Owner nie sagen, das brauche noch eine eigene Freigabe, außer er verlangt es selbst.`);
+              lines.push(`- Eine Rückfrage des Owners („warum …?“, „nicht fortgesetzt?“) ist KEIN Auftrag: aus dem Abschnitt oben oder mit projekt_akte beantworten. Einen angehaltenen Lauf mit project_agent action=resume task_id=<sat-…> fortsetzen, keinen neuen starten.`);
+              lines.push(`- Was dort über Builds in TestFlight steht, hat Alfred selbst bei Apple abgefragt. Es gilt und wird nicht als „unbestätigt“ bezeichnet.`);
               lines.push(`- Stand, Läufe, Etappen, Commits → project_agent action=projekt_akte projekt="${proj.name}".`);
               lines.push(`- Fragen zum Code, Stand oder Inhalt ("wie funktioniert …", "woher kommen …"): ZUERST im Abschnitt „Was Alfred zu diesem Projekt schon weiß“ nachsehen. Steht die Antwort dort, direkt antworten und sagen, worauf sie beruht (Etappenbericht, Commit oder frühere Antwort von Claude Code mit Datum). Sonst project_agent action=projekt_frage projekt="${proj.name}" frage=<Frage>: Claude Code liest nur, Alfred wartet auf die Antwort (bis ≈2 min) und bekommt sie als Ergebnis — erst DANN antworten, auf Basis dieser Antwort. Vor dem Ergebnis NIE eine eigene Vermutung als Antwort schreiben.`);
               lines.push(`- Projektregeln ("immer Changelog führen", "Commits auf Deutsch", "README pflegen") → project_agent action=projekt_konventionen projekt="${proj.name}" mit changelog/readme/conventional_commits=true|false oder regel=<Text>; ohne Parameter anzeigen.`);

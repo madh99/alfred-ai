@@ -46,6 +46,113 @@ export function ohneUploadSchritte(schritte: string[]): string[] {
     || !/xcode.{0,80}(account|konto|anmeld|team)|signier|signatur|signing|zertifikat|provisioning|schl(ü|ue)sselbund|keychain|transporter|app[- ]store[- ]connect.{0,20}(api|schl(ü|ue)ssel|key)|test\s?flight/i.test(t));
 }
 
+/** v2047 — Vorbehalt „erst nach Freigabe“ zu Push, Upload oder Zugang bei Apple; „TestFlight-Freigabe“ als Wort für das Bereitstellen zählt nicht. */
+const VORBEHALT = /(?:\b(?:ohne|nach|bis|erst|nur|vor|kein\w*|nicht|separat\w*|gesondert\w*|ausdr(?:ü|ue)cklich\w*)\b.{0,200}?(?:(?<!flight[- ])freigabe(?!pr(?:ü|ue)fung)|freigegeben|freigabepflichtig|genehmigung|zustimmung|best(?:ä|ae)tigung (?:des|vom|durch den) owner|beim owner nachfrag))|(?<!flight[- ])freigabe\w*.{0,60}(?:einhol|abwart|anforder|erbitt|(?:nö|noe)tig|erforderlich)/iu;
+const VORBEHALT_THEMA = /push|upload|hochlad|hochgeladen|test\s?flight|token|apple/i;
+/** bleibt immer eine echte Grenze des Owners */
+const ECHTE_GRENZE = /app[- ]?store(?![- ]?connect)|einreich|veröffentlich|kauf|kosten|lösch/i;
+const NACH_FREIGABE = /^(?:nur\s+|erst\s+)?nach\s+(?:(?:gesonderter|separater|ausdrücklicher|erteilter|deiner)\s+)*(?:owner-)?freigabe(?:\s+(?:des|durch den)\s+owners?)?[,:]?\s+/iu;
+
+const saetze = (t: string): string[] => t.split(/(?<=[.!?])\s+(?=[\p{Lu}„"])|\n+/u).map(x => x.trim()).filter(Boolean);
+const istVorbehalt = (satz: string): boolean => VORBEHALT_THEMA.test(satz) && VORBEHALT.test(satz) && !ECHTE_GRENZE.test(satz);
+
+/** Verlangt der Text selbst eine Freigabe vor Push oder Upload? */
+export function hatVorbehalt(text: string): boolean { return saetze(text).some(x => istVorbehalt(x) || NACH_FREIGABE.test(x)); }
+
+/** Hat der Owner in seinen eigenen Worten einen Vorbehalt genannt? Im Zweifel ja; „du hast alle Freigaben“ ist keiner. */
+export function ownerWillVorbehalt(anfrage: string): boolean {
+  return /freigabe|freigeb|genehmig|zustimm|best(ä|ae)tig|frag\w*\b.{0,25}\b(mich|vorher|zuerst|nach)|(kein\w*|nicht|ohne|noch nicht)\b.{0,30}(push|upload|hochlad|test\s?flight)|\bwart(e|en)\b|stopp|\bnur lokal/i.test(zielBereinigen(anfrage).ziel);
+}
+
+/**
+ * v2047 — Realfall eRolla 26.12.: Aus „mach Build 11“ wurde im Ziel „vor jedem Push gesonderte ausdrückliche Freigabe einholen“, und zwei
+ * Läufe endeten ohne Ergebnis. Solche Sätze entfernen, wenn der Owner sie nicht verlangt hat (das prüft der Aufrufer); was wegfällt,
+ * steht auf der Startkarte. Grenzen zu App-Store, Kosten und Löschen bleiben immer stehen.
+ */
+export function ohneErfundeneVorbehalte(ziel: string): { ziel: string; entfernt: string[] } {
+  const entfernt: string[] = [];
+  const zeilen = ziel.split('\n').map(z => saetze(z).flatMap((x) => {
+    const m = NACH_FREIGABE.exec(x);
+    if (m && x.length - m[0].length > 25) {
+      const rest = x.slice(m[0].length);
+      entfernt.push(eineZeile(m[0], 120));
+      return [rest.charAt(0).toUpperCase() + rest.slice(1)];
+    }
+    if (!istVorbehalt(x)) return [x];
+    entfernt.push(eineZeile(x, 240));
+    return [];
+  }).join(' '));
+  if (!entfernt.length) return { ziel, entfernt };
+  const neu = zeilen.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return neu.replace(/[^\p{L}]/gu, '').length < 12 ? { ziel, entfernt: [] } : { ziel: neu, entfernt };
+}
+
+/** Etappen, die nur eine Freigabe einholen, die das Ja zur Startkarte schon enthält, sind keine Arbeit. */
+export function ohneFreigabeEtappen(plan: string[]): string[] {
+  const neu = plan.map((p) => {
+    const m = NACH_FREIGABE.exec(p);
+    if (m) { const r = p.slice(m[0].length); return r.charAt(0).toUpperCase() + r.slice(1); }
+    return istVorbehalt(p) && /(einhol|abwart|anforder|erbitt|anhalten|nachfrag)/i.test(p) && !/\b(bau\w*|erstell\w*|implementier\w*|umsetz\w*|signier\w*|archiv\w*|test(s|en)\b)/i.test(p) ? '' : p;
+  }).filter(Boolean);
+  return neu.length ? neu : plan;
+}
+
+/** Bitten um eine Freigabe für Push, Upload oder den Stand bei Apple: Das macht Alfred im freigegebenen Lauf selbst. */
+export function ohneFreigabeBitten(schritte: string[]): string[] {
+  return schritte.filter(t => ECHTE_GRENZE.test(t) || !(/\b(gib|gebe|erteil\w*|best(ä|ae)tig\w*|entscheid\w*|genehmig\w*|freigabe|freigeben)\b/i.test(t) && /\bpush|gepusht|upload|hochgeladen|hochlad|zugangstoken|bei apple/i.test(t)));
+}
+
+/**
+ * v2047 — Aus Gesprächen abgeleitete „Verbindungen“ wie „nächster Build erst nach Freigabe“ kamen als Tatsache in jeden Auftrag zurück.
+ * Gilt nur für abgeleitete Merksätze zu App-Builds; Regeln und Korrekturen des Owners sind davon nie betroffen.
+ */
+export function istAbgeleiteterVorbehalt(m: { type?: string; key?: string; value: string }): boolean {
+  if (m.type !== 'connection' && !/(^|_)connection(_|$)/.test(m.key ?? '')) return false;
+  if (!/test\s?flight|git-?push|app store connect/i.test(m.value)) return false;
+  return istVorbehalt(m.value) || saetze(m.value).some(istVorbehalt)
+    || /(pending|awaiting|requires?)\b.{0,40}\b(ok|approval|confirmation)|should wait|not yet (confirmed|verified)|sollte\b.{0,30}\berst (nach|wenn)|vor dem nächsten (upload|build)/i.test(m.value);
+}
+
+/**
+ * v2047 — Kommt der Lauf ohne den Owner nicht weiter? Zeilen „BLOCKIERT: …“; dazu, ohne diese Zeile, ein Handgriff mit „danach Etappe neu
+ * starten“ oder ein Bericht, der mit „gestoppt/angehalten“ beginnt (Realfall eRolla 26.12.: Datei fehlte, nur Doku geändert, Tests grün,
+ * Etappe „abgenommen“).
+ */
+export function blocker(ergebnis: string): string[] {
+  const nein = /^(nichts|nein|keine?r?|none|-|–|entfällt)\b/i;
+  const direkt = [...new Set([...ergebnis.matchAll(/^[\s>*_-]*BLOCKIERT:[*_\s]*(.+)$/gm)].map(m => eineZeile(m[1]!.replace(/\*\*/g, ''), 300)).filter(t => t && !nein.test(t)))].slice(0, 6);
+  const owner = ownerSchritte(ergebnis);
+  if (direkt.length) return direkt;
+  const neuStart = owner.filter(t => /\b(danach|dann|anschließend)\b.{0,80}\b(neu starten|erneut starten|fortsetzen|weitermachen)/i.test(t));
+  if (neuStart.length) return neuStart;
+  return /\b(gestoppt|angehalten)\b/i.test(ergebnis.trim().slice(0, 300)) ? owner : [];
+}
+
+/** v2047 — Punkte unter „Offen“ in einem Bericht (Überschrift oder fette Zeile, danach Aufzählung). */
+export function offenePunkte(bericht: string, max = 4): string[] {
+  const z = bericht.split(/\r?\n/);
+  const i = z.map(l => /^[\s#>*_]*offen(?:\s+bleibt)?\b[^.]{0,60}$/i.test(l)).lastIndexOf(true);
+  if (i < 0) return [];
+  const punkte: string[] = [];
+  for (const l of z.slice(i + 1)) {
+    if (!l.trim()) { if (punkte.length) break; continue; }
+    const m = /^\s*(?:[-*•]|\d+\.)\s+(.+)$/.exec(l);
+    if (!m) break;
+    punkte.push(eineZeile(m[1]!.replace(/\*\*/g, ''), 220));
+  }
+  return punkte.slice(0, max);
+}
+
+/**
+ * v2047 — Eine Rückfrage ist kein Auftrag (Realfall 26.12. 13:31: „den angehaltenen Punkt nicht fortgesetzt ?“ lief als Projektziel).
+ * Bitten in Frageform („kannst du … einbauen?“) bleiben Aufträge.
+ */
+export function istRueckfrage(text: string): boolean {
+  const t = text.replace(/^.*Schlüssel:.*$/gm, '').trim();
+  if (!/\?\s*$/.test(t) || t.length > 300 || t.includes('\n')) return false;
+  return !/\b(bitte|kannst|könntest|kannsd|würdest|magst|willst|können wir|könnten wir|sollen wir|soll|sollte|sollten|mach|bau|füge|ändere|erstelle|ergänze|behebe|fixe?)\b/i.test(t);
+}
+
 /** Zeile „TESTFLIGHT: <Pfad>.xcarchive“ (die letzte zählt). */
 export function testflightArchiv(ergebnis: string): string | undefined {
   const l = [...ergebnis.matchAll(/^[\s>*_-]*TESTFLIGHT:[*_\s]*[`"„]?([^\n`"“]+?\.xcarchive)\/?[`"“*\s.]*$/gm)];
@@ -155,7 +262,8 @@ export function autopilotRegeln(o: { ersteEtappe?: boolean; windows?: boolean; o
     'Autopilot: Der Owner hat diesen Lauf bis zum Ziel freigegeben. Triff übliche Entscheidungen selbst, behebe Fehler selbst und warte auf keine Bestätigung.',
     ...(o.ersteEtappe ? ['Erste Etappe: Stell zuerst fest, was das GANZE Projekt bis zum Ziel braucht (Programme, Versionen, Anmeldungen, Lizenzen), und melde am Ende alles Fehlende auf einmal mit den Zeilen FEHLT und OWNER, nicht erst in der Etappe, die es braucht.'] : []),
     'Fehlt ein Programm systemweit, installiere es nicht selbst, sondern schreib am Ende je Programm eine eigene Zeile „FEHLT: <name>“ (nur der Name, z. B. blender, unity, rosetta, ffmpeg). Alfred installiert es und startet die Etappe neu. Projekt-lokale Abhängigkeiten installierst du selbst.',
-    'Kann etwas wirklich nur ein Mensch tun und du kommst ohne es nicht weiter (Anmeldung, Lizenz, Konto), schreib am Ende je Punkt eine eigene Zeile „OWNER: <genauer Handgriff in einem Satz>“. Anmeldungen und Lizenzen sind nie ein „FEHLT“.',
+    'Kann etwas wirklich nur ein Mensch tun (Anmeldung, Lizenz, Konto, Prüfung am echten Gerät), schreib am Ende je Punkt eine eigene Zeile „OWNER: <genauer Handgriff in einem Satz>“; hält es diese Etappe auf, stattdessen „BLOCKIERT: …“. Anmeldungen und Lizenzen sind nie ein „FEHLT“.',
+    'Pushen, Signieren, Hochladen und den Stand bei Apple erledigt Alfred nach der Etappe selbst. Dafür brauchst du keine Freigabe; bitte nicht darum und halte deswegen nicht an, außer das Projektziel verlangt es ausdrücklich.',
     `Nie ohne den Owner: ${IMMER_FRAGEN}. Dafür gilt ebenfalls die Zeile OWNER.`,
     ...(o.ohnePruefung ? [`Das Projekt hat noch keine Prüfbefehle. Lege jetzt ${o.windows ? 'tools/pruefen.ps1' : 'tools/pruefen.sh'} an (oder ergänze es): ohne Oberfläche, unter 9 Minuten, prüft Bauen und Tests, soweit sie schon möglich sind, und endet nur mit Exit 0, wenn wirklich alles in Ordnung ist. Was noch nicht prüfbar ist, gibt es als Hinweis aus. Alfred nimmt damit jede Etappe ab.`] : []),
     ...(o.testflight ? ['TestFlight: Baue nur das Archiv (xcodebuild archive … CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO) in einen Ordner des Projekts; braucht die App Entitlements, signiere sie danach ad hoc (codesign --sign - --entitlements …). Nicht signieren, exportieren oder hochladen, kein Xcode-Fenster, keinen Schlüsselbund anfassen: Das macht Alfred mit eigenem Zugang; Xcode-Konto, Zertifikate, API-Schlüssel und Stand bei Apple brauchst du nicht zu prüfen, und sie sind nie ein Grund für eine Zeile OWNER. Die Buildnummer muss höher sein als bei jedem früheren Upload. Ist das Archiv fertig und geprüft, schreib am Ende eine eigene Zeile „TESTFLIGHT: <Pfad im Projekt>.xcarchive“.'] : []),
@@ -163,5 +271,11 @@ export function autopilotRegeln(o: { ersteEtappe?: boolean; windows?: boolean; o
     ...(o.hinweise?.length ? ['Seit dem letzten Versuch:', ...o.hinweise.map(h => `- ${eineZeile(h, 600)}`)] : []),
   ];
 }
+
+/** v2047 — für jede Etappe und jeden Fix, auch ohne Autopilot. */
+export const BLOCKIERT_REGEL = 'Fehlt dir etwas vom Owner, ohne das diese Etappe nicht machbar ist (eine Datei, eine Angabe, ein Zugang), dann hör auf: keine Ersatzarbeit, kein Eintrag in Doku oder CHANGELOG, kein Commit dafür. Schreib am Ende eine eigene Zeile „BLOCKIERT: <was genau fehlt und wohin es gehört, in einem Satz>“. Alfred fragt den Owner und startet die Etappe danach neu. Offene Punkte, die diese Etappe nicht aufhalten, gehören unter „Offen“.';
+
+/** v2047 — Zusatz für den Planer: der Autopilot deckt diese Schritte ab. */
+export const PLAN_REGEL = 'Für den Plan gilt: Der Owner gibt den ganzen Lauf mit der Startkarte frei. Plane keine Etappe zum Einholen oder Abwarten von Freigaben und keine eigene Etappe, die nur Werkzeuge, Versionen oder den Ausgangsstand prüft (das gehört an den Anfang der ersten Arbeitsetappe). Pushen, Signieren, Hochladen zu TestFlight und den Stand bei Apple erledigt Alfred selbst.';
 
 export const TESTFLIGHT_ETAPPE = 'iOS-Archiv mit neuer Buildnummer bauen, prüfen und für TestFlight melden';

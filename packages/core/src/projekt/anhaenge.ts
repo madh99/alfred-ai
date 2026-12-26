@@ -20,7 +20,7 @@ export const ANHANG_MAX_DATEIEN = 6;
  * Schlüssel aus dem ausdrücklichen Parameter und aus dem Auftragstext (das Modell übernimmt die Upload-Zeile oft wörtlich).
  * Nur Dateien des Owners (Präfix = Owner-ID), ohne Pfad-Ausbruch, ohne Dubletten, höchstens ANHANG_MAX_DATEIEN.
  */
-export function anhangSchluessel(text: string, owner: string, explizit?: unknown): string[] {
+export function anhangSchluessel(text: string, owner: string, explizit?: unknown, max = ANHANG_MAX_DATEIEN): string[] {
   const roh: string[] = [];
   if (Array.isArray(explizit)) roh.push(...explizit.map(x => String(x)));
   else if (typeof explizit === 'string' && explizit.trim()) roh.push(...explizit.split(/[\s,]+/));
@@ -33,7 +33,16 @@ export function anhangSchluessel(text: string, owner: string, explizit?: unknown
     if (!owner || !k.startsWith(`${owner}/`) || k.includes('..') || k.includes('\\')) continue;
     if (!aus.includes(k)) aus.push(k);
   }
-  return aus.slice(0, ANHANG_MAX_DATEIEN);
+  return aus.slice(0, max);
+}
+
+/**
+ * v2047 — Ohne die mitgeschickten Dateien nicht starten (Realfall eRolla 26.12.: ZIP mit 18,5 MB dreimal still weggelassen, drei Läufe
+ * ohne Ergebnis). undefined = alles angekommen.
+ */
+export function anhangFehlerText(fehler: string[], geraet: string): string | undefined {
+  if (!fehler.length) return undefined;
+  return `Nicht gestartet, weil nicht alle Dateien auf ${geraet} angekommen sind: ${fehler.join('; ')}. Es sind keine Kosten entstanden. Schick die Dateien noch einmal oder leg sie auf ${geraet} in den Projektordner und nenn mir den Pfad.`;
 }
 
 /** Zusatz zum Auftrag: wo die Dateien im Projektordner liegen (relativ), damit Claude Code sie mit Read ansieht. */
@@ -46,4 +55,15 @@ export function anhangHinweis(pfade: string[]): string {
 export function anhangName(schluessel: string): string {
   const basis = schluessel.split('/').pop() ?? 'anhang';
   return basis.replace(/^\d{4}-\d{2}-\d{2}T[\d-]+Z_/, '') || 'anhang';
+}
+
+/** Nur die Worte des Owners, ohne die Upload-Zeilen mit Schlüsseln. */
+export function anhangTextOhneZeilen(text: string): string {
+  return text.split('\n').filter(z => !/Schlüssel:/.test(z)).join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/** Gleicher Inhalt nur einmal (der erste Name bleibt); nicht lesbare Dateien bleiben stehen, damit sie gemeldet werden. */
+export function ohneDubletten<T extends { data?: Buffer }>(dateien: T[], pruefsumme: (d: Buffer) => string): T[] {
+  const da = new Set<string>();
+  return dateien.filter((d) => { if (!d.data) return true; const h = pruefsumme(d.data); if (da.has(h)) return false; da.add(h); return true; });
 }

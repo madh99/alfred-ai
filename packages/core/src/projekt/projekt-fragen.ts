@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { testflightText } from './akten.js';
 
 /**
  * v1432 — Frage zum Projekt im Projektfaden (Realfall 13.10. 18:08/18:14: Alfred schrieb eine eigene Antwort, eine Minute später kam
@@ -78,6 +79,7 @@ export class FrageWarten<T> {
 interface LaufFuerWissen {
   id: string; ziel: string; status: string; start: number; aktualisiert: number;
   erledigt: Array<{ nr: number; etappe: string; ok: boolean; zusammenfassung?: string; text?: string; dateien?: string[]; dateienAnzahl?: number; commit?: { sha: string; titel: string } }>;
+  /** v2047 */ grund?: string; frage?: { text: string }; testflight?: { build?: string; stand?: string; phase?: string };
 }
 
 const datum = (ms: number): string => new Date(ms).toLocaleString('de-AT', { timeZone: 'Europe/Vienna', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -87,8 +89,11 @@ const kurz = (t: string, n: number): string => { const s = t.replace(/\s+/g, ' '
 export function projektWissen(laeufe: LaufFuerWissen[], antworten: FrageAntwort[], max = 7000): string | undefined {
   const z: string[] = [];
   for (const l of [...laeufe].sort((a, b) => b.start - a.start).slice(0, 2)) {
-    if (!l.erledigt.length) continue;
-    z.push(`Lauf ${l.id} (${l.status}, ${datum(l.aktualisiert)}): ${kurz(l.ziel, 160)}`);
+    const tf = testflightText(l.testflight); // v2047 — Realfall 26.12.: „Build 10 nicht bestätigt“, obwohl Alfred ihn selbst geprüft hatte
+    if (!l.erledigt.length && !tf && !l.frage) continue;
+    z.push(`Lauf ${l.id} (${l.status}${l.grund ? `: ${kurz(l.grund, 120)}` : ''}, ${datum(l.aktualisiert)}): ${kurz(l.ziel, 160)}`);
+    if (tf) z.push(`- TestFlight, von Alfred bei Apple abgefragt: ${tf}`);
+    if (l.frage) z.push(`- Wartet auf den Owner: ${kurz(l.frage.text, 400)}`);
     for (const e of l.erledigt.slice(-6)) {
       const dateien = e.dateien?.length ? ` — Dateien: ${e.dateien.slice(0, 8).join(', ')}${(e.dateienAnzahl ?? e.dateien.length) > 8 ? ` (+${(e.dateienAnzahl ?? e.dateien.length) - 8})` : ''}` : '';
       z.push(`- Etappe ${e.nr} ${e.ok ? '✅' : '❌'} ${kurz(e.etappe, 100)}${e.commit ? ` — Commit ${e.commit.sha.slice(0, 7)} „${kurz(e.commit.titel, 80)}“` : ''}${dateien}`);

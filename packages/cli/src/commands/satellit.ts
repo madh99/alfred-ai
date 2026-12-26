@@ -40,6 +40,20 @@ import { outlookVorhanden, excelVorhanden, outlookPosteingang, outlookKonten, ou
 
 /** v1229 — eine Browser-Hand je Satellit-Prozess (eigenes Profil, sichtbares Fenster). */
 let browserHand: BrowserHand | undefined;
+/** v1249, v2047 — große Datei blockweise vom Server holen (Range), mit Wiederaufnahme; die Prüfsumme prüft der Aufrufer. */
+export async function vomServerHolen(k: GeraetKonfig, downloadId: string, groesse: number, blockGroesse: number, anfrage: typeof geraetAnfrage = geraetAnfrage): Promise<Buffer<ArrayBuffer>> {
+  const block = blockGroesse > 0 ? blockGroesse : 4 * 1024 * 1024;
+  const teile: Buffer[] = []; let offset = 0; let fehler = 0;
+  while (offset < groesse) {
+    try {
+      const r = await anfrage(k, 'GET', `/api/geraete/dateien/${encodeURIComponent(downloadId)}`, undefined, { headers: { Range: `bytes=${offset}-${Math.min(offset + block, groesse) - 1}` } });
+      if (r.status !== 206 || r.data.length === 0) throw new Error(`HTTP ${r.status}`);
+      teile.push(r.data); offset += r.data.length;
+    } catch (err) { if (++fehler > 5) throw err; await new Promise(res => setTimeout(res, 1000 * fehler)); }
+  }
+  return Buffer.concat(teile);
+}
+
 function browser(k: GeraetKonfig): BrowserHand {
   if (!browserHand) browserHand = new BrowserHand({ executablePath: (k as GeraetKonfig & { browserPfad?: string }).browserPfad });
   return browserHand;
@@ -423,9 +437,14 @@ export async function fuehreAus(k: GeraetKonfig, aktion: string, params: Record<
     case 'projekt_anhaenge': { // v1424 — Anhänge des Owners für Claude Code (Frage/Weiterarbeit)
       const projekt = pfadVon(params, 'projekt', 'pfad', 'path', 'verzeichnis', ...PROJEKT_ERSATZ);
       if (!projekt || !istPfadErlaubt(projekt, frei) || !existsSync(projekt)) return { success: false, error: `Projektverzeichnis nicht freigegeben (Schreibrecht nötig) oder fehlt: ${projekt ?? '-'}` };
-      const inhalt = typeof params.inhaltBase64 === 'string' ? Buffer.from(params.inhaltBase64, 'base64') : undefined;
+      let inhalt = typeof params.inhaltBase64 === 'string' ? Buffer.from(params.inhaltBase64, 'base64') : undefined;
+      if (!inhalt && typeof params.downloadId === 'string') { // v2047 — über 8 MB blockweise
+        const groesse = Number(params.groesse ?? 0);
+        if (!groesse || groesse > TRANSFER_GROSS_MAX_BYTES) return { success: false, error: 'Größe fehlt oder zu groß' };
+        inhalt = await vomServerHolen(k, params.downloadId, groesse, Number(params.blockGroesse ?? 0));
+      }
       if (!inhalt || inhalt.length === 0) return { success: false, error: 'Kein Inhalt' };
-      if (inhalt.length > TRANSFER_MAX_BYTES) return { success: false, error: 'Datei zu groß' };
+      if (inhalt.length > TRANSFER_GROSS_MAX_BYTES) return { success: false, error: 'Datei zu groß' };
       if (typeof params.sha256 === 'string' && sha256Hex(inhalt) !== params.sha256) return { success: false, error: 'Prüfsumme stimmt nicht' };
       try {
         const rel = anhangInsProjekt(projekt, String(params.ordner ?? ''), sichererDateiname(params.dateiName), inhalt, eindeutigerName);
@@ -685,17 +704,9 @@ export async function fuehreAus(k: GeraetKonfig, aktion: string, params: Record<
       let inhalt = typeof params.inhaltBase64 === 'string' ? Buffer.from(params.inhaltBase64, 'base64') : undefined;
       if (!inhalt && typeof params.downloadId === 'string') {
         // v1249 — große Datei blockweise vom Server holen (Range), mit Wiederaufnahme
-        const groesse = Number(params.groesse ?? 0); const blockGroesse = Number(params.blockGroesse ?? 4 * 1024 * 1024);
+        const groesse = Number(params.groesse ?? 0);
         if (!groesse || groesse > TRANSFER_GROSS_MAX_BYTES) return { success: false, error: 'Größe fehlt oder zu groß' };
-        const teile: Buffer[] = []; let offset = 0; let fehler = 0;
-        while (offset < groesse) {
-          try {
-            const r = await geraetAnfrage(k, 'GET', `/api/geraete/dateien/${params.downloadId}`, undefined, { headers: { Range: `bytes=${offset}-${Math.min(offset + blockGroesse, groesse) - 1}` } });
-            if (r.status !== 206 || r.data.length === 0) throw new Error(`HTTP ${r.status}`);
-            teile.push(r.data); offset += r.data.length;
-          } catch (err) { if (++fehler > 5) throw err; await new Promise(res => setTimeout(res, 1000 * fehler)); }
-        }
-        inhalt = Buffer.concat(teile);
+        inhalt = await vomServerHolen(k, params.downloadId, groesse, Number(params.blockGroesse ?? 0));
       }
       if (!inhalt) return { success: false, error: 'Kein Inhalt vom Server erhalten' };
       if (inhalt.length > TRANSFER_GROSS_MAX_BYTES) return { success: false, error: 'Datei zu groß' };

@@ -15,7 +15,8 @@ import { createLogger } from '@alfred/logger';
 import { Database, ConversationRepository, UserRepository, AuditRepository, MemoryRepository, ReminderRepository, NoteRepository, EmbeddingRepository, LinkTokenRepository, BackgroundTaskRepository, ScheduledActionRepository, DocumentRepository, TodoRepository, WatchRepository, SummaryRepository, UsageRepository, CalendarNotificationRepository, ConfirmationRepository, ActivityRepository, SkillHealthRepository, WorkflowRepository, FeedbackRepository, SkillStateRepository, KnowledgeGraphRepository, BmwTelematicRepository, ServiceUsageRepository, CmdbRepository, ItsmRepository, AgentConventionsRepository, type AsyncDbAdapter } from '@alfred/storage';
 import { aktuellerKostenZweck, mitKostenZweck } from './kosten-zweck.js'; // v1506 D5, v1511
 import { FolgeAuftraege } from './projekt/folgeauftraege.js'; // v1512 P1
-import { autopilotKarte, testflightZiel, zielBereinigen } from './projekt/autopilot.js'; // v2034
+import { autopilotKarte, istRueckfrage, ohneErfundeneVorbehalte, ownerWillVorbehalt, testflightZiel, zielBereinigen } from './projekt/autopilot.js'; // v2034, v2047
+import { anhangFehlerText, anhangTextOhneZeilen, ohneDubletten } from './projekt/anhaenge.js'; // v2047
 import { ConfigLoader, reloadDotenv } from '@alfred/config';
 import { ProjektFragen, FrageWarten, projektWissen, quelleZeile } from './projekt/projekt-fragen.js'; // v1432
 import { zielPruefen, zielText, zielName, nachkontrolle, DeployFreigaben, zielBestaetigt, forgeTokenFuer, tokenHinweis, aufHttps, stufenAus, stufenSpeicher, naechsteStufe, STUFEN, gitlabRepoAnlegen, repoPfad, type DeployZiel, type Stufe } from './projekt/deploy-ziel.js'; // v1437 B14, v1438
@@ -19859,10 +19860,11 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
     };
     /** Gemeinsamer Start (start und projekt_weiter): Verzeichnis prüfen, Akte und Bestand ermitteln, Plan erstellen, Owner fragen. */
     const planeLauf = async (g: { id: string; name: string; aktionen: string[] }, o: { projekt: string; ziel: string; befehle: string[]; input: Record<string, unknown>; context: import('@alfred/types').SkillContext; name?: string; /** v1512 — aus der Warteschlange */ folge?: { hinweis?: string; ohneRueckfrage?: boolean } }) => {
-      const { projekt, befehle, input, context } = o;
+      const { projekt, befehle, context } = o;
+      let input = o.input;
       // v2034 — „du hast alle Freigaben“ ist kein Projektziel (Realfall 25.12.: der Satz lief als Ziel eines eigenen Laufs)
       const zb = zielBereinigen(o.ziel);
-      const ziel = zb.ziel;
+      let ziel = zb.ziel;
       if (zb.leer && zb.freigabe) return { success: false, error: 'Das ist eine Freigabe, kein Projektziel. Für einen laufenden Lauf: projekt_autopilot projekt=<Name> autopilot=true (der Owner bestätigt einmal). Für neue Arbeit goal mit dem eigentlichen Ziel angeben; die Startkarte gibt den Lauf dann bis zum Ziel frei.' };
       if (!g.aktionen.includes('auftrag_starten') || !g.aktionen.includes('pruefen_befehl')) return { success: false, error: `Auf ${g.name} fehlt Claude Code oder die Prüfaktion (Satellit ≥ 1383 und claude im PATH nötig)` };
       // v1512 P1 — nie zwei Läufe im selben Verzeichnis (Owner 19.10.): läuft dort einer oder warten schon Folgeaufträge, wird
@@ -19870,8 +19872,17 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       if (!o.folge) {
         const aktiv = projekte.aktivImVerzeichnis(g.id, projekt);
         const wartend = folge.reihe(g.id, projekt).length;
+        // v2047 — Freigabevorbehalte, die der Owner nicht genannt hat, gehören nicht ins Ziel. Nur mit Autopilot, nur wenn seine eigenen
+        // Worte vorliegen, und nur, wenn eine Startkarte folgt: dort steht, was entfernt wurde.
+        const { freigaben_entfernt: _fremd, ...ohneFeld } = input; input = ohneFeld;
+        const worte = (context.anfrageText ?? '').trim();
+        const akteId = aktiv?.akteId ?? projekte.letzterImVerzeichnis(g.id, projekt)?.akteId;
+        if (worte && input.autopilot !== false && !ownerWillVorbehalt(worte) && !((aktiv || wartend) && akteId && await this.folgeAutoAn(akteId))) {
+          const v = ohneErfundeneVorbehalte(ziel);
+          if (v.entfernt.length) { ziel = v.ziel; input = { ...input, freigaben_entfernt: v.entfernt.join(' | ').slice(0, 900) }; this.logger.info({ projekt, entfernt: v.entfernt }, 'v2047 erfundene Freigabevorbehalte aus dem Ziel entfernt'); }
+        }
         if (aktiv || wartend) {
-          const startOpt = Object.fromEntries(Object.entries(input).filter(([k]) => ['budget_usd', 'max_stunden', 'sudo_sperre', 'autopilot'].includes(k)));
+          const startOpt = Object.fromEntries(Object.entries(input).filter(([k]) => ['budget_usd', 'max_stunden', 'sudo_sperre', 'autopilot', 'freigaben_entfernt'].includes(k)));
           const { eintrag, position } = folge.einreihen({ geraetId: g.id, geraet: g.name, projekt, ziel, befehle, input: startOpt, ...(o.name ? { name: o.name } : {}),
             ...(context.chatId ? { herkunft: { chatId: context.chatId, platform: context.platform } } : {}), ...(aktiv?.akteId ? { akteId: aktiv.akteId } : {}), ...(aktiv ? { nach: aktiv.id } : {}) });
           const auto = aktiv?.akteId ? await this.folgeAutoAn(aktiv.akteId) : false;
@@ -19909,7 +19920,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       // v2034 — Autopilot ist Standard: die Startkarte nennt genau, was das Ja umfasst. Ein Folgelauf OHNE Startkarte erbt ihn nur, wenn
       // der vorige Lauf im Verzeichnis ihn schon hatte (sonst hat der Owner ihn nie bestätigt).
       const autopilot = input.autopilot !== false && (!o.folge?.ohneRueckfrage || projekte.letzterImVerzeichnis(g.id, projekt)?.autopilot === true);
-      const s = await projekte.starte({ ...(autopilot ? { autopilot: { upload: g.aktionen.includes('testflight_hochladen') } } : {}), geraetId: g.id, geraet: g.name, projekt, ziel, pruefBefehle: befehle, grenzen, herkunft: context.chatId ? { chatId: context.chatId, platform: context.platform } : undefined, ownerId: owner(), verzeichnisNeu, gitUebernehmen, akteId: akte?.id, akteName, nameNeu: !akte && !o.name?.trim(), kontext, umgebung: umgebungZeile(bestand?.umgebung), vorgefunden: bestand?.offen, ...(o.folge?.ohneRueckfrage ? { ohneRueckfrage: true } : {}), ...(o.folge?.hinweis ? { hinweis: o.folge.hinweis } : {}), // v1512
+      const s = await projekte.starte({ ...(autopilot ? { autopilot: { upload: g.aktionen.includes('testflight_hochladen') } } : {}), geraetId: g.id, geraet: g.name, projekt, ziel, pruefBefehle: befehle, grenzen, herkunft: context.chatId ? { chatId: context.chatId, platform: context.platform } : undefined, ownerId: owner(), verzeichnisNeu, gitUebernehmen, akteId: akte?.id, akteName, nameNeu: !akte && !o.name?.trim(), kontext, umgebung: umgebungZeile(bestand?.umgebung), vorgefunden: bestand?.offen, ...(o.folge?.ohneRueckfrage ? { ohneRueckfrage: true } : {}), ...(o.folge?.hinweis || input.freigaben_entfernt ? { hinweis: [o.folge?.hinweis, input.freigaben_entfernt ? `Aus dem Ziel entfernt, weil du es nicht verlangt hast: ${String(input.freigaben_entfernt)}. Willst du es doch, sag Nein und schreib es dazu.` : ''].filter(Boolean).join('\n') } : {}), // v1512, v2047
         // v1409 R3b — Projekt-Option (Tag) oder Start-Option; die Geräte-Einstellung meldet der Satellit beim Lesen
         sudoSperre: akte?.sudoSperre || input.sudo_sperre === true ? 'projekt' : (lesen?.data as { sudoSperreGeraet?: boolean } | undefined)?.sudoSperreGeraet ? 'geraet' : undefined });
       if (input.sudo_sperre === true && akte && !akte.sudoSperre && ow && aktenRepo) await aktenRepo.setzeSudoSperre(ow, akte.id, true).catch(() => undefined);
@@ -20029,7 +20040,24 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
         if (!g) return { success: false, error: `${t.akte.geraet} ist gerade nicht verbunden — ${t.akte.name} kann erst weitergehen, wenn das Gerät online ist` };
         const zielRoh = String(input.goal ?? '').trim();
         if (!zielRoh) return { success: false, error: `goal fehlt: was soll am Projekt ${t.akte.name} als Nächstes passieren?` };
+        // v2047 — eine Rückfrage startet keinen Lauf (Realfall 26.12.: „den angehaltenen Punkt nicht fortgesetzt ?“ wurde zum Projektziel)
+        if (istRueckfrage(zielRoh)) {
+          const l = [...laeufeVon(t.akte.id)].sort((a, b) => b.start - a.start)[0];
+          this.logger.info({ projekt: t.akte.id, lauf: l?.id }, 'v2047 Rückfrage statt Auftrag, kein Lauf gestartet');
+          const stand = !l ? 'Es gab noch keinen Lauf.'
+            : l.status === 'wartet_owner' ? `Der Lauf ${l.id} wartet auf dich: ${(l.frage?.text ?? '').slice(0, 600)}`
+            : l.status === 'laeuft' ? `Der Lauf ${l.id} arbeitet gerade an Etappe ${l.nr}/${l.plan.length}.`
+            : l.status === 'angehalten' ? `Der Lauf ${l.id} ist angehalten${l.grund ? ` (${l.grund})` : ''}. „Fortsetzen“ macht bei Etappe ${l.nr}/${l.plan.length} weiter.`
+            : `Der letzte Lauf ${l.id} ist ${l.status}${l.grund ? ` (${l.grund})` : ''}.`;
+          return { success: true, data: { rueckfrage: true, ...(l ? { lauf: l.id, status: l.status } : {}) }, display: `Das ist eine Frage, kein Auftrag. Ich habe nichts gestartet. ${stand}` };
+        }
         const anh = await this.projektAnhaengeAblegen(g, t.akte.pfad, t.o, zielRoh, input.anhaenge, context); // v1424
+        const anhFehler = anhangFehlerText(anh.fehler, g.name);
+        if (anhFehler) return { success: false, error: anhFehler };
+        if (anh.pfade.length) {
+          const w = projekte.nachreichen(g.id, t.akte.pfad, `Der Owner hat nachgereicht: ${anh.pfade.join(', ')}. Dazu schreibt er: ${anhangTextOhneZeilen(zielRoh).slice(0, 300)}`);
+          if (w) return { success: true, data: { lauf: w.id, nachgereicht: anh.pfade }, display: `${anh.pfade.length === 1 ? 'Die Datei liegt' : 'Die Dateien liegen'} jetzt im Projekt auf ${g.name} (${anh.pfade.join(', ')}). Der Lauf ${w.id} wartet darauf; mit dem Ja auf seine Rückfrage startet Etappe ${w.nr} damit neu. Kein neuer Lauf.` };
+        }
         const ziel = `${zielRoh}${anh.hinweis}`;
         const neu = [...((input.buildCommands as string[] | undefined) ?? []), ...((input.testCommands as string[] | undefined) ?? [])].map(String);
         return planeLauf(g, { projekt: t.akte.pfad, ziel, befehle: neu.length ? neu : t.akte.pruefBefehle, input, context });
@@ -20054,6 +20082,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
         if (!g) return { success: false, error: `${t.akte.geraet} ist gerade nicht verbunden` };
         if (!g.aktionen.includes('projekt_frage')) return { success: false, error: `Der Satellit auf ${g.name} kann noch keine Fragen (Update ≥ 1404 nötig)` };
         const anh = await this.projektAnhaengeAblegen(g, t.akte.pfad, t.o, frage, anhaenge, context); // v1424
+        { const f = anhangFehlerText(anh.fehler, g.name); if (f) return { success: false, error: f }; } // v2047
         // v1432 — Folgefrage in derselben Claude-Code-Sitzung (nur lesend), solange jünger als 24 h und seither kein Lauf am Code
         const letzteArbeit = Math.max(0, ...laeufeVon(t.akte.id).map(l => l.aktualisiert));
         // v1498 — Titel und Rückmeldung in den Worten des Owners (nicht die umformulierte Frage des Modells); Grenze nur, wenn er eine nennt
@@ -20793,22 +20822,32 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
    */
   private async projektAnhaengeAblegen(g: { id: string; name: string; aktionen: string[] }, projekt: string, owner: string, text: string, explizit: unknown, context: { messageAttachments?: Array<{ type: string; mimeType: string; data: Buffer }> }): Promise<{ hinweis: string; pfade: string[]; fehler: string[] }> {
     const { anhangSchluessel, anhangHinweis, anhangName, ANHANG_MAX_DATEIEN } = await import('./projekt/anhaenge.js');
-    const { TRANSFER_MAX_BYTES, sha256Hex } = await import('./geraete/protokoll.js');
-    const dateien: Array<{ name: string; data?: Buffer; fehler?: string }> = [];
-    for (const k of anhangSchluessel(text, owner, explizit)) {
-      try { dateien.push({ name: anhangName(k), data: await this.fileStoreRef!.read(k, owner) }); } catch { dateien.push({ name: anhangName(k), fehler: 'nicht lesbar' }); }
+    const { TRANSFER_MAX_BYTES, TRANSFER_GROSS_MAX_BYTES, sha256Hex } = await import('./geraete/protokoll.js');
+    const alle: Array<{ name: string; data?: Buffer; fehler?: string }> = [];
+    for (const k of anhangSchluessel(text, owner, explizit, 50)) {
+      try { alle.push({ name: anhangName(k), data: await this.fileStoreRef!.read(k, owner) }); } catch { alle.push({ name: anhangName(k), fehler: 'nicht lesbar' }); }
     }
-    (context.messageAttachments ?? []).filter(a => a.type === 'image').forEach((a, i) => dateien.push({ name: `bild-${i + 1}.${(a.mimeType.split('/')[1] ?? 'png').replace(/[^a-z0-9]/g, '') || 'png'}`, data: a.data }));
+    (context.messageAttachments ?? []).filter(a => a.type === 'image').forEach((a, i) => alle.push({ name: `bild-${i + 1}.${(a.mimeType.split('/')[1] ?? 'png').replace(/[^a-z0-9]/g, '') || 'png'}`, data: a.data }));
+    const dateien = ohneDubletten(alle, sha256Hex); // v2047 — Bilder kommen oft doppelt (Dateispeicher und Nachricht)
     const pfade: string[] = []; const fehler: string[] = [];
     if (dateien.length === 0) return { hinweis: '', pfade, fehler };
     if (!g.aktionen.includes('projekt_anhaenge')) return { hinweis: '', pfade, fehler: [`Der Satellit auf ${g.name} kann noch keine Anhänge übernehmen (Update ≥ 1424 nötig)`] };
+    // v2047 — erst prüfen, dann übertragen: ist eine Datei unbrauchbar, kommt keine aufs Gerät
+    const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1).replace('.', ',')} MB`;
+    if (dateien.length > ANHANG_MAX_DATEIEN) fehler.push(`${dateien.length} Dateien, höchstens ${ANHANG_MAX_DATEIEN} auf einmal (am besten als ZIP)`);
+    for (const d of dateien) if (!d.data) fehler.push(`${d.name}: ${d.fehler}`); else if (d.data.length > TRANSFER_GROSS_MAX_BYTES) fehler.push(`${d.name}: ${mb(d.data.length)}, möglich sind ${mb(TRANSFER_GROSS_MAX_BYTES)}`);
+    if (fehler.length) { this.logger.warn({ geraet: g.name, projekt, abgelegt: 0, fehler }, 'v1424 Anhänge für Claude Code abgelegt'); return { hinweis: '', pfade, fehler }; }
     const ordner = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
-    for (const d of dateien.slice(0, ANHANG_MAX_DATEIEN)) {
-      if (!d.data) { fehler.push(`${d.name}: ${d.fehler}`); continue; }
-      if (d.data.length > TRANSFER_MAX_BYTES) { fehler.push(`${d.name}: zu groß`); continue; }
-      const r = await this.geraeteGateway!.sendeAktion(g.id, 'projekt_anhaenge', { projekt, ordner, dateiName: d.name, inhaltBase64: d.data.toString('base64'), sha256: sha256Hex(d.data) }, 60_000).catch((err: Error) => ({ success: false, error: err.message, data: undefined }));
+    for (const d of dateien) {
+      const daten = d.data!;
+      // v2047 — über 8 MB holt das Gerät die Datei blockweise über HTTPS (wie datei_ablegen)
+      const gross = daten.length > TRANSFER_MAX_BYTES ? this.geraeteGateway!.transfers.bereitstellen(g.id, d.name, daten) : undefined;
+      const inhalt = gross ? { downloadId: gross.id, groesse: gross.groesse, blockGroesse: gross.blockGroesse } : { inhaltBase64: daten.toString('base64') };
+      const r = await this.geraeteGateway!.sendeAktion(g.id, 'projekt_anhaenge', { projekt, ordner, dateiName: d.name, ...inhalt, sha256: sha256Hex(daten) }, gross ? 600_000 : 60_000).catch((err: Error) => ({ success: false, error: err.message, data: undefined }));
+      if (gross) this.geraeteGateway!.transfers.beende(gross.id);
       const p = (r.data as { pfad?: string } | undefined)?.pfad;
-      if (r.success && p) pfade.push(p); else fehler.push(`${d.name}: ${r.error ?? 'nicht abgelegt'}`);
+      if (r.success && p) pfade.push(p);
+      else fehler.push(`${d.name}: ${gross && /Kein Inhalt/i.test(r.error ?? '') ? `${mb(daten.length)} braucht einen neueren Satelliten auf ${g.name} (Update nötig)` : r.error ?? 'nicht abgelegt'}`);
     }
     this.logger.info({ geraet: g.name, projekt, abgelegt: pfade.length, fehler }, 'v1424 Anhänge für Claude Code abgelegt');
     return { hinweis: anhangHinweis(pfade), pfade, fehler };

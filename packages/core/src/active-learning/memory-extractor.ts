@@ -1,4 +1,5 @@
 import type { Logger } from 'pino';
+import { istAbgeleiteterVorbehalt } from '../projekt/autopilot.js'; // v2047
 import type { LLMProvider } from '@alfred/llm';
 import type { MemoryRepository, MemoryType, MemorySource } from '@alfred/storage';
 import type { EmbeddingService } from '../embedding-service.js';
@@ -67,7 +68,7 @@ export class MemoryExtractor {
       // Load existing memories for cross-context reasoning
       let existingMemoriesBlock = '';
       try {
-        const recent = await this.memoryRepo.getRecentForPrompt(userId, 20);
+        const recent = (await this.memoryRepo.getRecentForPrompt(userId, 20)).filter(m => !istAbgeleiteterVorbehalt(m)); // v2047
         if (recent.length > 0) {
           const lines = recent.map(m => `- [${m.type}] ${m.key}: ${m.value}`).join('\n');
           existingMemoriesBlock = `Existing memories about this user:\n${lines}\n\nLook for CONNECTIONS between these and the new conversation.\n`;
@@ -91,7 +92,7 @@ export class MemoryExtractor {
 
       let savedCount = 0;
       for (const mem of memories) {
-        if (mem.confidence < this.minConfidence) continue;
+        if (mem.confidence < this.minConfidence || istAbgeleiteterVorbehalt(mem)) continue; // v2047
 
         try {
           const entry = await this.memoryRepo.saveWithMetadata(
@@ -175,7 +176,7 @@ export class MemoryExtractor {
 
     let savedCount = 0;
     for (const mem of memories) {
-      if (mem.confidence < 0.6) continue;
+      if (mem.confidence < 0.6 || istAbgeleiteterVorbehalt(mem)) continue; // v2047
       try {
         const entry = await this.memoryRepo.saveWithMetadata(
           userId, mem.key, mem.value, mem.category,

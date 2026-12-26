@@ -1,5 +1,6 @@
 import type { Logger } from 'pino';
 import { istInterneMemory } from './interne-memories.js';
+import { istAbgeleiteterVorbehalt } from '../projekt/autopilot.js'; // v2047
 import type { MemoryRepository, MemoryEntry } from '@alfred/storage';
 import type { EmbeddingService } from '../embedding-service.js';
 
@@ -75,7 +76,7 @@ export class MemoryRetriever {
       const keywordResults: MemoryEntry[] = [];
       for (const uid of userIds) {
         for (const m of await this.memoryRepo.keywordSearch(uid, query, 30)) {
-          if (istInterneMemory(m.key)) continue; // v1216 — Dedup-Marker/Zähler sind kein Wissen
+          if (istInterneMemory(m.key) || istAbgeleiteterVorbehalt(m)) continue; // v1216 — Dedup-Marker/Zähler sind kein Wissen
           if (!keywordSeen.has(m.id)) {
             keywordSeen.add(m.id);
             keywordResults.push(m);
@@ -103,7 +104,7 @@ export class MemoryRetriever {
           for (const t of treffer) {
             const memory = memories.get(t.sourceId);
             if (!memory) continue; // verwaistes Embedding
-            if (istInterneMemory(memory.key)) continue; // v1216
+            if (istInterneMemory(memory.key) || istAbgeleiteterVorbehalt(memory)) continue; // v1216
             semanticResults.push({ memory, score: t.score });
           }
           hasSemanticSearch = semanticResults.length > 0;

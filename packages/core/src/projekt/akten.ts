@@ -6,6 +6,17 @@
 export interface AkteKurz { id: string; name: string; geraet: string; pfad: string; status: string; beschreibung?: string; pruefBefehle: string[]; aktualisiert: string }
 export interface LaufKurz {
   id: string; status: string; ziel: string; plan: string[]; erledigt: Array<{ nr: number; ok: boolean }>; kostenUsd: number; start: number; aktualisiert: number; nr: number;
+  /** v2047 — Stand bei Apple, wie Alfred ihn abgefragt hat */
+  testflight?: { build?: string; stand?: string; phase?: string };
+}
+
+/** v2047 — Build und Stand bei Apple in Worten; ohne Build nichts. */
+export function testflightText(t: LaufKurz['testflight']): string | undefined {
+  if (!t?.build) return undefined;
+  if (t.stand === 'VALID') return `Build ${t.build} ist in TestFlight (von Apple verarbeitet)`;
+  if (t.phase === 'verarbeitung') return `Build ${t.build} ist hochgeladen, Apple verarbeitet ihn`;
+  if (t.phase === 'hochladen') return `Build ${t.build} wird hochgeladen`;
+  return undefined;
 }
 export interface Bestand { readme?: string; paket?: string; baum?: string[]; commits?: Array<{ sha: string; message: string; files: string[] }>; git?: boolean; /** v1408 R3a */ umgebung?: { os: string; werkzeuge: Record<string, string | null>; freiGb?: number }; /** v1453 */ offen?: string[] }
 
@@ -57,7 +68,7 @@ export function vorherigeLaeufe(laeufe: LaufKurz[]): Array<{ goal: string; miles
   return laeufe
     .filter(l => l.erledigt.some(e => e.ok))
     .sort((a, b) => a.start - b.start)
-    .map(l => ({ goal: l.ziel.slice(0, 300), milestones: l.erledigt.filter(e => e.ok).map(e => l.plan[e.nr - 1] ?? `Etappe ${e.nr}`).map(m => m.slice(0, 140)) }));
+    .map(l => ({ goal: l.ziel.slice(0, 300), milestones: l.erledigt.filter(e => e.ok).map(e => l.plan[e.nr - 1] ?? `Etappe ${e.nr}`).map(m => m.slice(0, 140)).concat(l.testflight?.stand === 'VALID' ? [`${testflightText(l.testflight)} — erledigt, nicht erneut prüfen`] : []) }));
 }
 
 /** Bestand des Projekts für den Planer — als Daten gekennzeichnet (Fremdinhalt aus dem Projektordner). */
@@ -106,6 +117,7 @@ export function akteDetail(a: AkteKurz, laeufe: LaufKurz[], b?: Bestand): string
   zeilen.push(`Abnahme: ${a.pruefBefehle.length ? a.pruefBefehle.join(' ; ') : 'keine Prüfbefehle'}`);
   for (const l of [...laeufe].sort((x, y) => y.start - x.start)) {
     zeilen.push('', `${l.id} · ${laufStatus(l)} · ${usd(l.kostenUsd)} · ${new Date(l.start).toLocaleDateString('de-AT', { timeZone: 'Europe/Vienna' })}: ${l.ziel.slice(0, 140)}`);
+    const tf = testflightText(l.testflight); if (tf) zeilen.push(`  ⬆️ ${tf}`); // v2047
     for (const [i, p] of l.plan.entries()) zeilen.push(`  ${l.erledigt.find(e => e.nr === i + 1)?.ok ? '✅' : l.status === 'laeuft' && i + 1 === l.nr ? '▶' : '·'} ${p.slice(0, 110)}`);
   }
   if (b?.commits?.length) zeilen.push('', 'Letzte Commits:', ...b.commits.slice(0, 8).map(c => `  ${c.sha.slice(0, 7)} ${c.message.split('\n')[0]!.slice(0, 90)}`));

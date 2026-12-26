@@ -9,7 +9,7 @@ import {
   STANDARD_GRENZEN, begrenzePlan, etappenAuftrag, etappenBerichtText, fixAuftrag, grenzeErreicht, mutationAutomatisch, mutationText, planFrage, projektZeile, uhrzeit, fehlendeWerkzeuge, installVorschlag, pfadeSicher,
   type Grenzen, type MutationsArt,
 } from './satellit-projekt-regeln.js';
-import { AUTOPILOT_FIX_VERSUCHE, AUTOPILOT_MAX_ETAPPEN, AUTOPILOT_MAX_INSTALLATIONEN, AUTOPILOT_MAX_PLANAENDERUNGEN, TESTFLIGHT_ETAPPE, bekanntesWerkzeug, brauchtOwner, ohneUploadSchritte, ownerSchritte, testflightArchiv, testflightZiel, werkzeugEinordnen } from './autopilot.js'; // v2034
+import { AUTOPILOT_FIX_VERSUCHE, AUTOPILOT_MAX_ETAPPEN, AUTOPILOT_MAX_INSTALLATIONEN, AUTOPILOT_MAX_PLANAENDERUNGEN, PLAN_REGEL, TESTFLIGHT_ETAPPE, bekanntesWerkzeug, blocker, brauchtOwner, hatVorbehalt, offenePunkte, ohneFreigabeBitten, ohneFreigabeEtappen, ohneUploadSchritte, ownerSchritte, testflightArchiv, testflightZiel, werkzeugEinordnen } from './autopilot.js'; // v2034, v2047
 
 /**
  * v1387 (R2b/R2c, Owner-Freigabe 12.10.) — Projekt-Agent mit Ausführungsziel Satellit. Eigener schlanker Ablauf neben dem
@@ -258,7 +258,10 @@ export class SatellitProjekte {
     const tfNoetig = testflightZiel(o.ziel);
     // v2035 — Folgelauf ohne Startkarte: hochladen nur, wenn der Owner das beim vorigen Lauf im Verzeichnis freigegeben hat
     const tfErlaubt = !!o.autopilot?.upload && (!o.ohneRueckfrage || this.letzterImVerzeichnis(o.geraetId, o.projekt)?.testflight?.erlaubt === true);
-    const roh = await this.d.planen(o.ziel, o.kontext);
+    // v2047 — keine erfundenen Freigabeschritte: außer das Ziel (vom Owner) verlangt sie
+    const mitVorbehalt = hatVorbehalt(o.ziel);
+    const geplant = await this.d.planen(o.autopilot && !mitVorbehalt ? `${o.ziel}\n\n${PLAN_REGEL}` : o.ziel, o.kontext);
+    const roh = o.autopilot && !mitVorbehalt ? ohneFreigabeEtappen(geplant) : geplant;
     if (!roh.length) throw new Error('Der Planer lieferte keine Etappen');
     const plan = begrenzePlan(roh, g.maxEtappen);
     const sperre = o.sudoSperre ?? (o.akteId && this.gesperrteAkten.has(o.akteId) ? 'projekt' as const : undefined);
@@ -476,9 +479,41 @@ export class SatellitProjekte {
   /** v2034 — Auftrag der aktuellen Etappe (erster Start, Fortsetzen, nach Installation oder Handgriff); Hinweise gehen einmal mit. */
   private async etappeNeu(s: ProjektStand, zusatz?: string): Promise<void> {
     this.archivVerwerfen(s);
-    const auftrag = etappenAuftrag({ ziel: s.ziel, plan: s.plan, nr: s.nr, pruefBefehle: s.pruefBefehle, bestehend: s.bestehend, vorgefunden: s.vorgefunden, umgebung: s.umgebung, ...this.autopilotAngaben(s) });
+    const auftrag = etappenAuftrag({ ziel: s.ziel, plan: s.plan, nr: s.nr, pruefBefehle: s.pruefBefehle, bestehend: s.bestehend, vorgefunden: s.vorgefunden, umgebung: s.umgebung, fakten: this.fakten(s), ...this.autopilotAngaben(s) });
     s.hinweise = undefined;
     await this.starteAuftrag(s, auftrag, zusatz ? `Etappe ${s.nr}: ${zusatz}` : `Etappe ${s.nr}: ${s.plan[s.nr - 1]!.slice(0, 60)}`);
+  }
+
+  /** v2047 — was Alfred bei Apple schon geprüft hat, auch aus früheren Läufen desselben Verzeichnisses (die zwei neuesten Builds). */
+  private fakten(s: ProjektStand): string[] {
+    const k = pfadSchluessel(s.geraetId, s.projekt);
+    const da = [...this.staende.values()].filter(x => x.testflight?.stand === 'VALID' && x.testflight.build && pfadSchluessel(x.geraetId, x.projekt) === k).sort((a, b) => b.start - a.start).slice(0, 2);
+    return da.length ? [`In TestFlight und von Apple verarbeitet: ${da.map(x => `Build ${x.testflight!.build}`).join(', ')}.`] : [];
+  }
+
+  /** v2047 — Bitten, die der freigegebene Lauf ohnehin abdeckt (Upload, Push, Stand bei Apple), nicht an den Owner geben. */
+  private ohneGedeckte(s: ProjektStand, l: string[]): string[] {
+    if (!s.autopilot || hatVorbehalt(s.ziel)) return l;
+    return s.testflight?.erlaubt ? ohneFreigabeBitten(ohneUploadSchritte(l)) : l;
+  }
+
+  /** v2047 — offene Punkte aus den Berichten: Handgriffe aller Etappen (neueste zuerst), dazu „Offen“ der letzten. */
+  private offenFuerOwner(s: ProjektStand): string[] {
+    const e = [...s.erledigt].sort((a, b) => b.nr - a.nr);
+    const text = (x: EtappenErgebnis | undefined) => x?.zusammenfassung ?? x?.text ?? '';
+    return [...new Set([...this.ohneGedeckte(s, e.flatMap(x => ownerSchritte(text(x)))).slice(0, 6), ...offenePunkte(text(e[0]))])];
+  }
+
+  /**
+   * v2047 — Datei oder Angabe für einen Lauf, der genau darauf wartet: geht mit dem nächsten Versuch der Etappe mit. Das Ja des Owners
+   * auf die Rückfrage ersetzt es nicht.
+   */
+  nachreichen(geraetId: string, projekt: string, text: string): ProjektStand | undefined {
+    const s = this.aktivImVerzeichnis(geraetId, projekt);
+    if (s?.status !== 'wartet_owner' || s.frage?.art !== 'owner' || !s.autopilot) return undefined;
+    s.hinweise = [...(s.hinweise ?? []), text];
+    this.sichere(s);
+    return s;
   }
 
   /** Nach neuer Arbeit am Code gilt ein früher gemeldetes Archiv nicht mehr (sonst ginge der Stand vor dem Fix zu Apple). */
@@ -568,10 +603,25 @@ export class SatellitProjekte {
     this.sichere(s);
     const etappe = s.plan[s.nr - 1]!;
     if (e.status === 'abgebrochen') { await this.beende(s, 'abgebrochen', 'Auftrag am Gerät abgebrochen'); return; }
+    // v2047 — vor Changelog und Abnahme: bei grünen Prüfbefehlen las bisher niemand FEHLT und OWNER (Realfall eRolla 26.12.: drei Läufe
+    // ohne die nötige Datei „abgenommen“)
+    if (e.status === 'fertig') {
+      const text = e.text ?? '';
+      const werkzeuge = s.autopilot ? fehlendeWerkzeuge(text, '', 8).filter(w => bekanntesWerkzeug(w) && !(s.installiertGefragt ?? []).includes(w)) : [];
+      if (werkzeuge.length && s.pruefBefehle.length && await this.fehlendesBehandeln(s, etappe, werkzeuge.map(w => `FEHLT: ${w}`).join('\n'), '')) return;
+      const halt = archiv || werkzeuge.length ? [] : this.ohneGedeckte(s, blocker(text));
+      if (halt.length) {
+        await this.vermerke(s, { ok: false, geprueft: false });
+        await this.frageOwner(s, halt, true);
+        return;
+      }
+    }
     // v1426 — Projektregel „CHANGELOG pflegen": fehlt der Eintrag nach einer erfolgreichen Etappe, einmal nachtragen lassen (vor der Abnahme).
     // Ältere Satelliten melden changelogGeaendert nicht → keine Prüfung (nie raten).
     if (e.changelogGeaendert === true) s.changelogOk = s.nr;
-    if (e.status === 'fertig' && e.changelogGeaendert === false && s.changelogOk !== s.nr && s.changelogNachgetragen !== s.nr) {
+    // v2047 — reine Prüf- und Doku-Etappen brauchen keinen Eintrag (Dateiliste fehlt bei älteren Satelliten → wie bisher)
+    const nurDoku = Array.isArray(e.dateien) && (e.dateienAnzahl ?? e.dateien.length) <= e.dateien.length && e.dateien.every(d => /\.(md|txt)$/i.test(d) || /(^|[\\/])\.alfred[\\/]/.test(d));
+    if (e.status === 'fertig' && !nurDoku && e.changelogGeaendert === false && s.changelogOk !== s.nr && s.changelogNachgetragen !== s.nr) {
       const k = await this.konventionen(s);
       if (changelogPflicht(k)) {
         s.changelogNachgetragen = s.nr; this.sichere(s);
@@ -643,7 +693,7 @@ export class SatellitProjekte {
     if (ok) {
       await this.vermerke(s, { ok: true, geprueft: true, protokoll });
       const nach = await this.d.nachAbnahme?.(s).catch((err: Error) => `⚠️ Nach der Abnahme: ${err.message}`); // v1434 B13
-      await this.d.melde(s, `✅ Etappe ${s.nr}/${s.plan.length} „${etappe.slice(0, 120)}" abgenommen${s.fixVersuch ? ` nach ${s.fixVersuch} Fix-Versuch(en)` : ''} · ${s.etappeKostenUsd.toFixed(2)} USD, gesamt ${s.kostenUsd.toFixed(2)} USD.${nach ? `\n${nach}` : ''}`);
+      await this.d.melde(s, `✅ Etappe ${s.nr}/${s.plan.length} „${etappe.slice(0, 120)}" abgenommen${s.fixVersuch ? ` nach ${s.fixVersuch} Fix-Versuch(en)` : ''} · ${s.etappeKostenUsd.toFixed(2)} USD, gesamt ${s.kostenUsd.toFixed(2)} USD.${nach ? `\n${nach}` : ''}${this.notiz(s, text)}`);
       await this.d.vorgang?.schritt(s, `Etappe ${s.nr} abgenommen: ${etappe.slice(0, 160)}`).catch(() => undefined);
       await this.umplanen(s, true, protokoll);
       return;
@@ -653,6 +703,12 @@ export class SatellitProjekte {
     if (await this.fehlendesBehandeln(s, etappe, text, protokoll)) return;
     await this.nachRot(s, etappe, protokoll);
     } finally { this.imSchritt.delete(s.id); }
+  }
+
+  /** v2047 — Handgriffe, die den Lauf nicht aufhalten, gleich in der Etappenmeldung nennen. */
+  private notiz(s: ProjektStand, text: string): string {
+    const l = this.ohneGedeckte(s, ownerSchritte(text)).slice(0, 4);
+    return l.length ? `\nFür dich, hält den Lauf nicht auf:\n${l.map(t => `• ${t}`).join('\n')}` : '';
   }
 
   /** Abnahme rot: Fix-Versuch oder (nach maxFixVersuche) Rückfrage. */
@@ -837,7 +893,7 @@ export class SatellitProjekte {
     // meldet der Lauf dasselbe noch einmal, kommt er ohne es nicht weiter: wieder an den Owner, nie still als fertig werten
     const nochmal = s.autopilot ? gemeldet.filter(w => bekannt.includes(w)).map(w => { const e = werkzeugEinordnen(w, s.umgebung); return e.art === 'owner' ? e.text : `${w} installieren (automatisch ging es nicht)`; }) : [];
     const handgriffe = ownerSchritte(text);
-    const vomOwner = [...new Set([...(s.autopilot && s.testflight?.erlaubt ? ohneUploadSchritte(handgriffe) : handgriffe), ...einordnung.flatMap(x => x.e.art === 'owner' ? [x.e.text] : []), ...nochmal])].filter(t => s.autopilot || !(s.ownerGefragt ?? []).includes(t)).slice(0, 8);
+    const vomOwner = [...new Set([...this.ohneGedeckte(s, handgriffe), ...einordnung.flatMap(x => x.e.art === 'owner' ? [x.e.text] : []), ...nochmal])].filter(t => s.autopilot || !(s.ownerGefragt ?? []).includes(t)).slice(0, 8);
     const pakete = einordnung.filter(x => x.e.art === 'paket');
     const merke = (l: string[]) => { s.installiertGefragt = [...(s.installiertGefragt ?? []), ...l]; };
     const ohnePaket = einordnung.filter(x => x.e.art !== 'paket').map(x => x.w);
@@ -871,10 +927,10 @@ export class SatellitProjekte {
   }
 
   /** v2034 — eine gesammelte Bitte um Handgriffe, die nur der Owner machen kann. */
-  private async frageOwner(s: ProjektStand, schritte: string[]): Promise<void> {
+  private async frageOwner(s: ProjektStand, schritte: string[], /** v2047 */ blockiert = false): Promise<void> {
     s.ownerGefragt = [...(s.ownerGefragt ?? []), ...schritte];
     this.d.logger.info({ id: s.id, etappe: s.nr, anzahl: schritte.length }, 'v2034 Handgriffe des Owners');
-    await this.stelleFrage(s, 'owner', `🙋 Etappe ${s.nr}/${s.plan.length} braucht etwas, das nur du auf ${s.geraet} erledigen kannst (Angabe aus dem Lauf):\n${schritte.map(t => `• ${t}`).join('\n')}\nJa = erledigt, ich mache weiter. Nein = der Lauf hält an und lässt sich später fortsetzen.`);
+    await this.stelleFrage(s, 'owner', `🙋 Etappe ${s.nr}/${s.plan.length} ${blockiert ? 'kommt ohne dich nicht weiter' : `braucht etwas, das nur du auf ${s.geraet} erledigen kannst`} (Angabe aus dem Lauf):\n${schritte.map(t => `• ${t}`).join('\n')}\n${blockiert && s.autopilot ? 'Fehlt eine Datei, schick sie einfach hier im Projekt; ich lege sie auf dem Gerät ab.\n' : ''}Ja = erledigt, ich mache weiter. Nein = der Lauf hält an und lässt sich später fortsetzen.`);
   }
 
   // ── v2034 TestFlight ────────────────────────────────────────
@@ -1034,7 +1090,8 @@ export class SatellitProjekte {
     const ungeprueft = s.erledigt.filter(x => x.ok && !x.geprueft).length;
     const text = `${status === 'fertig' ? '🏁 Projekt fertig' : status === 'angehalten' ? '⏸ Projekt angehalten' : '⏹ Projekt abgebrochen'}: „${s.ziel.slice(0, 120)}" auf ${s.geraet}${grund ? ` — ${grund}` : ''}. ${ok}/${s.plan.length} Etappen ok${s.autopilot && ungeprueft ? ` (${ungeprueft} ohne Prüfbefehle)` : ''}${s.testflight?.stand === 'VALID' ? `, Build ${s.testflight.build ?? ''} in TestFlight${(s.testflight.ausEtappe ?? s.nr) < s.nr ? ` (aus Etappe ${s.testflight.ausEtappe}, spätere Änderungen sind dort noch nicht enthalten)` : ''}` : ''}, ${s.kostenUsd.toFixed(2)} USD, ${Math.round((this.jetzt() - s.start) / 60_000)} min. Verzeichnis: ${s.projekt}`;
     this.d.logger.info({ id: s.id, status, grund, etappenOk: ok, etappen: s.plan.length, kostenUsd: s.kostenUsd }, 'v1387 Satelliten-Projekt beendet');
-    await this.d.melde(s, text, 'ende');
+    const offen = status === 'abgebrochen' ? [] : this.offenFuerOwner(s); // v2047
+    await this.d.melde(s, offen.length ? `${text}\n\nOffen laut den Berichten:\n${offen.map(t => `• ${t}`).join('\n')}` : text, 'ende');
     await this.d.vorgang?.abschliessen(s, text).catch(() => undefined);
     await this.d.akte?.beruehren?.(s).catch(() => undefined); // v1398
     if (status === 'fertig') void this.d.nachLauf?.(s).catch((err: Error) => this.d.logger.warn({ id: s.id, err: err.message }, 'v1437 nach dem Lauf fehlgeschlagen'));

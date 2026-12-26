@@ -5,6 +5,17 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Projektläufe auf Geräten: Dateien, Blocker, erfundene Freigaben (v2047)
+
+- **Dateien bis 50 MB:** Anhänge zu einem Projekt kommen jetzt auch über 8 MB auf dem Gerät an (blockweise, mit Prüfsumme). Fehlt am Ende eine Datei, startet kein Lauf, und der Grund steht sofort im Chat. Realfall 26.12.: Eine ZIP mit 18,5 MB wurde dreimal still weggelassen, die Läufe suchten sie vergeblich. Das Gerät braucht dafür den Satelliten ab v2047.
+- **Blocker halten den Lauf an:** Kommt eine Etappe ohne den Owner nicht weiter, hält der Lauf an und fragt einmal, was genau fehlt. Bisher las bei grünen Prüfbefehlen niemand diese Meldung, und die Etappe galt als abgenommen. Eine nachgereichte Datei geht mit dem nächsten Versuch mit.
+- **Fehlende Programme:** Meldet ein Lauf ein fehlendes Programm (z. B. Blender), installiert Alfred es auch dann, wenn die Tests grün sind.
+- **Keine erfundenen Freigaben:** Sätze wie „vor dem Upload gesonderte Freigabe einholen“ kommen nicht mehr ins Projektziel oder in den Plan, wenn der Owner sie nicht verlangt hat. Was entfernt wurde, steht auf der Startkarte. Grenzen zu App Store, Kosten und Löschen bleiben immer stehen.
+- **Rückfragen sind kein Auftrag:** „Warum …?“ oder „nicht fortgesetzt?“ startet keinen Lauf mehr, sondern liefert den Stand.
+- **Stand bei Apple bekannt:** Folgeläufe und Antworten im Projekt wissen, welcher Build in TestFlight verarbeitet ist.
+- **Offene Punkte sichtbar:** Die Abschlussmeldung nennt, was laut den Etappenberichten offen ist.
+- **Weniger Leerlauf:** Reine Prüf- und Doku-Etappen lösen keinen Changelog-Nachtrag mehr aus.
+
 ### Added — VM-Vorlagen erneuern sich selbst (v2046)
 
 - **Standard-Vorlage „VM-Vorlage neu bauen“:** Nach einmaliger Freigabe erneuert Alfred seine Linux- und Windows-Vorlagen monatlich, bei kritischen oder aktiv ausgenutzten Lücken sofort (Windows in der folgenden Nacht). Immer eine nach der anderen; laufende VMs und fremde Vorlagen bleiben unberührt.
