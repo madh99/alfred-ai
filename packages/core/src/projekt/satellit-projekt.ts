@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { GeraetEreignis } from '@alfred/types';
 import { konventionsBlock, changelogPflicht, changelogAuftrag, type Konventionen } from './konventionen.js'; // v1426
 import { START_REGEL } from './geraet-dev.js'; // v1460
+import { BILD_REGEL, bildTyp, bildZeilen, bilderAuftrag, istSichtbar, kriterienStand, letzteArbeitsetappe, vorabWerkzeuge, vorhandenBefehl, type Bild, type BildUrteil, type KriteriumStand } from './abnahme.js'; // v2048
 import { pfadSchluessel } from './folgeauftraege.js'; // v1512
 import {
   STANDARD_GRENZEN, begrenzePlan, etappenAuftrag, etappenBerichtText, fixAuftrag, grenzeErreicht, mutationAutomatisch, mutationText, planFrage, projektZeile, uhrzeit, fehlendeWerkzeuge, installVorschlag, pfadeSicher,
@@ -82,6 +83,14 @@ export interface ProjektStand {
   schritt?: { art: 'installieren' | 'pruefen'; seit: number };
   /** v2034 — fester Weg zu TestFlight; fertig ist der Lauf erst, wenn Apple den Build verarbeitet hat */
   testflight?: TestflightStand;
+  /** v2048 — woran der Owner den Erfolg erkennt (Startkarte), gemeldeter Stand je Nummer, einmalige Nacharbeit */
+  kriterien?: string[];
+  kriterienStand?: Record<number, { stand: KriteriumStand; beleg: string }>;
+  kriterienNacharbeit?: boolean;
+  /** v2048 — feste Vorgaben aus der Nachricht des Owners: mit dem Ja zum Plan ins Projekt */
+  neueVorgaben?: string[];
+  /** v2048 — Bilder der laufenden Etappe */
+  bilder?: { nr: number; vorher: string[]; nachher: string[]; nachgefragt?: boolean; gebessert?: boolean; bericht?: string; notiz?: string };
 }
 export interface TestflightStand {
   /** ein Build in TestFlight gehört zum Ziel */ noetig?: boolean;
@@ -139,6 +148,9 @@ export interface SatellitProjektDeps {
   devAktiv?: (s: ProjektStand) => Promise<boolean>;
   /** v1460 — Etappe ohne Abnahme (Owner prüft selbst): dev am Gerät trotzdem neu starten; liefert eine Meldezeile */
   devNachEtappe?: (s: ProjektStand) => Promise<string | undefined>;
+  /** v2048 — Urteil über Vorher-/Nachher-Bilder (undefined = keines möglich) und Anzeige im Projektfaden */
+  bildUrteil?: (s: ProjektStand, etappe: string, bilder: Bild[]) => Promise<BildUrteil | undefined>;
+  bilderZeigen?: (s: ProjektStand, text: string, bilder: Bild[]) => Promise<void>;
   ordner?: string;
   logger: { info: (o: object, m: string) => void; warn: (o: object, m: string) => void };
   now?: () => number;
@@ -222,6 +234,7 @@ export class SatellitProjekte {
         const da = await this.d.aktion(s.geraetId, 'auftraege', {}, 20_000).catch(() => undefined);
         if (GERAET_WEG.test(da?.error ?? 'nicht verbunden') && !da?.success) return;
         s.schritt = undefined;
+        if (s.nr === 0) { await this.vorabInstallieren(s); return; } // v2048
         await this.etappeNeu(s, 'nach Unterbrechung');
       });
     }
@@ -253,14 +266,17 @@ export class SatellitProjekte {
   gehoertZuProjekt(auftragId: string): boolean { return [...this.staende.values()].some(s => s.auftragId === auftragId && s.status === 'laeuft'); }
 
   /** Start: Plan erstellen, Owner einmal fragen. Liefert die Projekt-ID sofort. */
-  async starte(o: { geraetId: string; geraet: string; projekt: string; ziel: string; pruefBefehle?: string[]; grenzen?: Partial<Grenzen>; herkunft?: Herkunft; ownerId?: string; verzeichnisNeu?: boolean; gitUebernehmen?: boolean; akteId?: string; akteName?: string; nameNeu?: boolean; kontext?: PlanKontext; umgebung?: string; sudoSperre?: 'projekt' | 'geraet'; vorgefunden?: string[]; /** v1512 — Folgeauftrag mit Schalter „ohne Rückfrage“ */ ohneRueckfrage?: boolean; /** v1512 — Zeile vor der Planfrage (z. B. voriger Lauf abgebrochen) */ hinweis?: string; /** v2034 — ein Ja für den ganzen Lauf; upload = das Gerät kann zu TestFlight hochladen */ autopilot?: { upload: boolean } }): Promise<ProjektStand> {
+  async starte(o: { /** v2048 */ kriterien?: string[]; vorgaben?: string[]; neueVorgaben?: string[]; geraetId: string; geraet: string; projekt: string; ziel: string; pruefBefehle?: string[]; grenzen?: Partial<Grenzen>; herkunft?: Herkunft; ownerId?: string; verzeichnisNeu?: boolean; gitUebernehmen?: boolean; akteId?: string; akteName?: string; nameNeu?: boolean; kontext?: PlanKontext; umgebung?: string; sudoSperre?: 'projekt' | 'geraet'; vorgefunden?: string[]; /** v1512 — Folgeauftrag mit Schalter „ohne Rückfrage“ */ ohneRueckfrage?: boolean; /** v1512 — Zeile vor der Planfrage (z. B. voriger Lauf abgebrochen) */ hinweis?: string; /** v2034 — ein Ja für den ganzen Lauf; upload = das Gerät kann zu TestFlight hochladen */ autopilot?: { upload: boolean } }): Promise<ProjektStand> {
     const g = { ...STANDARD_GRENZEN, ...(o.autopilot ? { maxFixVersuche: AUTOPILOT_FIX_VERSUCHE } : {}), ...(o.grenzen ?? {}) };
     const tfNoetig = testflightZiel(o.ziel);
     // v2035 — Folgelauf ohne Startkarte: hochladen nur, wenn der Owner das beim vorigen Lauf im Verzeichnis freigegeben hat
     const tfErlaubt = !!o.autopilot?.upload && (!o.ohneRueckfrage || this.letzterImVerzeichnis(o.geraetId, o.projekt)?.testflight?.erlaubt === true);
     // v2047 — keine erfundenen Freigabeschritte: außer das Ziel (vom Owner) verlangt sie
     const mitVorbehalt = hatVorbehalt(o.ziel);
-    const geplant = await this.d.planen(o.autopilot && !mitVorbehalt ? `${o.ziel}\n\n${PLAN_REGEL}` : o.ziel, o.kontext);
+    // v2048 — der Planer kennt Vorgaben und Kriterien (bisher bekamen die Projektregeln nur die Etappen)
+    const alleVorgaben = [...new Set([...(o.vorgaben ?? []), ...(o.neueVorgaben ?? [])])];
+    const planZiel = [o.ziel, alleVorgaben.length ? `Feste Vorgaben des Owners für dieses Projekt:\n${alleVorgaben.map(v => `- ${v}`).join('\n')}` : '', o.kriterien?.length ? `Fertig, wenn:\n${o.kriterien.map(k => `- ${k}`).join('\n')}` : '', o.autopilot && !mitVorbehalt ? PLAN_REGEL : ''].filter(Boolean).join('\n\n');
+    const geplant = await this.d.planen(planZiel, o.kontext);
     const roh = o.autopilot && !mitVorbehalt ? ohneFreigabeEtappen(geplant) : geplant;
     if (!roh.length) throw new Error('Der Planer lieferte keine Etappen');
     const plan = begrenzePlan(roh, g.maxEtappen);
@@ -273,8 +289,10 @@ export class SatellitProjekte {
       pruefBefehle: verwerfen ? [] : [...new Set((o.pruefBefehle ?? []).map(b => b.trim()).filter(Boolean))] /* v1390 doppelte (Build = Test) nur einmal */, grenzen: g, herkunft: o.herkunft, ownerId: o.ownerId,
       ...(o.gitUebernehmen && !o.verzeichnisNeu ? { gitUebernehmen: true } : {}), ...(o.akteId ? { akteId: o.akteId } : {}), ...(o.akteName ? { akteName: o.akteName } : {}), ...(o.umgebung ? { umgebung: o.umgebung } : {}), ...(sperre ? { sudoSperre: true } : {}), ...(autoGeerbt && !verwerfen ? { pruefAuto: true } : {}), ...(o.vorgefunden?.length ? { vorgefunden: pfadeSicher(o.vorgefunden) } : {}), ...(o.kontext?.vorherige?.length || o.kontext?.bestand ? { bestehend: true } : {}), grenzenStand: 1394, ...(o.autopilot ? { autopilot: true } : {}), ...(tfNoetig ? { testflight: { noetig: true, ...(tfErlaubt ? { erlaubt: true } : {}) } } : {}), status: 'wartet_owner', plan, nr: 0, erledigt: [], fixVersuch: 0, kostenUsd: 0, etappeKostenUsd: 0, start: this.jetzt(), aktualisiert: this.jetzt(),
     };
+    if (o.kriterien?.length) s.kriterien = o.kriterien;
+    if (o.neueVorgaben?.length) s.neueVorgaben = o.neueVorgaben;
     if (verwerfen) this.pruefAusAkte(s);
-    const text = planFrage({ geraet: s.geraet, projekt: s.projekt, ziel: s.ziel, plan, pruefBefehle: s.pruefBefehle, g, gekuerzt: roh.length > plan.length, verzeichnisNeu: o.verzeichnisNeu, gitUebernehmen: s.gitUebernehmen, name: s.akteName, nameNeu: o.nameNeu, laeufeBisher: o.kontext?.vorherige?.length, umgebung: o.umgebung, sudoSperre: sperre, vorgefunden: s.vorgefunden, ...(o.autopilot ? { autopilot: { ...(tfNoetig ? { testflight: o.autopilot.upload ? 'bereit' as const : 'fehlt' as const } : {}) } } : {}) });
+    const text = planFrage({ kriterien: s.kriterien, ...(alleVorgaben.length ? { vorgaben: { alle: alleVorgaben.length, neu: o.neueVorgaben ?? [] } } : {}), ...(o.autopilot ? { vorab: vorabWerkzeuge(`${o.ziel}\n${plan.join('\n')}`) } : {}), geraet: s.geraet, projekt: s.projekt, ziel: s.ziel, plan, pruefBefehle: s.pruefBefehle, g, gekuerzt: roh.length > plan.length, verzeichnisNeu: o.verzeichnisNeu, gitUebernehmen: s.gitUebernehmen, name: s.akteName, nameNeu: o.nameNeu, laeufeBisher: o.kontext?.vorherige?.length, umgebung: o.umgebung, sudoSperre: sperre, vorgefunden: s.vorgefunden, ...(o.autopilot ? { autopilot: { ...(tfNoetig ? { testflight: o.autopilot.upload ? 'bereit' as const : 'fehlt' as const } : {}) } } : {}) });
     const planText = o.hinweis ? `${o.hinweis}\n\n${text}` : text;
     if (o.ohneRueckfrage) {
       // v1512 — Schalter „Folgeaufträge ohne Rückfrage starten“ (Owner 19.10., Standard aus): Plan melden und direkt freigeben
@@ -322,7 +340,7 @@ export class SatellitProjekte {
         s.status = 'laeuft'; s.start = this.jetzt();
         // v1398 — Akte zuordnen bzw. anlegen (erst mit der Freigabe: abgelehnte Pläne legen keine Akte an)
         if (this.d.akte) { const a = await this.d.akte.zuordnen(s).catch((err: Error) => { this.d.logger.warn({ id: s.id, err: err.message }, 'v1398 Akte nicht zugeordnet'); return undefined; }); if (a) s.akteId = a; }
-        await this.naechsteEtappe(s); return;
+        await this.vorabInstallieren(s); return;
       }
       if (f.art === 'installieren' && f.installation) { await this.installiereUndWiederhole(s, f.installation); return; } // v1410 R3c
       if (f.art === 'mutation' && f.mutation) {
@@ -470,16 +488,45 @@ export class SatellitProjekte {
 
   // ── Ablauf ──────────────────────────────────────────────────
 
+  /**
+   * v2048 — Programme, die Ziel oder Plan nennen, vor Etappe 1 bereitstellen (Realfall eRolla 26.12.: Blender war gewünscht, nie
+   * installiert, und die Läufe bauten Ersatzformen im Code). Danach startet die erste Etappe.
+   */
+  private async vorabInstallieren(s: ProjektStand): Promise<void> {
+    if (s.autopilot) {
+      const windows = /windows/i.test(s.umgebung ?? '');
+      for (const w of vorabWerkzeuge(`${s.ziel}\n${s.plan.join('\n')}`)) {
+        if ((s.installiertGefragt ?? []).includes(w)) continue;
+        const e = werkzeugEinordnen(w, s.umgebung);
+        if (e.art !== 'paket' || (s.sudoSperre && e.quelle === 'apt')) continue; // meldet die Etappe als FEHLT
+        s.schritt = { art: 'installieren', seit: this.jetzt() }; this.sichere(s);
+        this.imSchritt.add(s.id);
+        const r = await this.d.aktion(s.geraetId, 'pruefen_befehl', { pruefungen: [{ art: 'befehl', ziel: vorhandenBefehl(w, windows), cwd: s.projekt, timeoutS: 30 }] }, 60_000).catch((err: Error): AktionsErgebnis => ({ success: false, error: err.message })).finally(() => this.imSchritt.delete(s.id));
+        if (s.status !== 'laeuft') return;
+        const da = r.success && (r.data as { ok?: boolean } | undefined)?.ok === true;
+        this.d.logger.info({ id: s.id, werkzeug: w, vorhanden: da }, 'v2048 Programm vor Etappe 1 geprüft');
+        const h = da ? `${w} ist auf dem Gerät vorhanden` : await this.installiere(s, { werkzeug: w, quelle: e.quelle, paket: e.paket });
+        if (s.status !== 'laeuft') return;
+        if (h === undefined) return; // Gerät weg: nachholen() setzt hier fort
+        s.schritt = undefined;
+        s.installiertGefragt = [...(s.installiertGefragt ?? []), w];
+        s.hinweise = [...(s.hinweise ?? []), h];
+        this.sichere(s);
+      }
+    }
+    await this.naechsteEtappe(s);
+  }
+
   private async naechsteEtappe(s: ProjektStand): Promise<void> {
     if (s.nr >= s.plan.length) { await this.amZiel(s); return; }
-    s.nr += 1; s.fixVersuch = 0; s.etappeKostenUsd = 0; s.etappeLauf = undefined;
+    s.nr += 1; s.fixVersuch = 0; s.etappeKostenUsd = 0; s.etappeLauf = undefined; s.bilder = undefined;
     await this.etappeNeu(s);
   }
 
   /** v2034 — Auftrag der aktuellen Etappe (erster Start, Fortsetzen, nach Installation oder Handgriff); Hinweise gehen einmal mit. */
   private async etappeNeu(s: ProjektStand, zusatz?: string): Promise<void> {
     this.archivVerwerfen(s);
-    const auftrag = etappenAuftrag({ ziel: s.ziel, plan: s.plan, nr: s.nr, pruefBefehle: s.pruefBefehle, bestehend: s.bestehend, vorgefunden: s.vorgefunden, umgebung: s.umgebung, fakten: this.fakten(s), ...this.autopilotAngaben(s) });
+    const auftrag = etappenAuftrag({ ziel: s.ziel, plan: s.plan, nr: s.nr, pruefBefehle: s.pruefBefehle, bestehend: s.bestehend, vorgefunden: s.vorgefunden, umgebung: s.umgebung, fakten: this.fakten(s), kriterien: s.kriterien, ...this.autopilotAngaben(s) });
     s.hinweise = undefined;
     await this.starteAuftrag(s, auftrag, zusatz ? `Etappe ${s.nr}: ${zusatz}` : `Etappe ${s.nr}: ${s.plan[s.nr - 1]!.slice(0, 60)}`);
   }
@@ -593,11 +640,15 @@ export class SatellitProjekte {
     s.auftragId = undefined;
     const kosten = e.kosten ?? 0;
     s.kostenUsd += kosten; s.etappeKostenUsd += kosten;
-    s.letzterText = (e.text ?? '').slice(-400);
+    // v2048 — ein reiner Bilder-Nachtrag ersetzt die Zusammenfassung der Etappe nicht
+    if (!(s.bilder?.nr === s.nr && s.bilder.bericht && !s.bilder.gebessert)) s.letzterText = (e.text ?? '').slice(-400);
     // v1417 G1 — Bericht der Etappe sammeln (Fix-Versuche ergänzen Dateien und Dauer, der letzte Text zählt)
     const alt = s.etappeLauf;
     const dateien = [...new Set([...(alt?.dateien ?? []), ...(e.dateien ?? [])])].slice(0, 200);
     s.etappeLauf = { text: (e.text ?? '').slice(-8000) || alt?.text || '', dateien, dateienAnzahl: Math.max(dateien.length, (alt?.dateienAnzahl ?? 0) + (e.dateienAnzahl ?? 0) - (e.dateien?.filter(d => alt?.dateien.includes(d)).length ?? 0)), dauerS: (alt?.dauerS ?? 0) + (e.dauerS ?? 0) };
+    // v2048 — nach einem Bilder-Nachtrag bleibt der eigentliche Bericht der Etappe erhalten
+    if (s.bilder?.nr === s.nr && s.bilder.bericht) { s.etappeLauf.text = `${s.bilder.bericht}\n\n${s.etappeLauf.text}`.slice(-8000); s.bilder.bericht = undefined; }
+    if (s.kriterien?.length) s.kriterienStand = { ...(s.kriterienStand ?? {}), ...kriterienStand(e.text ?? '', s.kriterien.length) };
     const archiv = testflightArchiv(e.text ?? ''); // v2034
     if (archiv) s.testflight = { ...(s.testflight ?? {}), archiv, phase: undefined, stand: undefined, versuche: 0 };
     this.sichere(s);
@@ -645,6 +696,12 @@ export class SatellitProjekte {
         if (v?.befehle.length && s.autopilot && !s.sudoSperre) { await this.uebernimmPruefbefehle(s, v.befehle, true); return; }
         if (v?.befehle.length) { await this.frageVorschlag(s, etappe, v); return; }
       }
+      if (e.status === 'fertig') {
+        s.schritt = { art: 'pruefen', seit: this.jetzt() }; this.sichere(s); this.imSchritt.add(s.id);
+        try { if (await this.bildAbnahme(s, etappe, e.text ?? '')) return; } finally { this.imSchritt.delete(s.id); }
+        s.schritt = undefined;
+        if (s.status !== 'laeuft') return;
+      }
       await this.ohnePruefbefehle(s, etappe, e.status === 'fertig');
       return;
     }
@@ -662,7 +719,7 @@ export class SatellitProjekte {
     // v2034 — Autopilot: die Startkarte ist die Abnahme (bleibt als ungeprüft vermerkt), Push wie sonst
     if (fertig && s.autopilot) {
       const nach = await this.d.nachAbnahme?.(s, { ohneDev: true }).catch((err: Error) => `⚠️ Nach der Abnahme: ${err.message}`);
-      await this.d.melde(s, `☑️ Etappe ${s.nr}/${s.plan.length} „${etappe.slice(0, 120)}" fertig (Autopilot, noch ohne Prüfbefehle) · ${s.etappeKostenUsd.toFixed(2)} USD, gesamt ${s.kostenUsd.toFixed(2)} USD.${nach ? `\n${nach}` : ''}`);
+      await this.d.melde(s, `☑️ Etappe ${s.nr}/${s.plan.length} „${etappe.slice(0, 120)}" fertig (Autopilot, noch ohne Prüfbefehle) · ${s.etappeKostenUsd.toFixed(2)} USD, gesamt ${s.kostenUsd.toFixed(2)} USD.${nach ? `\n${nach}` : ''}${this.bildNotiz(s)}`);
       await this.umplanen(s, true, 'Etappe fertig, keine Prüfbefehle eingerichtet');
       return;
     }
@@ -687,13 +744,15 @@ export class SatellitProjekte {
     const p = await this.d.aktion(s.geraetId, 'pruefen_befehl', { pruefungen: s.pruefBefehle.map(b => ({ art: 'befehl', ziel: b, cwd: s.projekt, timeoutS: 600 })) }, PRUEF_TIMEOUT_MS).catch((err: Error): AktionsErgebnis => ({ success: false, error: err.message }));
     if (s.status !== 'laeuft') { s.schritt = undefined; this.sichere(s); return; } // inzwischen gestoppt
     if (!p.success && GERAET_WEG.test(p.error ?? '')) { this.d.logger.info({ id: s.id, etappe: s.nr }, 'v2034 Abnahme wartet auf das Gerät'); return; } // kein rotes Ergebnis
-    s.schritt = undefined;
     const ok = p.success && (p.data as { ok?: boolean } | undefined)?.ok === true;
+    if (ok && await this.bildAbnahme(s, etappe, text)) return; // v2048
+    s.schritt = undefined;
+    if (s.status !== 'laeuft') return;
     const protokoll = p.display ?? p.error ?? 'keine Ausgabe';
     if (ok) {
       await this.vermerke(s, { ok: true, geprueft: true, protokoll });
       const nach = await this.d.nachAbnahme?.(s).catch((err: Error) => `⚠️ Nach der Abnahme: ${err.message}`); // v1434 B13
-      await this.d.melde(s, `✅ Etappe ${s.nr}/${s.plan.length} „${etappe.slice(0, 120)}" abgenommen${s.fixVersuch ? ` nach ${s.fixVersuch} Fix-Versuch(en)` : ''} · ${s.etappeKostenUsd.toFixed(2)} USD, gesamt ${s.kostenUsd.toFixed(2)} USD.${nach ? `\n${nach}` : ''}${this.notiz(s, text)}`);
+      await this.d.melde(s, `✅ Etappe ${s.nr}/${s.plan.length} „${etappe.slice(0, 120)}" abgenommen${s.fixVersuch ? ` nach ${s.fixVersuch} Fix-Versuch(en)` : ''} · ${s.etappeKostenUsd.toFixed(2)} USD, gesamt ${s.kostenUsd.toFixed(2)} USD.${nach ? `\n${nach}` : ''}${this.bildNotiz(s)}${this.notiz(s, text)}`);
       await this.d.vorgang?.schritt(s, `Etappe ${s.nr} abgenommen: ${etappe.slice(0, 160)}`).catch(() => undefined);
       await this.umplanen(s, true, protokoll);
       return;
@@ -703,6 +762,63 @@ export class SatellitProjekte {
     if (await this.fehlendesBehandeln(s, etappe, text, protokoll)) return;
     await this.nachRot(s, etappe, protokoll);
     } finally { this.imSchritt.delete(s.id); }
+  }
+
+  private bildNotiz(s: ProjektStand): string { return s.bilder?.nr === s.nr && s.bilder.notiz ? `\n🖼 ${s.bilder.notiz}` : ''; }
+
+  /** Bild aus dem Projekt am Gerät; undefined = nicht da, zu groß oder kein Bild. */
+  private async bildHolen(s: ProjektStand, pfad: string, art: Bild['art']): Promise<Bild | undefined> {
+    const t = s.projekt.includes('\\') && !s.projekt.includes('/') ? '\\' : '/';
+    const r = await this.d.aktion(s.geraetId, 'datei_holen', { path: `${s.projekt.replace(/[\\/]+$/, '')}${t}${pfad.split('/').join(t)}` }, 120_000).catch(() => undefined);
+    const roh = (r?.data as { dateiBase64?: unknown } | undefined)?.dateiBase64;
+    if (!r?.success || typeof roh !== 'string') return undefined;
+    const daten = Buffer.from(roh, 'base64'); const mime = bildTyp(daten);
+    return mime ? { name: pfad.split('/').pop()!, art, mime, daten } : undefined;
+  }
+
+  /**
+   * v2048 — sichtbare Etappen auch nach Bildern abnehmen (Realfall eRolla: alle Tests grün, das Spiel sah kaum besser aus). Fehlen
+   * Bilder, werden sie einmal nachgefordert; zeigen sie das Ergebnis nicht, wird einmal nachgebessert. Danach geht es weiter, und der
+   * Owner sieht die Bilder mit dem Befund. true = ein weiterer Auftrag läuft.
+   */
+  private async bildAbnahme(s: ProjektStand, etappe: string, text: string): Promise<boolean> {
+    if (!s.autopilot || !istSichtbar(etappe)) return false;
+    const alt = s.bilder?.nr === s.nr ? s.bilder : undefined;
+    const neu = bildZeilen(text, s.projekt);
+    const b = { ...(alt ?? {}), nr: s.nr, vorher: alt?.vorher.length ? alt.vorher : neu.vorher, nachher: neu.nachher.length ? neu.nachher : alt?.nachher ?? [], notiz: undefined as string | undefined };
+    s.bilder = b;
+    if (!b.nachher.length) {
+      if (neu.keine || b.nachgefragt) { b.notiz = `Ohne Bild abgenommen${neu.keine ? `: ${neu.keine}` : ' (der Lauf lieferte keines)'}.`; return false; }
+      b.nachgefragt = true; b.bericht = s.etappeLauf?.text; s.schritt = undefined;
+      this.d.logger.info({ id: s.id, etappe: s.nr }, 'v2048 Bilder für die Abnahme nachgefordert');
+      await this.d.melde(s, `🖼 Etappe ${s.nr}: Für die Abnahme fehlen Bilder. Ich lasse sie aufnehmen.`).catch(() => undefined);
+      await this.starteAuftrag(s, bilderAuftrag(s.nr, etappe), `Etappe ${s.nr}: Bilder`);
+      return true;
+    }
+    const bilder = (await Promise.all([...b.vorher.map(p => this.bildHolen(s, p, 'vorher')), ...b.nachher.map(p => this.bildHolen(s, p, 'nachher'))])).filter((x): x is Bild => !!x);
+    const nachher = bilder.filter(x => x.art === 'nachher');
+    if (!nachher.length) { b.notiz = `Bilder nicht abrufbar: ${b.nachher.join(', ')}.`; return false; }
+    const gleich = nachher.every(n => bilder.some(v => v.art === 'vorher' && v.daten.equals(n.daten)));
+    const urteil: BildUrteil | undefined = gleich ? { ok: false, maengel: ['Vorher- und Nachher-Bild sind identisch: Die Änderung ist im laufenden Programm nicht zu sehen.'] }
+      : await this.d.bildUrteil?.(s, etappe, bilder).catch((err: Error) => { this.d.logger.warn({ id: s.id, etappe: s.nr, err: err.message }, 'v2048 kein Bildurteil'); return undefined; });
+    this.d.logger.info({ id: s.id, etappe: s.nr, bilder: bilder.length, ok: urteil?.ok, maengel: urteil?.maengel }, 'v2048 Bilder geprüft');
+    await this.d.bilderZeigen?.(s, `Etappe ${s.nr}/${s.plan.length}: ${etappe.slice(0, 120)}`, bilder).catch((err: Error) => this.d.logger.warn({ id: s.id, err: err.message }, 'v2048 Bilder nicht gezeigt'));
+    if (s.status !== 'laeuft') return false;
+    if (!urteil) { b.notiz = 'Automatisch beurteilt wurden die Bilder nicht, bitte selbst ansehen.'; return false; }
+    if (urteil.ok) { b.notiz = 'Auf den Bildern ist das Ergebnis zu sehen.'; return false; }
+    if (b.gebessert) { b.notiz = `Auf den Bildern noch nicht überzeugend: ${urteil.maengel.join(' ')}`; return false; }
+    b.gebessert = true; b.bericht = s.etappeLauf?.text; s.schritt = undefined;
+    this.archivVerwerfen(s);
+    await this.d.melde(s, `🖼 Etappe ${s.nr}: Auf den Bildern fällt noch etwas auf, ich lasse einmal nachbessern:\n${urteil.maengel.map(m => `• ${m}`).join('\n')}`).catch(() => undefined);
+    await this.starteAuftrag(s, `${fixAuftrag({ ziel: s.ziel, nr: s.nr, etappe, versuch: 1, pruefprotokoll: `Die Prüfbefehle sind in Ordnung, die Prüfung der Bilder nicht:\n${urteil.maengel.map(m => `- ${m}`).join('\n')}`, vorgefunden: s.vorgefunden, umgebung: s.umgebung, ohnePruefung: !s.pruefBefehle.length, ...this.autopilotAngaben(s) })}\n${BILD_REGEL}`, `Etappe ${s.nr}: nach Bildprüfung`);
+    return true;
+  }
+
+  /** v2048 — Kriterien der Startkarte für die Abschlussmeldung. */
+  private kriterienText(s: ProjektStand): string {
+    if (!s.kriterien?.length) return '';
+    const z = { erfuellt: '✅', offen: '❌', owner: '👤' };
+    return `\n\nFertig, wenn:\n${s.kriterien.map((k, i) => { const st = s.kriterienStand?.[i + 1]; return `${st ? z[st.stand] : '❔'} ${k}${!st ? ' (nicht belegt)' : st.stand !== 'erfuellt' && st.beleg ? ` — ${st.beleg}` : ''}`; }).join('\n')}`;
   }
 
   /** v2047 — Handgriffe, die den Lauf nicht aufhalten, gleich in der Etappenmeldung nennen. */
@@ -804,6 +920,16 @@ export class SatellitProjekte {
   }
 
   private async umplanen(s: ProjektStand, buildOk: boolean, protokoll: string): Promise<void> {
+    // v2048 — meldet der Lauf nach der letzten Arbeit offene Kriterien, einmal daran weiterarbeiten, bevor etwas ausgeliefert wird
+    const offen = s.autopilot && !s.kriterienNacharbeit && s.nr >= letzteArbeitsetappe(s.plan) ? (s.kriterien ?? []).filter((_, i) => s.kriterienStand?.[i + 1]?.stand === 'offen') : [];
+    if (offen.length) {
+      s.kriterienNacharbeit = true;
+      s.plan = [...s.plan.slice(0, s.nr), `Noch offene Kriterien erfüllen: ${offen.join(' | ')}`, ...s.plan.slice(s.nr)];
+      this.d.logger.info({ id: s.id, offen: offen.length }, 'v2048 Nacharbeit für offene Kriterien');
+      await this.d.melde(s, `🎯 Noch nicht erfüllt, ich arbeite daran weiter:\n${offen.map(k => `• ${k}`).join('\n')}`).catch(() => undefined);
+      await this.naechsteEtappe(s);
+      return;
+    }
     if (await this.testflightSchritt(s)) return; // v2034 — ein gemeldetes Archiv geht zuerst zu Apple
     const rest = s.plan.slice(s.nr);
     if (!rest.length) { await this.amZiel(s); return; }
@@ -1088,9 +1214,10 @@ export class SatellitProjekte {
     await this.d.kartenZurueckziehen?.(s).catch(() => 0); // v1512 P3
     const ok = s.erledigt.filter(x => x.ok).length;
     const ungeprueft = s.erledigt.filter(x => x.ok && !x.geprueft).length;
-    const text = `${status === 'fertig' ? '🏁 Projekt fertig' : status === 'angehalten' ? '⏸ Projekt angehalten' : '⏹ Projekt abgebrochen'}: „${s.ziel.slice(0, 120)}" auf ${s.geraet}${grund ? ` — ${grund}` : ''}. ${ok}/${s.plan.length} Etappen ok${s.autopilot && ungeprueft ? ` (${ungeprueft} ohne Prüfbefehle)` : ''}${s.testflight?.stand === 'VALID' ? `, Build ${s.testflight.build ?? ''} in TestFlight${(s.testflight.ausEtappe ?? s.nr) < s.nr ? ` (aus Etappe ${s.testflight.ausEtappe}, spätere Änderungen sind dort noch nicht enthalten)` : ''}` : ''}, ${s.kostenUsd.toFixed(2)} USD, ${Math.round((this.jetzt() - s.start) / 60_000)} min. Verzeichnis: ${s.projekt}`;
+    let text = `${status === 'fertig' ? '🏁 Projekt fertig' : status === 'angehalten' ? '⏸ Projekt angehalten' : '⏹ Projekt abgebrochen'}: „${s.ziel.slice(0, 120)}" auf ${s.geraet}${grund ? ` — ${grund}` : ''}. ${ok}/${s.plan.length} Etappen ok${s.autopilot && ungeprueft ? ` (${ungeprueft} ohne Prüfbefehle)` : ''}${s.testflight?.stand === 'VALID' ? `, Build ${s.testflight.build ?? ''} in TestFlight${(s.testflight.ausEtappe ?? s.nr) < s.nr ? ` (aus Etappe ${s.testflight.ausEtappe}, spätere Änderungen sind dort noch nicht enthalten)` : ''}` : ''}, ${s.kostenUsd.toFixed(2)} USD, ${Math.round((this.jetzt() - s.start) / 60_000)} min. Verzeichnis: ${s.projekt}`;
     this.d.logger.info({ id: s.id, status, grund, etappenOk: ok, etappen: s.plan.length, kostenUsd: s.kostenUsd }, 'v1387 Satelliten-Projekt beendet');
     const offen = status === 'abgebrochen' ? [] : this.offenFuerOwner(s); // v2047
+    if (status !== 'abgebrochen') text += this.kriterienText(s); // v2048
     await this.d.melde(s, offen.length ? `${text}\n\nOffen laut den Berichten:\n${offen.map(t => `• ${t}`).join('\n')}` : text, 'ende');
     await this.d.vorgang?.abschliessen(s, text).catch(() => undefined);
     await this.d.akte?.beruehren?.(s).catch(() => undefined); // v1398

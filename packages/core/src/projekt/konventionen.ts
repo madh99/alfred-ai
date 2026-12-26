@@ -14,8 +14,9 @@ export interface Konventionen {
   regeln?: string[];
 }
 
-export const REGELN_MAX = 12;
-export const REGEL_MAX_ZEICHEN = 200;
+/** v2048 — feste Vorgaben (Vorbild, Stil, Grenzen) brauchen mehr Platz als kurze Regeln */
+export const REGELN_MAX = 20;
+export const REGEL_MAX_ZEICHEN = 400;
 
 /** Anweisungszeilen (Format „- …") für einen Auftrag; die ersten drei Texte sind wortgleich mit dem Server-Agent seit v663a. */
 export function konventionsZeilen(c?: Konventionen | null): string[] {

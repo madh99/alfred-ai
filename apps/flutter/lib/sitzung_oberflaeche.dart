@@ -903,11 +903,13 @@ extension _Oberflaeche on _SitzungState {
           ]),
         ])));
       case Art.alfred:
+        final gezeigt = uploadZeilenTrennen(e.text); // 1.97.0 — Bilder der Projekt-Abnahme als Vorschau statt Schlüsselzeilen
         // 1.1.0 — Antwort ohne Blase (wie in der Vorlage), darunter Aktionen: kopieren, vorlesen
         return Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Align(alignment: Alignment.centerLeft, child: ConstrainedBox(constraints: BoxConstraints(maxWidth: breiteChat * 0.9), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [Text('Alfred', style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.primary, fontWeight: FontWeight.w600)), Text(' · $zeit', style: theme.textTheme.labelSmall?.copyWith(color: dim))]),
           const SizedBox(height: 4),
-          AlfredText(e.text, aufKopiert: (was) => _neu(() => fluechtig = '„${was.length > 40 ? '${was.substring(0, 40)}…' : was}" kopiert')), // 1.6.0 Links, Tabellen, Code-Blöcke; 1.12.1 Text
+          AlfredText(gezeigt.text, aufKopiert: (was) => _neu(() => fluechtig = '„${was.length > 40 ? '${was.substring(0, 40)}…' : was}" kopiert')), // 1.6.0 Links, Tabellen, Code-Blöcke; 1.12.1 Text
+          if (gezeigt.dateien.isNotEmpty) UploadVorschau(dateien: gezeigt.dateien, laden: _uploadLaden, aufOeffnen: _anhangOeffnen),
           for (final a in e.anhaenge) AnhangAnsicht(a, aufOeffnen: _anhangOeffnen, aufSpeichern: _anhangSpeichern, aufAbspielen: (x) => audio.abspielen(x.daten, x.mime).catchError((Object err) => _zeile(Eintrag(Art.fehler, '🔊 $err')))), // 1.5.0 eigenes Widget
           if (e.text.isNotEmpty) Row(children: [
             // 1.50.0 D6a — Kopieren als Klartext (Markdown im Menü), 👍/👎, Antworten, „…“ mit Abzweigen, Aufgabe, Merken

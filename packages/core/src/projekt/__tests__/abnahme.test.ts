@@ -1,0 +1,133 @@
+import { describe, it, expect } from 'vitest';
+import type { GeraetEreignis } from '@alfred/types';
+import { SatellitProjekte, type ProjektStand } from '../satellit-projekt.js';
+import { bildTyp, bildUrteilAus, bildZeilen, istSichtbar, kriterienAus, kriterienStand, letzteArbeitsetappe, vorabWerkzeuge, vorgabenAus, vorhandenBefehl, type Bild, type BildUrteil } from '../abnahme.js';
+
+const PNG = (n: number) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from([n, n, n])]);
+
+describe('v2048 Regeln', () => {
+  it('Programme: genannt ja, verneint nein', () => {
+    expect(vorabWerkzeuge('Baue die Roller in Blender nach und wandle Videos mit ffmpeg.')).toEqual(['blender', 'ffmpeg']);
+    expect(vorabWerkzeuge('Modelle ohne Blender bauen, kein GIMP verwenden')).toEqual([]);
+    expect(vorhandenBefehl('blender', false)).toContain('/Applications/Blender.app');
+  });
+  it('Vorgaben nur aus der Aufzählung unter der Überschrift', () => {
+    expect(vorgabenAus('Leg diese festen Vorgaben fest. Sie gelten für alle weiteren Läufe:\n\n- Vorbild ist Kukirin Life.\n- Keine Markenlogos.\n\nDann bitte:\n- Roller bauen')).toEqual(['Vorbild ist Kukirin Life.', 'Keine Markenlogos.']);
+    expect(vorgabenAus('Bitte umsetzen:\n- Roller bauen')).toEqual([]);
+    expect(vorgabenAus('mach die Grafik besser')).toEqual([]);
+  });
+  it('Kriterien: nur brauchbare, höchstens sechs', () => {
+    expect(kriterienAus('Hier: {"kriterien":["Roller haben sichtbare Bremsen","Roller haben sichtbare Bremsen",3,"x"]}')).toEqual(['Roller haben sichtbare Bremsen']);
+    expect(kriterienAus('kein JSON')).toEqual([]);
+    expect(kriterienAus(JSON.stringify({ kriterien: Array.from({ length: 9 }, (_, i) => `Kriterium Nummer ${i}`) }))).toHaveLength(6);
+  });
+  it('Kriterien-Stand aus dem Bericht', () => {
+    const s = kriterienStand('**KRITERIUM 1: erfüllt — Bild a.png**\n- KRITERIUM 2: offen — Schatten fehlen\nKRITERIUM 3: OWNER — am iPhone prüfen\nKRITERIUM 9: erfüllt', 3);
+    expect(s[1]!.stand).toBe('erfuellt'); expect(s[2]).toEqual({ stand: 'offen', beleg: 'Schatten fehlen' }); expect(s[3]!.stand).toBe('owner'); expect(s[9]).toBeUndefined();
+  });
+  it('sichtbare Etappen und letzte Arbeitsetappe', () => {
+    expect(istSichtbar('Roller in Blender modellieren')).toBe(true);
+    expect(istSichtbar('Datenmodell und Speicherstand erweitern')).toBe(false);
+    expect(istSichtbar('Archiv mit neuem Icon für TestFlight bauen')).toBe(false);
+    expect(letzteArbeitsetappe(['A', 'B', 'Archiv für TestFlight'])).toBe(2);
+  });
+  it('Bildpfade nur im Projekt', () => {
+    const z = bildZeilen('BILD vorher: docs/bilder/a.png\n**BILD nachher: `/x/spiel/docs/bilder/b.jpg`**\nBILD nachher: ../../.ssh/k.png\nBILD nachher: /etc/x.png', '/x/spiel');
+    expect(z).toEqual({ vorher: ['docs/bilder/a.png'], nachher: ['docs/bilder/b.jpg'] });
+    expect(bildZeilen('BILD: nicht möglich — kein Simulator', '/x').keine).toBe('kein Simulator');
+    expect(bildTyp(PNG(1))).toBe('image/png'); expect(bildTyp(Buffer.from('kein Bild, nur Text'))).toBeUndefined();
+  });
+  it('Bildurteil: ohne klares Ergebnis keines', () => {
+    expect(bildUrteilAus('{"ok":false,"maengel":["Rad schwebt"]}')).toEqual({ ok: false, maengel: ['Rad schwebt'] });
+    expect(bildUrteilAus('{"ok":false,"maengel":[]}')!.ok).toBe(true);
+    expect(bildUrteilAus('weiß nicht')).toBeUndefined();
+  });
+});
+
+describe('v2048 Ablauf', () => {
+  function aufbau(o: { plan?: string[]; ziel?: string; blender?: boolean; urteile?: Array<BildUrteil | undefined>; gleich?: boolean; befehle?: string[]; offline?: { an: boolean } } = {}) {
+    const aufrufe: Array<{ aktion: string; params: Record<string, unknown> }> = [];
+    const fragen: Array<{ text: string; nonce: string }> = []; const meldungen: string[] = []; const ziele: string[] = []; const gezeigt: Bild[][] = [];
+    let n = 0;
+    const p = new SatellitProjekte({
+      planen: async (z: string) => { ziele.push(z); return o.plan ?? ['Speicherstand erweitern', 'Tests ergänzen']; }, bewerten: async () => ({ kind: 'proceed' }), anwenden: (r: string[]) => r,
+      aktion: async (_g: string, aktion: string, params: Record<string, unknown>) => {
+        aufrufe.push({ aktion, params });
+        if (o.offline?.an) return { success: false, error: 'Gerät nicht verbunden' };
+        if (aktion === 'auftrag_starten') return { success: true, data: { id: `a${++n}` } };
+        if (aktion === 'pruefen_befehl') return { success: true, data: { ok: JSON.stringify(params).includes('command -v blender') ? !!o.blender : true }, display: 'x' };
+        if (aktion === 'datei_holen') return { success: true, data: { dateiBase64: PNG(!o.gleich && String(params.path).includes('nach') ? 2 : 1).toString('base64') } };
+        return { success: true, data: {} };
+      },
+      bildUrteil: async () => (o.urteile ?? []).shift(),
+      bilderZeigen: async (_s: ProjektStand, _t: string, b: Bild[]) => { gezeigt.push(b); },
+      frage: async (_s: ProjektStand, text: string, nonce: string) => { fragen.push({ text, nonce }); },
+      melde: async (_s: ProjektStand, text: string) => { meldungen.push(text); },
+      logger: { info: () => undefined, warn: () => undefined },
+    } as unknown as ConstructorParameters<typeof SatellitProjekte>[0]);
+    const ruhe = () => new Promise(r => setTimeout(r, 15));
+    const start = (extra: Record<string, unknown> = {}) => p.starte({ geraetId: 'mac', geraet: 'MacBook', projekt: '/x/spiel', ziel: o.ziel ?? 'Speicherstand', pruefBefehle: o.befehle ?? ['npm test'], umgebung: 'macOS 26.1', autopilot: {}, ...extra } as Parameters<typeof p.starte>[0]);
+    const ja = async (s: ProjektStand) => { await p.antwort(s.id, fragen.at(-1)!.nonce); await ruhe(); };
+    const ende = async (s: ProjektStand, text: string) => { p.auftragEnde({ typ: 'ereignis', art: 'auftrag', auftragId: p.hole(s.id)!.auftragId!, status: 'fertig', titel: '', projekt: s.projekt, text, kosten: 0.1 } as GeraetEreignis); await ruhe(); };
+    return { p, aufrufe, fragen, meldungen, ziele, gezeigt, start, ja, ende, ruhe, auftraege: () => aufrufe.filter(a => a.aktion === 'auftrag_starten').map(a => String(a.params.auftrag)) };
+  }
+  const BILDER = 'BILD vorher: docs/bilder/vor.png\nBILD nachher: docs/bilder/nach.png';
+
+  it('installiert Blender vor Etappe 1 und sagt es auf der Karte', async () => {
+    const a = aufbau({ ziel: 'Roller mit Blender bauen' }); const s = await a.start();
+    expect(a.fragen[0]!.text).toContain('blender prüfen und bei Bedarf installieren');
+    expect(a.aufrufe.some(x => x.aktion === 'installieren')).toBe(false);
+    await a.ja(s);
+    const folge = a.aufrufe.map(x => x.aktion);
+    expect(folge.indexOf('installieren')).toBeGreaterThan(-1);
+    expect(folge.indexOf('installieren')).toBeLessThan(folge.indexOf('auftrag_starten'));
+    expect(a.auftraege()[0]).toContain('neu installiert: blender'); expect(s.nr).toBe(1);
+  });
+  it('vorhandenes Blender wird nicht neu installiert', async () => {
+    const a = aufbau({ ziel: 'Roller mit Blender bauen', blender: true }); await a.ja(await a.start());
+    expect(a.aufrufe.some(x => x.aktion === 'installieren')).toBe(false); expect(a.auftraege()).toHaveLength(1);
+  });
+  it('Gerät bei der Vorab-Installation weg: danach startet Etappe 1', async () => {
+    const offline = { an: true }; const a = aufbau({ ziel: 'Roller mit Blender bauen', offline }); const s = await a.start(); await a.ja(s);
+    expect(s.status).toBe('laeuft'); expect(s.nr).toBe(0);
+    offline.an = false; await a.p.nachholen('mac'); await a.ruhe();
+    expect(s.nr).toBe(1); expect(a.auftraege()).toHaveLength(1);
+  });
+  it('Vorgaben und Kriterien: Planer, Karte und Auftrag', async () => {
+    const a = aufbau(); const s = await a.start({ vorgaben: ['Vorbild ist Kukirin Life.'], neueVorgaben: ['Keine Logos.'], kriterien: ['Spielstand übersteht Neustart'] });
+    expect(a.ziele[0]).toContain('- Vorbild ist Kukirin Life.\n- Keine Logos.'); expect(a.ziele[0]).toContain('- Spielstand übersteht Neustart');
+    expect(a.fragen[0]!.text).toContain('Fertig, wenn:\n1. Spielstand übersteht Neustart'); expect(a.fragen[0]!.text).toContain('neu gespeichert werden: „Keine Logos.“');
+    expect(s.neueVorgaben).toEqual(['Keine Logos.']); expect(s.ziel).toBe('Speicherstand');
+    await a.ja(s);
+    expect(a.auftraege()[0]).toContain('(1) Spielstand übersteht Neustart'); expect(a.auftraege()[0]).not.toContain('KRITERIUM <Nummer>');
+    await a.ende(s, 'fertig');
+    expect(a.auftraege()[1]).toContain('KRITERIUM <Nummer>');
+  });
+  it('offene Kriterien: genau einmal nacharbeiten, dann ehrlich melden', async () => {
+    const a = aufbau({ plan: ['Tests ergänzen'] }); const s = await a.start({ kriterien: ['Läuft mit 60 fps', 'Speichert alles'] }); await a.ja(s);
+    await a.ende(s, 'KRITERIUM 1: offen — 40 fps\nKRITERIUM 2: erfüllt — Test');
+    expect(s.plan).toHaveLength(2); expect(a.auftraege()[1]).toContain('Noch offene Kriterien erfüllen: Läuft mit 60 fps');
+    await a.ende(s, 'KRITERIUM 1: offen — 50 fps');
+    expect(s.plan).toHaveLength(2); expect(s.status).not.toBe('laeuft');
+    expect(a.meldungen.at(-1)).toContain('❌ Läuft mit 60 fps — 50 fps'); expect(a.meldungen.at(-1)).toContain('✅ Speichert alles');
+  });
+  it('Bilder fehlen: einmal nachfordern, dann zeigen und abnehmen', async () => {
+    const a = aufbau({ plan: ['Grafik der Stadt', 'Tests ergänzen'], urteile: [{ ok: true, maengel: [] }] }); const s = await a.start(); await a.ja(s);
+    expect(a.auftraege()[0]).toContain('BILD vorher: <Pfad im Projekt>');
+    await a.ende(s, 'Stadt gebaut'); expect(s.nr).toBe(1); expect(a.auftraege()[1]).toContain('fehlen die Bilder');
+    await a.ende(s, BILDER); expect(s.nr).toBe(2);
+    expect(a.gezeigt[0]!.map(b => b.art)).toEqual(['vorher', 'nachher']);
+    expect(s.erledigt[0]!.text).toContain('Stadt gebaut');
+  });
+  it('Bilder überzeugen nicht: genau einmal nachbessern', async () => {
+    const m = { ok: false, maengel: ['Rad schwebt'] }; const a = aufbau({ plan: ['Grafik der Roller', 'Tests ergänzen'], urteile: [m, m] }); const s = await a.start(); await a.ja(s);
+    await a.ende(s, BILDER); expect(s.nr).toBe(1); expect(a.auftraege()[1]).toContain('Rad schwebt');
+    await a.ende(s, BILDER); expect(s.nr).toBe(2); expect(a.meldungen.join('\n')).toContain('noch nicht überzeugend: Rad schwebt');
+  });
+  it('identische Bilder sind ein Mangel, fehlendes Urteil hält nicht auf', async () => {
+    const a = aufbau({ plan: ['Grafik A', 'Tests'], gleich: true }); const s = await a.start(); await a.ja(s); await a.ende(s, BILDER);
+    expect(a.auftraege()[1]).toContain('identisch');
+    const b = aufbau({ plan: ['Grafik A', 'Tests'], befehle: [] }); const t = await b.start(); await b.ja(t); await b.ende(t, BILDER);
+    expect(t.nr).toBe(2); expect(b.gezeigt).toHaveLength(1);
+  });
+});

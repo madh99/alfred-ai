@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2047-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2048-blue" alt="Version">
   <img src="https://img.shields.io/badge/node-%3E%3D20-green" alt="Node">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/typescript-5.7+-blue" alt="TypeScript">
@@ -224,7 +224,7 @@ alfred pair --server https://alfred.example:3420 --code 12345678   # one-time co
 - **Capabilities** — screenshot, camera, window list, start/stop programs, clipboard, notifications, keyboard & mouse control (Windows, macOS, Linux incl. Wayland via `ydotool` + `wl-copy`), browser, git, Office, watchers, self-update, system-service mode.
 - **Claude Code jobs** — Alfred can run `claude -p` jobs detached in a project directory on a device (spec as `AUFTRAG.md`, logs per job, completion reported back). The project agent plans stages, asks once for approval, runs one job per stage, verifies with check commands and deploys to `dev` / `test` / `prod` targets (pm2, systemd or docker compose) with confirmed deploy and rollback.
 - **Blocked runs and attachments** — if a stage cannot be done without you (missing file, detail or access), the run stops and asks once instead of being accepted because the tests are green; send the file in the project chat and it is placed on the device. Attachments up to 50 MB reach the project folder; if one does not arrive, no run starts. The final message lists the open points from the stage reports, and follow-up runs know which builds are already in TestFlight.
-- **Project autopilot** — one approval of the start card covers a device project up to its goal: stages, repairs, test commands, plan changes within the goal and missing tools (Homebrew incl. casks, apt, winget, Rosetta). Alfred still asks for costs, new accounts or licences, deletion outside the project and public releases. iOS archives are signed and uploaded to TestFlight by the satellite with the App Store Connect API key stored on that Mac, and the run only finishes once Apple has processed the build. `You: "Build the iOS game on the MacBook and get it into TestFlight"`
+- **Project autopilot** — one approval of the start card covers a device project up to its goal: stages, repairs, test commands, plan changes within the goal and missing tools (Homebrew incl. casks, apt, winget, Rosetta). Alfred still asks for costs, new accounts or licences, deletion outside the project and public releases. iOS archives are signed and uploaded to TestFlight by the satellite with the App Store Connect API key stored on that Mac, and the run only finishes once Apple has processed the build. Short requests are enough: Alfred derives measurable criteria and shows them on the start card, installs tools the goal names (e.g. Blender) before the first stage, passes standing project rules to the planner and every stage, and accepts visible changes by comparing before/after pictures, which it posts to the project chat. `You: "Build the iOS game on the MacBook and get it into TestFlight"`
 
 #### Web Admin UI
 

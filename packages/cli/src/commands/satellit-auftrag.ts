@@ -311,13 +311,21 @@ export function geaenderteDateien(projekt: string, seitMs: number, opts: { max?:
   return { dateien: treffer.sort(), anzahl };
 }
 
+/** v2048 — gekürzter Bericht: Schlusszeilen, die Alfred auswertet, stehen meist hinter der Kürzung und kommen deshalb eigens mit. */
+export function berichtKuerzen(text: string, max = 3000): string {
+  if (text.length <= max) return text;
+  const schnitt = text.lastIndexOf('\n', max) > max / 2 ? text.lastIndexOf('\n', max) : max;
+  const zeilen = text.slice(schnitt).split('\n').filter(z => /^[\s>*_`-]*(FEHLT|OWNER|BLOCKIERT|BILD|KRITERIUM|TESTFLIGHT)\b[^:\n]{0,40}:/.test(z)).map(z => z.slice(0, 400)).slice(-20);
+  return `${text.slice(0, schnitt)}${zeilen.length ? `\n…\n${zeilen.join('\n')}` : ''}`;
+}
+
 /** Ereignis fürs Gehirn (Typ GeraetEreignis ohne Rahmen). Der Ergebnistext von Claude Code ist fremder Inhalt: gekürzt, nie ausgewertet. */
 export function endeEreignis(m: AuftragMeta, erg: AuftragErgebnis): Record<string, unknown> {
   const status = m.status === 'laeuft' ? 'fehler' : m.status;
   const { dateien, anzahl } = geaenderteDateien(m.projekt, new Date(m.start).getTime(), { ohne: [m.auftragDatei] });
   return {
     typ: 'ereignis', art: 'auftrag', auftragId: m.id, status, titel: m.titel, projekt: m.projekt,
-    text: (erg.fehler && !erg.text ? erg.fehler : erg.text).slice(0, 3000),
+    text: berichtKuerzen(erg.fehler && !erg.text ? erg.fehler : erg.text),
     ...(erg.fehler ? { fehler: erg.fehler.slice(0, 500) } : {}),
     dauerS: Math.round(((m.ende ? new Date(m.ende).getTime() : Date.now()) - new Date(m.start).getTime()) / 1000),
     ...(erg.kosten !== undefined ? { kosten: erg.kosten } : {}),

@@ -16,6 +16,7 @@ import { Database, ConversationRepository, UserRepository, AuditRepository, Memo
 import { aktuellerKostenZweck, mitKostenZweck } from './kosten-zweck.js'; // v1506 D5, v1511
 import { FolgeAuftraege } from './projekt/folgeauftraege.js'; // v1512 P1
 import { autopilotKarte, istRueckfrage, ohneErfundeneVorbehalte, ownerWillVorbehalt, testflightZiel, zielBereinigen } from './projekt/autopilot.js'; // v2034, v2047
+import { kriterienAus, kriterienPrompt, vorgabenAus } from './projekt/abnahme.js'; // v2048
 import { anhangFehlerText, anhangTextOhneZeilen, ohneDubletten } from './projekt/anhaenge.js'; // v2047
 import { ConfigLoader, reloadDotenv } from '@alfred/config';
 import { ProjektFragen, FrageWarten, projektWissen, quelleZeile } from './projekt/projekt-fragen.js'; // v1432
@@ -19003,7 +19004,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       },
       stand: async (id: string) => skill.execute({ action: 'projekt_akte', projekt: id }, ctx(`project:${id}`)),
       // v1403 — Realfall 12.10. 23:42: aus der App gestartet, kein Ende im App-Chat (Meldungen nur an Telegram) → Herkunft = App-Sitzung
-      weiter: async (id: string, text: string) => skill.execute({ action: 'projekt_weiter', projekt: id, goal: text }, ctx(`sitzung:${geraetId}`)),
+      weiter: async (id: string, text: string) => skill.execute({ action: 'projekt_weiter', projekt: id, goal: text }, { ...(ctx(`sitzung:${geraetId}`) as object), anfrageText: text } as never),
       // v1443 B15 — Umgebungen aus der App
       umgebung: async (id: string, aktion: string, felder: Record<string, unknown>) => this.projektUmgebung(owner, id, aktion, felder),
       // v1439 — Deploy aus der App: derselbe Weg wie im Gespräch (Ziel, Deploy und Rollback mit Bestätigung)
@@ -19664,6 +19665,12 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       akte: {
         zuordnen: async (s) => {
           const id = await zuordnen(s);
+          // v2048 — feste Vorgaben aus der Nachricht des Owners gehören ab dem Ja zum Projekt
+          if (id && s.neueVorgaben?.length) {
+            const o = owner(); const alt = o ? (await this.projectRepo?.getById(o, id).catch(() => null))?.conventions?.regeln ?? [] : [];
+            await this.projektKonventionenAendern(id, { regeln: [...alt, ...s.neueVorgaben] }).catch((err: Error) => this.logger.warn({ projekt: id, err: err.message }, 'v2048 Vorgaben nicht gespeichert'));
+            s.neueVorgaben = undefined;
+          }
           if (id && aktenRepo) await aktenRepo.sitzung(id, s, s.start).catch((err: Error) => this.logger.warn({ err: err.message, lauf: s.id }, 'v1399 Projekt-Sitzung nicht angelegt'));
           const f = projektFaden(id); if (f) await this.ownerFadenUmbenennen(f, `🔨 ${s.akteName ?? 'Projekt'}`).catch(() => false); // v1419 G3
           if (id) await this.fadenMitProjektVerknuepfen(s.herkunft?.chatId, id).catch(() => false); // v1499 D1 — Herkunftsfaden unter das Projekt
@@ -19677,6 +19684,35 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
           return id;
         },
         beruehren: async (s) => { if (!aktenRepo || !s.akteId) return; await aktenRepo.sitzung(s.akteId, s, s.start, Date.now()).catch(() => undefined); await this.projectRepo?.touch(s.akteId).catch(() => undefined); },
+      },
+      // v2048 — Bilder der Etappe beurteilen (ohne brauchbare Antwort entscheidet die übrige Abnahme) und im Projektfaden zeigen
+      bildUrteil: async (s, etappe, bilder) => {
+        const { bildUrteilPrompt, bildUrteilAus } = await import('./projekt/abnahme.js');
+        const o = owner(); const regeln = o && s.akteId ? (await this.projectRepo?.getById(o, s.akteId).catch(() => null))?.conventions?.regeln ?? [] : [];
+        const klein = await Promise.all(bilder.map(b => this.bildVerkleinern(b.daten, b.mime)));
+        const r = await mitKostenZweck('hintergrund:projekte', () => this.llmProvider.complete({
+          messages: [{ role: 'user', content: [
+            ...klein.map(b => ({ type: 'image', source: { type: 'base64', media_type: b.mime, data: b.daten.toString('base64') } })),
+            { type: 'text', text: bildUrteilPrompt({ ziel: s.ziel, etappe, vorgaben: regeln, kriterien: s.kriterien ?? [], bilder }) },
+          ] }] as never, maxTokens: 4000,
+        }));
+        return bildUrteilAus(r.content ?? '');
+      },
+      bilderZeigen: async (s, text, bilder) => {
+        const o = owner(); const faden = projektFaden(s.akteId);
+        if (!o || !faden || !this.fileStoreRef) return;
+        const zeilen: string[] = []; const live: Array<{ name: string; mime: string; base64: string }> = [];
+        for (const b of bilder) {
+          const k = await this.bildVerkleinern(b.daten, b.mime);
+          const name = `${b.art}-etappe-${s.nr}-${b.name.replace(/\.[^.]+$/, '').replace(/[^\w-]+/g, '-').slice(0, 60)}.${k.mime.split('/')[1]!.replace('jpeg', 'jpg')}`;
+          const f = await this.fileStoreRef.save(o, name, k.daten);
+          zeilen.push(`Datei „${name}“ (${k.daten.length} Bytes) liegt in deinem Dateispeicher, Schlüssel: ${f.key}.`);
+          live.push({ name, mime: k.mime, base64: k.daten.toString('base64') });
+        }
+        await this.meldungSpeichern(`🖼 ${text}\n${zeilen.join('\n')}`, { platform: 'api', chatId: `owner:faden:${faden}` });
+        const istOwner = this.istOwnerGeraetGemerkt;
+        if (!istOwner) return;
+        for (const id of gw.verbundeneIds()) if (await istOwner(id).catch(() => false)) live.forEach((anhang, i) => gw.sendeAn(id, { typ: 'nachricht', text: `🖼 ${i ? anhang.name : `${text}\n${anhang.name}`}`, anhang, faden }));
       },
       bewerten: async (i) => mitKostenZweck('hintergrund:projekte', () => assessPlanProgress(this.llmProvider, i)) as Promise<import('./projekt/satellit-projekt.js').Mutation>,
       anwenden: (rest, n, m) => applyMutation(rest, n, m as never).newRemaining,
@@ -19874,15 +19910,17 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
         const wartend = folge.reihe(g.id, projekt).length;
         // v2047 — Freigabevorbehalte, die der Owner nicht genannt hat, gehören nicht ins Ziel. Nur mit Autopilot, nur wenn seine eigenen
         // Worte vorliegen, und nur, wenn eine Startkarte folgt: dort steht, was entfernt wurde.
-        const { freigaben_entfernt: _fremd, ...ohneFeld } = input; input = ohneFeld;
+        const { freigaben_entfernt: _fremd, vorgaben_neu: _fremd2, ...ohneFeld } = input; input = ohneFeld;
         const worte = (context.anfrageText ?? '').trim();
+        const vn = vorgabenAus(worte); // v2048 — nur aus seinen eigenen Worten
+        if (vn.length) input = { ...input, vorgaben_neu: vn };
         const akteId = aktiv?.akteId ?? projekte.letzterImVerzeichnis(g.id, projekt)?.akteId;
         if (worte && input.autopilot !== false && !ownerWillVorbehalt(worte) && !((aktiv || wartend) && akteId && await this.folgeAutoAn(akteId))) {
           const v = ohneErfundeneVorbehalte(ziel);
           if (v.entfernt.length) { ziel = v.ziel; input = { ...input, freigaben_entfernt: v.entfernt.join(' | ').slice(0, 900) }; this.logger.info({ projekt, entfernt: v.entfernt }, 'v2047 erfundene Freigabevorbehalte aus dem Ziel entfernt'); }
         }
         if (aktiv || wartend) {
-          const startOpt = Object.fromEntries(Object.entries(input).filter(([k]) => ['budget_usd', 'max_stunden', 'sudo_sperre', 'autopilot', 'freigaben_entfernt'].includes(k)));
+          const startOpt = Object.fromEntries(Object.entries(input).filter(([k]) => ['budget_usd', 'max_stunden', 'sudo_sperre', 'autopilot', 'freigaben_entfernt', 'vorgaben_neu'].includes(k)));
           const { eintrag, position } = folge.einreihen({ geraetId: g.id, geraet: g.name, projekt, ziel, befehle, input: startOpt, ...(o.name ? { name: o.name } : {}),
             ...(context.chatId ? { herkunft: { chatId: context.chatId, platform: context.platform } } : {}), ...(aktiv?.akteId ? { akteId: aktiv.akteId } : {}), ...(aktiv ? { nach: aktiv.id } : {}) });
           const auto = aktiv?.akteId ? await this.folgeAutoAn(aktiv.akteId) : false;
@@ -19920,7 +19958,13 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       // v2034 — Autopilot ist Standard: die Startkarte nennt genau, was das Ja umfasst. Ein Folgelauf OHNE Startkarte erbt ihn nur, wenn
       // der vorige Lauf im Verzeichnis ihn schon hatte (sonst hat der Owner ihn nie bestätigt).
       const autopilot = input.autopilot !== false && (!o.folge?.ohneRueckfrage || projekte.letzterImVerzeichnis(g.id, projekt)?.autopilot === true);
-      const s = await projekte.starte({ ...(autopilot ? { autopilot: { upload: g.aktionen.includes('testflight_hochladen') } } : {}), geraetId: g.id, geraet: g.name, projekt, ziel, pruefBefehle: befehle, grenzen, herkunft: context.chatId ? { chatId: context.chatId, platform: context.platform } : undefined, ownerId: owner(), verzeichnisNeu, gitUebernehmen, akteId: akte?.id, akteName, nameNeu: !akte && !o.name?.trim(), kontext, umgebung: umgebungZeile(bestand?.umgebung), vorgefunden: bestand?.offen, ...(o.folge?.ohneRueckfrage ? { ohneRueckfrage: true } : {}), ...(o.folge?.hinweis || input.freigaben_entfernt ? { hinweis: [o.folge?.hinweis, input.freigaben_entfernt ? `Aus dem Ziel entfernt, weil du es nicht verlangt hast: ${String(input.freigaben_entfernt)}. Willst du es doch, sag Nein und schreib es dazu.` : ''].filter(Boolean).join('\n') } : {}), // v1512, v2047
+      // v2048 — feste Vorgaben des Projekts für Planer und Karte; aus dem Wunsch messbare Kriterien (ohne Ergebnis läuft es wie bisher)
+      const regeln = akte && ow ? (await this.projectRepo?.getById(ow, akte.id).catch(() => null))?.conventions?.regeln ?? [] : [];
+      const neueVorgaben = (Array.isArray(input.vorgaben_neu) ? input.vorgaben_neu.map(String) : []).filter(v => !regeln.includes(v));
+      const kriterien = autopilot ? await mitKostenZweck('hintergrund:projekte', () => this.llmProvider.complete({ messages: [{ role: 'user', content: kriterienPrompt({ ziel, vorgaben: [...regeln, ...neueVorgaben], bestand: kontext?.bestand }) }], maxTokens: 4000 }))
+        .then(r => kriterienAus(r.content ?? ''), (err: Error) => { this.logger.warn({ projekt, err: err.message }, 'v2048 keine Kriterien'); return [] as string[]; }) : [];
+      this.logger.info({ projekt, kriterien: kriterien.length, vorgaben: regeln.length, neueVorgaben: neueVorgaben.length }, 'v2048 Kriterien und Vorgaben für den Lauf');
+      const s = await projekte.starte({ kriterien, vorgaben: regeln, neueVorgaben, ...(autopilot ? { autopilot: { upload: g.aktionen.includes('testflight_hochladen') } } : {}), geraetId: g.id, geraet: g.name, projekt, ziel, pruefBefehle: befehle, grenzen, herkunft: context.chatId ? { chatId: context.chatId, platform: context.platform } : undefined, ownerId: owner(), verzeichnisNeu, gitUebernehmen, akteId: akte?.id, akteName, nameNeu: !akte && !o.name?.trim(), kontext, umgebung: umgebungZeile(bestand?.umgebung), vorgefunden: bestand?.offen, ...(o.folge?.ohneRueckfrage ? { ohneRueckfrage: true } : {}), ...(o.folge?.hinweis || input.freigaben_entfernt ? { hinweis: [o.folge?.hinweis, input.freigaben_entfernt ? `Aus dem Ziel entfernt, weil du es nicht verlangt hast: ${String(input.freigaben_entfernt)}. Willst du es doch, sag Nein und schreib es dazu.` : ''].filter(Boolean).join('\n') } : {}), // v1512, v2047
         // v1409 R3b — Projekt-Option (Tag) oder Start-Option; die Geräte-Einstellung meldet der Satellit beim Lesen
         sudoSperre: akte?.sudoSperre || input.sudo_sperre === true ? 'projekt' : (lesen?.data as { sudoSperreGeraet?: boolean } | undefined)?.sudoSperreGeraet ? 'geraet' : undefined });
       if (input.sudo_sperre === true && akte && !akte.sudoSperre && ow && aktenRepo) await aktenRepo.setzeSudoSperre(ow, akte.id, true).catch(() => undefined);
@@ -20988,6 +21032,16 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
         return (await this.confirmationQueue.enqueue({ chatId, platform, source: 'geraet', sourceId: `vorgang-${String(frage.params.vorgang)}-${Date.now()}`, description: frage.description, skillName: 'vorgang', skillParams: frage.params, timeoutMinutes: 60, ...(herkunft && herkunft.chatId !== chatId ? { herkunft } : {}) })) !== false;
       },
     }));
+  }
+
+  /** v2048 — Bild für Modell und App verkleinern (höchstens 1600 px, JPEG); klappt es nicht, bleibt das Original. */
+  private async bildVerkleinern(daten: Buffer, mime: string): Promise<{ daten: Buffer; mime: string }> {
+    try {
+      const { loadSharp } = await import('@alfred/skills');
+      const sharp = await loadSharp();
+      if (sharp) return { daten: Buffer.from(await (sharp as unknown as (i: Buffer) => { resize(o: object): { jpeg(o: object): { toBuffer(): Promise<Buffer> } } })(daten).resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer()), mime: 'image/jpeg' };
+    } catch { /* Original */ }
+    return { daten, mime };
   }
 
   private async meldeInFaden(faden: string, text: string): Promise<void> {

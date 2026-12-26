@@ -5,6 +5,14 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Projektläufe: Kriterien, Bilder, feste Vorgaben, Programme vorab (v2048, App 1.97.0)
+
+- **Kurze Wünsche reichen:** Aus „mach die Grafik besser“ leitet Alfred drei bis sechs messbare Kriterien ab und zeigt sie auf der Startkarte („Fertig, wenn“). Die letzte Arbeitsetappe muss jedes belegen. Was offen bleibt, wird einmal nachgearbeitet, danach steht es ehrlich in der Abschlussmeldung.
+- **Bilder als Abnahme:** Ändert eine Etappe etwas Sichtbares, liefert der Lauf Bilder von vorher und nachher. Alfred vergleicht sie, lässt bei Mängeln einmal nachbessern und legt die Bilder in den Projekt-Chat. Realfall eRolla: Alle Tests waren grün, das Spiel sah aber kaum besser aus.
+- **Feste Vorgaben je Projekt:** Eine Aufzählung unter „Feste Vorgaben:“ in der Nachricht des Owners steht auf der Startkarte und wird mit dem Ja gespeichert. Vorgaben gelten jetzt auch für den Planer, bisher kannten sie nur die Etappen. Platz für 20 Vorgaben mit je 400 Zeichen (bisher 12 mit 200).
+- **Programme vorab:** Nennen Ziel oder Plan ein Programm wie Blender, prüft Alfred es nach dem Ja zur Startkarte und installiert es bei Bedarf vor der ersten Etappe.
+- **Fix, Schlusszeilen langer Berichte:** Das Gerät kürzte Etappenberichte auf 3000 Zeichen und schnitt dabei Zeilen wie „BLOCKIERT“ oder „FEHLT“ ab. Sie kommen jetzt immer mit (Satellit ab v2048).
+
 ### Fixed — Projektläufe auf Geräten: Dateien, Blocker, erfundene Freigaben (v2047)
 
 - **Dateien bis 50 MB:** Anhänge zu einem Projekt kommen jetzt auch über 8 MB auf dem Gerät an (blockweise, mit Prüfsumme). Fehlt am Ende eine Datei, startet kein Lauf, und der Grund steht sofort im Chat. Realfall 26.12.: Eine ZIP mit 18,5 MB wurde dreimal still weggelassen, die Läufe suchten sie vergeblich. Das Gerät braucht dafür den Satelliten ab v2047.
