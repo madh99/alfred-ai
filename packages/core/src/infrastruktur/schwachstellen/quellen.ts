@@ -49,12 +49,12 @@ export async function githubAdvisories(abruf: Abruf, repo: string, version: stri
 export interface NvdKonfiguration { nodes?: Array<{ cpeMatch?: Array<{ vulnerable?: boolean; criteria: string; versionStartIncluding?: string; versionStartExcluding?: string; versionEndIncluding?: string; versionEndExcluding?: string }> }> }
 
 /** Angaben einer NVD-Konfiguration zu genau diesem Produkt (vendor:product) */
-function eigeneAngaben(konfig: NvdKonfiguration[] | undefined, cpe: string) {
-  const [hersteller, produkt] = cpe.toLowerCase().split(':');
+function eigeneAngaben(konfig: NvdKonfiguration[] | undefined, cpe: string | string[]) {
+  const produkte = new Set([cpe].flat().map(c => c.toLowerCase()));
   return (konfig ?? []).flatMap(k => k.nodes ?? []).flatMap(n => n.cpeMatch ?? []).flatMap(m => {
     // Trennzeichen „:“ kann im Feld maskiert vorkommen („\\:“)
     const f = m.criteria.toLowerCase().split(/(?<!\\):/);
-    return f[3] === hersteller && f[4] === produkt ? [{ m, v: (f[5] ?? '*').replace(/\\/g, ''), update: f[6] ?? '*' }] : [];
+    return produkte.has(`${f[3]}:${f[4]}`) ? [{ m, v: (f[5] ?? '*').replace(/\\/g, ''), update: f[6] ?? '*' }] : [];
   });
 }
 
@@ -64,7 +64,7 @@ function eigeneAngaben(konfig: NvdKonfiguration[] | undefined, cpe: string) {
  * das Produkt nur als Umgebung (vulnerable: false) treffen nicht zu. Fehlen Angaben zum Produkt ganz, bleibt der Treffer stehen.
  * behoben: Ende des zutreffenden Bereichs.
  */
-export function nvdLage(konfig: NvdKonfiguration[] | undefined, cpe: string, version: string, zweige: { gepflegt?: boolean; stellen?: 1 | 2 } = {}): { betroffen: boolean; behoben?: string } {
+export function nvdLage(konfig: NvdKonfiguration[] | undefined, cpe: string | string[], version: string, zweige: { gepflegt?: boolean; stellen?: 1 | 2 } = {}): { betroffen: boolean; behoben?: string } {
   const eigene = eigeneAngaben(konfig, cpe);
   if (!eigene.length || !versionTeile(version)) return { betroffen: true };
   const vorabHier = /(?:^|[^a-z])(?:rc|alpha|beta|dev|pre|milestone)/i.test(version);
@@ -122,22 +122,60 @@ function zweigStellen(meldungen: Bereich[][], version: string): 1 | 2 {
 }
 const nenntZweig = (bereiche: Bereich[], version: string, stellen: number) => geschlossen(bereiche).some(x => [x.von, x.bis].some(g => zweigVon(g, stellen) === zweigVon(version, stellen)));
 
+/** wie zweigStellen, aber auch für Bereiche mit „bis einschließlich“ (MySQL 8.0 und 8.4) */
+const zweigStellenOffen = (angaben: Array<ReturnType<typeof eigeneAngaben>>, version: string): 1 | 2 => zweigStellen(angaben.map(a => a.filter(e => e.m.vulnerable !== false && e.v === '*').map(e => ({ versionStartIncluding: e.m.versionStartIncluding, versionEndExcluding: e.m.versionEndExcluding ?? e.m.versionEndIncluding }))), version);
+
 /** So lange nach der letzten Nennung gilt ein Zweig noch als gepflegt */
 const ZWEIG_FRIST_MS = 180 * 86_400_000;
 
-/** NVD über die CPE (vendor:product, bei Geräten mit Teil: o:mikrotik:routeros) und die laufende Version */
-export async function nvdCpe(abruf: Abruf, kennung: string, version: string, apiKey?: string): Promise<Advisory[]> {
+/** Ab so vielen neueren Meldungen, die nur noch neuere Zweige nennen, und so lange nach der letzten Nennung gilt ein Zweig als nicht mehr bewertet */
+const VERSTUMMT_AB = 3; const VERSTUMMT_MS = 80 * 86_400_000;
+
+/**
+ * v2044 — Realfall 26.12. MySQL 8.0.46: Oracle bewertet 8.0 seit April nicht mehr, neue Meldungen nennen nur 8.4 und neuer. „Keine
+ * Lücken“ wäre falsche Sicherheit, „betroffen“ eine Behauptung ohne Beleg — daher ein Hinweis bei der Komponente.
+ */
+function verstummterZweig(meldungen: Array<{ zeit: number; angaben: ReturnType<typeof eigeneAngaben> }>, version: string, stellen: number): string | undefined {
+  const zweig = zweigVon(version, stellen);
+  const grenzen = (a: ReturnType<typeof eigeneAngaben>) => a.filter(e => e.m.vulnerable !== false && e.v !== '-').map(e => e.v !== '*' ? [e.v] : [e.m.versionStartIncluding ?? e.m.versionStartExcluding, e.m.versionEndIncluding ?? e.m.versionEndExcluding].filter((x): x is string => !!x));
+  const mitZeit = meldungen.filter(m => Number.isFinite(m.zeit)).map(m => ({ zeit: m.zeit, g: grenzen(m.angaben) }));
+  const zuletzt = Math.max(...mitZeit.filter(m => m.g.flat().some(x => zweigVon(x, stellen) === zweig)).map(m => m.zeit), -Infinity);
+  if (!Number.isFinite(zuletzt)) return undefined;
+  // nur Meldungen, deren Angaben sämtlich mit einem neueren Zweig beginnen
+  const neuer = mitZeit.filter(m => m.zeit > zuletzt + VERSTUMMT_MS && m.g.length && m.g.every(g => g.length && zweigVon(g[0]!, stellen) !== zweig && (vergleiche(g[0]!, version) ?? 0) > 0));
+  return neuer.length >= VERSTUMMT_AB ? `Zweig ${zweig} wird seit ${new Date(zuletzt).toISOString().slice(0, 10)} nicht mehr bewertet: ${neuer.length} neuere Lücken nennen nur neuere Versionen, ob ${version} betroffen ist, bleibt offen — auf einen gepflegten Zweig umsteigen` : undefined;
+}
+
+/** NVD über die CPE (vendor:product, bei Geräten mit Teil: o:mikrotik:routeros) und die laufende Version. Mehrere Kennungen (umbenanntes Produkt) werden gemeinsam ausgewertet. */
+export async function nvdCpe(abruf: Abruf, kennungen: string | string[], version: string, apiKey?: string, opt: { warten?: () => Promise<void>; hinweise?: string[] } = {}): Promise<Advisory[]> {
+  const cpes: string[] = []; const liste = new Map<string, NvdEintrag>();
+  for (const kennung of [kennungen].flat()) {
+    await opt.warten?.();
+    const { cpe, eintraege } = await nvdListe(abruf, kennung, apiKey);
+    cpes.push(cpe); for (const e of eintraege) liste.set(e.cve.id, e);
+  }
+  return nvdAuswerten([...liste.values()], cpes, version, opt.hinweise);
+}
+
+interface NvdEintrag { cve: { id: string; published?: string; configurations?: NvdKonfiguration[]; descriptions?: Array<{ lang: string; value: string }>; metrics?: Record<string, Array<{ cvssData: { baseScore: number; vectorString: string } }>> } }
+
+async function nvdListe(abruf: Abruf, kennung: string, apiKey?: string): Promise<{ cpe: string; eintraege: NvdEintrag[] }> {
   const teile = kennung.split(':'); const teil = teile.length === 3 ? teile[0]! : 'a'; const cpe = teile.slice(-2).join(':');
   const r = await abruf(`https://services.nvd.nist.gov/rest/json/cves/2.0?virtualMatchString=${encodeURIComponent(`cpe:2.3:${teil}:${cpe}`)}&resultsPerPage=2000`, { headers: apiKey ? { apiKey } : {} });
   if (!r.ok) throw new Error(`NVD ${cpe}: HTTP ${r.status}`);
-  const j = await r.json() as { totalResults?: number; vulnerabilities?: Array<{ cve: { id: string; published?: string; configurations?: NvdKonfiguration[]; descriptions?: Array<{ lang: string; value: string }>; metrics?: Record<string, Array<{ cvssData: { baseScore: number; vectorString: string } }>> } }> };
+  const j = await r.json() as { totalResults?: number; vulnerabilities?: NvdEintrag[] };
   // nie eine abgeschnittene Liste als vollständig werten (größtes Produkt am 26.12.: 431 Einträge)
   if ((j.totalResults ?? 0) > (j.vulnerabilities ?? []).length) throw new Error(`NVD ${cpe}: Liste unvollständig (${(j.vulnerabilities ?? []).length} von ${j.totalResults})`);
+  return { cpe, eintraege: j.vulnerabilities ?? [] };
+}
+
+function nvdAuswerten(eintraege: NvdEintrag[], cpe: string[], version: string, hinweise?: string[]): Advisory[] {
   const zeit = (p: string | undefined) => Date.parse(p ? (/[zZ]|[+-]\d\d:\d\d$/.test(p) ? p : `${p}Z`) : '');
-  const meldungen = (j.vulnerabilities ?? []).map(({ cve }) => ({ zeit: zeit(cve.published), bereiche: bereicheVon(eigeneAngaben(cve.configurations, cpe)) }));
+  const meldungen = eintraege.map(({ cve }) => { const angaben = eigeneAngaben(cve.configurations, cpe); return { zeit: zeit(cve.published), angaben, bereiche: bereicheVon(angaben) }; });
   const stellen = zweigStellen(meldungen.map(m => m.bereiche), version);
   const zuletzt = Math.max(...meldungen.filter(m => Number.isFinite(m.zeit) && nenntZweig(m.bereiche, version, stellen)).map(m => m.zeit), -Infinity);
-  return (j.vulnerabilities ?? []).flatMap(({ cve }) => {
+  const still = verstummterZweig(meldungen, version, Math.max(stellen, zweigStellenOffen(meldungen.map(m => m.angaben), version))); if (still) hinweise?.push(still);
+  return eintraege.flatMap(({ cve }) => {
     const t = zeit(cve.published);
     const lage = nvdLage(cve.configurations, cpe, version, { stellen, gepflegt: Number.isFinite(t) && zuletzt >= t - ZWEIG_FRIST_MS });
     if (!lage.betroffen) return [];

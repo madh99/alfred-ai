@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Umbenannte Produkte und nicht mehr bewertete Zweige (v2044)
+
+- **Neue NVD-Kennungen:** NVD führt MySQL, nginx und Synapse inzwischen unter anderen Kennungen. Bisher fehlten dadurch alle neueren Lücken, bei MySQL seit Juli 2026. Alte und neue Kennung werden jetzt gemeinsam ausgewertet.
+- **Nicht mehr bewertete Zweige:** Nennt der Hersteller einen Zweig nicht mehr (Realfall MySQL 8.0.46), steht das als Hinweis bei der Komponente. Bisher sah sie lückenlos aus.
+
 ### Added — CVE-Überwachung für Windows, SQL Server, Netzwerkgeräte und Alfred selbst (v2043)
 
 - **Windows und SQL Server:** Die Build-Nummer jedes Hosts wird mit den Sicherheitsmeldungen von Microsoft abgeglichen, mit behobener Build und KB-Nummer. Hotpatches zählen, SQL Server wird nach GDR- und CU-Linie getrennt, auch unter Linux. Gelesen wird nur aus Registry bzw. Paketverwaltung, ohne Anmeldung am SQL Server. Versionen ohne Meldungen von Microsoft stehen als „nicht geprüft“ da.

@@ -262,3 +262,9 @@ Die Prüfung geht nicht von einer festen Liste aus, sondern vom Bestand:
 - Nicht abgedeckt: .NET, Office und andere Microsoft-Produkte auf den Windows-Hosts; Access Points und Switches (NVD führt sie nicht); Verknüpfung der Mail mit dem Befund.
 - Windows- und SQL-Updates plant A2 nicht selbst, sie laufen über die eigenen Vorlagen.
 - Live-Beweis offen.
+
+### v2044 (26.12.2026) — NVD-Kennungen
+
+- Beim Prüfen des v2042-Laufs gefunden (MySQL 635 → 0): NVD-Kennungen wechseln (`oracle:mysql_server`, `f5:nginx_open_source`, `element:synapse`). `cpe` darf mehrere Kennungen nennen. Alle übrigen Kennungen am 26.12. auf neueste Einträge geprüft.
+- `verstummterZweig`: Hinweis, wenn mindestens 3 neuere Meldungen nur noch neuere Zweige nennen.
+- Offen: Ein künftiger Kennungswechsel wird nicht selbst erkannt. MySQL-Meldungen nennen „bis einschließlich“, daher fehlt dort die behobene Version.

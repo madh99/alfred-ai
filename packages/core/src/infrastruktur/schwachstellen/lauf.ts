@@ -58,25 +58,24 @@ const OEKO = (os?: { id: string; version: string }) => {
 export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
   const pause = d.pause ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
   const fehler: string[] = []; const abfragen = { github: 0, nvd: 0, osv: 0, trivy: 0, msrc: 0 };
-  const appCache = new Map<string, Promise<{ adv: Advisory[]; fehler: string[]; ok: string[] }>>();
+  const appCache = new Map<string, Promise<{ adv: Advisory[]; fehler: string[]; ok: string[]; hinweise: string[] }>>();
   const trivyCache = new Map<string, Promise<{ treffer: Treffer[]; version?: string } | { fehler: string }>>();
   let nvdZuletzt = 0;
 
   // NVD ohne Schlüssel: höchstens 5 Abfragen je 30 s
-  const nvdLesen = async (cpe: string, version: string) => {
+  const nvdLesen = (cpe: string | string[], version: string, hinweise: string[]) => nvdCpe(d.abruf, cpe, version, d.nvdKey, { hinweise, warten: async () => {
     const warten = (d.nvdKey ? 700 : 6500) - (Date.now() - nvdZuletzt); if (warten > 0) await pause(warten);
     abfragen.nvd++; nvdZuletzt = Date.now();
-    return nvdCpe(d.abruf, cpe, version, d.nvdKey);
-  };
+  } });
 
   const anwendungsLage = (repo: string, version: string) => {
     const key = `${repo}@${version}`;
     if (!appCache.has(key)) appCache.set(key, (async () => {
-      const a = ANWENDUNGEN[repo]!; const listen: Advisory[][] = []; const f: string[] = []; const ok: string[] = [];
+      const a = ANWENDUNGEN[repo]!; const listen: Advisory[][] = []; const f: string[] = []; const ok: string[] = []; const hinweise: string[] = [];
       if (a.github) { abfragen.github++; try { listen.push(await githubAdvisories(d.abruf, a.github, version, d.githubToken)); ok.push('github'); } catch (e) { f.push((e as Error).message); } }
-      if (a.cpe) { try { listen.push(await nvdLesen(a.cpe, version)); ok.push('nvd'); } catch (e) { f.push((e as Error).message); } }
+      if (a.cpe) { try { listen.push(await nvdLesen(a.cpe, version, hinweise)); ok.push('nvd'); } catch (e) { f.push((e as Error).message); } }
       if (a.osv) { abfragen.osv++; try { listen.push(await osv(d.abruf, a.osv.oekosystem, a.osv.paket, version.replace(/^v/i, ''))); ok.push('osv'); } catch (e) { f.push((e as Error).message); } }
-      return { adv: zusammenfuehren(listen), fehler: f, ok };
+      return { adv: zusammenfuehren(listen), fehler: f, ok, hinweise };
     })());
     return appCache.get(key)!;
   };
@@ -117,6 +116,7 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
       for (const a of r.adv) k.treffer.push({ ...a, paket: app.name, installiert: version, stufe: 'niedrig' });
       for (const f of r.fehler) k.nichtGeprueft.push(`${app.name}: ${f}`);
       if (r.fehler.length) k.quellenFehler = true;
+      k.nichtGeprueft.push(...r.hinweise.map(x => `${app.name}: ${x}`));
       k.geprueft.push(...r.ok);
     } else if (app) k.nichtGeprueft.push(`${app.name}: keine laufende Version (Tag ohne Version, kein Versions-Label) — nur Trivy`);
     else k.nichtGeprueft.push(c.eigenbau ? EIGENBAU_HINWEIS : 'keine Anwendungs-Zuordnung — nur Trivy');
@@ -188,10 +188,7 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
   for (const g of d.geraete ?? []) {
     const k = zeile(g, g.version); komponenten.push(k);
     if (!g.version || !g.cpe.length) { if (g.fehler && g.cpe.length) ausfall(k, g.fehler); else k.nichtGeprueft.push(g.fehler ?? 'keine Version bekannt'); continue; }
-    const listen: Advisory[][] = [];
-    for (const c of g.cpe) try { listen.push(await nvdLesen(c, g.version)); } catch (e) { ausfall(k, (e as Error).message); }
-    for (const a of zusammenfuehren(listen)) k.treffer.push({ ...a, paket: g.anwendung, installiert: g.version, stufe: 'niedrig' });
-    if (!k.quellenFehler) k.geprueft.push('nvd');
+    try { for (const a of await nvdLesen(g.cpe, g.version, k.nichtGeprueft)) k.treffer.push({ ...a, paket: g.anwendung, installiert: g.version, stufe: 'niedrig' }); k.geprueft.push('nvd'); } catch (e) { ausfall(k, (e as Error).message); }
   }
   for (const x of d.eigene ?? []) {
     const k = zeile(x, x.version); komponenten.push(k);

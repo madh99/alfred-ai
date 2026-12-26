@@ -5,12 +5,12 @@
  */
 
 /** nurTag: das OCI-Versions-Label des Images ist nicht die Anwendungs-Version (Realfall mongo:latest → „22.04“ = Ubuntu-Basis) */
-export interface Anwendung { name: string; github?: string; cpe?: string; osv?: { oekosystem: string; paket: string }; nurTag?: boolean }
+export interface Anwendung { name: string; github?: string; cpe?: string | string[]; osv?: { oekosystem: string; paket: string }; nurTag?: boolean }
 
 /** Schlüssel: Repository ohne Registry-Präfix (docker.io/library) und ohne Tag/Digest */
 export const ANWENDUNGEN: Readonly<Record<string, Anwendung>> = {
   'vaultwarden/server': { name: 'Vaultwarden', github: 'dani-garcia/vaultwarden', cpe: 'dani-garcia:vaultwarden', osv: { oekosystem: 'crates.io', paket: 'vaultwarden' } },
-  'matrixdotorg/synapse': { name: 'Synapse', github: 'element-hq/synapse', cpe: 'matrix:synapse', osv: { oekosystem: 'PyPI', paket: 'matrix-synapse' } },
+  'matrixdotorg/synapse': { name: 'Synapse', github: 'element-hq/synapse', cpe: ['matrix:synapse', 'element:synapse'], osv: { oekosystem: 'PyPI', paket: 'matrix-synapse' } },
   'coturn/coturn': { name: 'coturn', github: 'coturn/coturn', cpe: 'coturn_project:coturn' },
   'livekit/livekit-server': { name: 'LiveKit', github: 'livekit/livekit', osv: { oekosystem: 'Go', paket: 'github.com/livekit/livekit-server' } },
   'element-hq/lk-jwt-service': { name: 'Element Call JWT', github: 'element-hq/lk-jwt-service' },
@@ -27,7 +27,7 @@ export const ANWENDUNGEN: Readonly<Record<string, Anwendung>> = {
   'guacamole/guacd': { name: 'Guacamole guacd', cpe: 'apache:guacamole', nurTag: true },
   rabbitmq: { name: 'RabbitMQ', github: 'rabbitmq/rabbitmq-server', cpe: 'broadcom:rabbitmq_server' },
   'emby/embyserver': { name: 'Emby Server', cpe: 'emby:emby' },
-  'chainguard/nginx': { name: 'nginx', cpe: 'f5:nginx' },
+  'chainguard/nginx': { name: 'nginx', cpe: ['f5:nginx', 'f5:nginx_open_source'] },
   'nodered/node-red': { name: 'Node-RED', github: 'node-red/node-red', osv: { oekosystem: 'npm', paket: 'node-red' } },
   'dpage/pgadmin4': { name: 'pgAdmin 4', github: 'pgadmin-org/pgadmin4', cpe: 'pgadmin:pgadmin_4', osv: { oekosystem: 'PyPI', paket: 'pgadmin4' } },
   'fallenbagel/jellyseerr': { name: 'Jellyseerr', github: 'seerr-team/seerr' },
@@ -36,11 +36,11 @@ export const ANWENDUNGEN: Readonly<Record<string, Anwendung>> = {
   'nicolargo/glances': { name: 'Glances', github: 'nicolargo/glances', osv: { oekosystem: 'PyPI', paket: 'glances' } },
   wordpress: { name: 'WordPress', cpe: 'wordpress:wordpress' },
   mariadb: { name: 'MariaDB', cpe: 'mariadb:mariadb' },
-  mysql: { name: 'MySQL', cpe: 'oracle:mysql' },
+  mysql: { name: 'MySQL', cpe: ['oracle:mysql', 'oracle:mysql_server'] },
   postgres: { name: 'PostgreSQL', cpe: 'postgresql:postgresql' },
   redis: { name: 'Redis', cpe: 'redis:redis' },
   mongo: { name: 'MongoDB', cpe: 'mongodb:mongodb', nurTag: true },
-  nginx: { name: 'nginx', cpe: 'f5:nginx' },
+  nginx: { name: 'nginx', cpe: ['f5:nginx', 'f5:nginx_open_source'] },
 };
 
 /** „ghcr.io/element-hq/lk-jwt-service:latest“ → „element-hq/lk-jwt-service“; „docker.io/library/redis:7“ → „redis“ */
