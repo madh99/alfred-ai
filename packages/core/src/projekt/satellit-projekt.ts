@@ -454,6 +454,13 @@ export class SatellitProjekte {
     return [...this.staende.values()].find(x => x.id !== ausser && (x.status === 'laeuft' || x.status === 'wartet_owner') && pfadSchluessel(x.geraetId, x.projekt) === k);
   }
 
+  /** v2053 — Projekt liegt jetzt woanders: beendete Läufe zeigen auf den neuen Ordner (Autopilot und Upload-Freigabe hängen am Verzeichnis). */
+  umziehen(akteId: string, pfad: string): number {
+    const l = this.laeufeDerAkte(akteId).filter(s => s.status !== 'laeuft' && s.status !== 'wartet_owner');
+    for (const s of l) { s.projekt = pfad; this.sichere(s); }
+    return l.length;
+  }
+
   /** v1512 P1 — zuletzt beendeter Lauf eines Verzeichnisses (für den Hinweis beim Nachrücken). */
   letzterImVerzeichnis(geraetId: string, projekt: string): ProjektStand | undefined {
     const k = pfadSchluessel(geraetId, projekt);

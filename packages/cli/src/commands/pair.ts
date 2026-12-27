@@ -19,6 +19,8 @@ export interface GeraetKonfig {
   insecure?: boolean;
   /** Verzeichnisse mit Lese- UND Schreibrecht (liste, oeffnen, datei_holen, datei_ablegen, shell). */
   freigegebeneVerzeichnisse: string[];
+  /** v2053 — von Alfred angelegter Projektordner außerhalb der Cloud (einmalig) */
+  projektOrdner?: string;
   /** v1272 — Verzeichnisse nur zum Lesen (liste, oeffnen, datei_holen); aus dem Chat gepflegt. */
   nurLesen?: string[];
   /** v1276 — Fenster, die Alfred nie bedient (Titelmuster); fehlt der Eintrag, gilt die Standardliste (Banking, PayPal, Kasse …). */

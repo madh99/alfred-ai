@@ -96,7 +96,8 @@ export class ProjektAktenUeberProjekte {
     return akteAusProjekt(p);
   }
 
-  async aendern(userId: string, id: string, f: { name?: string; beschreibung?: string; pruefBefehle?: string[]; status?: AktenStatus; geraet?: string }): Promise<void> {
+  async aendern(userId: string, id: string, f: { name?: string; beschreibung?: string; pruefBefehle?: string[]; status?: AktenStatus; geraet?: string; /** v2053 */ pfad?: string }): Promise<void> {
+    if (f.pfad !== undefined) await this.repo.update(userId, id, { cwd: f.pfad.trim().replace(/(.)[\\/]+$/, '$1') });
     if (f.name !== undefined || f.beschreibung !== undefined || f.status !== undefined) {
       await this.repo.update(userId, id, { ...(f.name !== undefined ? { name: f.name } : {}), ...(f.beschreibung !== undefined ? { description: f.beschreibung } : {}), ...(f.status !== undefined ? { status: f.status === 'archiviert' ? 'archived' as const : 'active' as const } : {}) });
     }

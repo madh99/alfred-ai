@@ -28,7 +28,7 @@ import { fensterListe, programmStarten, programmBeenden, fensterVordergrund } fr
 import { zwischenablageLesen, zwischenablageSetzen, ZWISCHENABLAGE_MAX_ZEICHEN } from './satellit-zwischenablage.js'; // v1273
 import { benachrichtigungen, appName } from './satellit-benachrichtigungen.js'; // v1275, v1431 appName
 import { Bedienung, GESPERRTE_FENSTER_STANDARD } from './satellit-bedienen.js'; // v1276
-import { linuxStandardVerzeichnisse, repariereStandardFreigaben } from './satellit-verzeichnisse.js'; // v1339
+import { cloudLage, linuxStandardVerzeichnisse, neuInCloud, projektOrdnerEinrichten, repariereStandardFreigaben } from './satellit-verzeichnisse.js'; // v1339
 import { linuxSitzungsUmgebung } from './satellit-bedienen-linux.js'; // v1339
 import { IpcServer, type IpcEreignisArt, type IpcAnhang, type SatellitStatus } from './satellit-ipc.js'; // v1302, v1325 Anhang
 import { heimInParams, ergaenzterPfad } from './satellit-pfad.js'; // v1303, v2034
@@ -387,6 +387,7 @@ export async function fuehreAus(k: GeraetKonfig, aktion: string, params: Record<
       if (!projekt) return { success: false, error: 'projekt fehlt (absoluter Pfad eines freigegebenen Verzeichnisses)' };
       if (!auftrag) return { success: false, error: 'auftrag fehlt (Spezifikation als Text)' };
       if (!istPfadErlaubt(projekt, frei)) return { success: false, error: `Projektverzeichnis nicht freigegeben (Schreibrecht nötig): ${projekt}. Mit Schreibrecht: ${frei.join(', ')}` };
+      { const c = neuInCloud(projekt, k); if (c) return { success: false, error: c }; } // v2053
       try {
         const maxK = Number(params.max_kosten_usd);
         const m = auftragStartenMitFortschritt({ projekt, auftrag, titel: params.titel ? String(params.titel) : undefined, beiEnde: (meta, erg) => meldeAuftragEnde(meta, erg), ...(Number.isFinite(maxK) && maxK > 0 ? { maxKostenUsd: Math.min(maxK, 100) } : {}), ...(params.git_uebernehmen === true ? { gitUebernehmen: true } : {}), ...(params.sudo_sperre === true || k.sudoSperre ? { sudoSperre: true } : {}), ...(params.autopilot === true ? { autopilot: true } : {}), ...(protokollAngabe(params.protokoll) ? { protokoll: protokollAngabe(params.protokoll) } : {}) }); // v1382 R1, v1394 Budget, v1397 Git, v1409 sudo-Sperre (Projekt oder Gerät), v1425 Protokoll
@@ -462,6 +463,7 @@ export async function fuehreAus(k: GeraetKonfig, aktion: string, params: Record<
       const ziel = pfadVon(params, 'ziel', 'pfad', 'projekt', 'verzeichnis');
       if (!ziel) return { success: false, error: 'ziel fehlt (absoluter Ordner)' };
       if (!istPfadErlaubt(ziel, frei)) return { success: false, error: `Verzeichnis nicht freigegeben (Schreibrecht nötig): ${ziel}` };
+      { const c = neuInCloud(ziel, k); if (c) return { success: false, error: c }; } // v2053
       const r = await gitHolen(String(params.url ?? ''), ziel, typeof params.token === 'string' && params.token ? params.token : undefined);
       return r.ok ? { success: true, data: { branch: r.branch, sha: r.sha, ziel }, display: `Geholt: ${r.text} (Zweig ${r.branch}${r.sha ? `, ${r.sha}` : ''})` } : { success: false, error: r.fehler };
     }
@@ -555,10 +557,11 @@ export async function fuehreAus(k: GeraetKonfig, aktion: string, params: Record<
       const projekt = pfadVon(params, 'projekt', 'pfad', 'path', 'verzeichnis', ...PROJEKT_ERSATZ);
       if (!projekt) return { success: false, error: 'projekt fehlt (absoluter Pfad)' };
       if (!istPfadErlaubt(projekt, lesbar)) return { success: false, error: `Verzeichnis nicht freigegeben: ${projekt}` };
+      const cloud = cloudLage(projekt, k); // v2053
       // v1408 R3a — fehlt das Verzeichnis (neues Projekt), trotzdem die Umgebung des Geräts liefern
-      if (!existsSync(projekt)) return { success: true, data: { baum: [], commits: [], git: false, fehlt: true, umgebung: umgebungLesen(projekt), ...(k.sudoSperre ? { sudoSperreGeraet: true } : {}) }, display: `${projekt} fehlt noch — nur Umgebung gelesen` };
+      if (!existsSync(projekt)) return { success: true, data: { baum: [], commits: [], git: false, fehlt: true, umgebung: umgebungLesen(projekt), ...(cloud ? { cloud } : {}), ...(k.sudoSperre ? { sudoSperreGeraet: true } : {}) }, display: `${projekt} fehlt noch — nur Umgebung gelesen` };
       if (!statSync(projekt).isDirectory()) return { success: false, error: `Kein Verzeichnis: ${projekt}` };
-      const b = { ...projektLesen(projekt), ...(k.sudoSperre ? { sudoSperreGeraet: true } : {}) }; // v1409
+      const b = { ...projektLesen(projekt), ...(cloud ? { cloud } : {}), ...(k.sudoSperre ? { sudoSperreGeraet: true } : {}) }; // v1409
       return { success: true, data: b, display: `${projekt}: ${b.baum.length} Einträge, ${b.git ? `Git, ${b.commits.length} letzte Commits` : 'kein Git'}${b.readme ? ', README' : ''}` };
     }
     case 'auftrag_stand': {
@@ -966,6 +969,8 @@ export function starteSatellit(k: GeraetKonfig, opts: { einmal?: boolean; log?: 
     const ersetzt = repariereStandardFreigaben(k.freigegebeneVerzeichnisse);
     if (ersetzt.length) { try { speichereKonfig(k); } catch { /* nur im Speicher */ } for (const e of ersetzt) log(`Freigabe repariert: ${e.alt} (fehlt) → ${e.neu}`); }
   }
+  // v2053 — Projekte gehören nicht in iCloud/OneDrive: eigener Ordner, sobald eine Freigabe dort liegt
+  try { if (projektOrdnerEinrichten(k)) { speichereKonfig(k); log(`Projektordner außerhalb der Cloud angelegt und freigegeben: ${k.projektOrdner}`); } } catch (err) { log(`Projektordner nicht angelegt: ${(err as Error).message}`); }
   log(`Freigegebene Verzeichnisse: ${k.freigegebeneVerzeichnisse.join(', ')}`);
 
   const fertig = (async () => {

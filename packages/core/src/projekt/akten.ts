@@ -18,7 +18,22 @@ export function testflightText(t: LaufKurz['testflight']): string | undefined {
   if (t.phase === 'hochladen') return `Build ${t.build} wird hochgeladen`;
   return undefined;
 }
-export interface Bestand { readme?: string; paket?: string; baum?: string[]; commits?: Array<{ sha: string; message: string; files: string[] }>; git?: boolean; /** v1408 R3a */ umgebung?: { os: string; werkzeuge: Record<string, string | null>; freiGb?: number }; /** v1453 */ offen?: string[] }
+export interface Bestand { readme?: string; paket?: string; baum?: string[]; commits?: Array<{ sha: string; message: string; files: string[] }>; git?: boolean; /** v1408 R3a */ umgebung?: { os: string; werkzeuge: Record<string, string | null>; freiGb?: number }; /** v1453 */ offen?: string[]; /** v2053 — vom Cloud-Dienst abgeglichener Ordner */ cloud?: { dienst: string; besser?: string } }
+
+/** v2053 — letzter Teil eines Pfads unter einem anderen Ordner, mit dessen Trenner. */
+export function pfadUnter(ordner: string, pfad: string): string {
+  const t = ordner.includes('\\') && !ordner.includes('/') ? '\\' : '/';
+  return `${ordner.replace(/[\\/]+$/, '')}${t}${pfad.trim().replace(/[\\/]+$/, '').split(/[\\/]/).pop()}`;
+}
+
+/** v2053 — ist der neue Ordner eine Kopie desselben Projekts? Sein Verlauf muss den letzten bekannten Commit enthalten. Fehlertext oder undefined. */
+export function umzugPruefen(alt: Bestand | undefined, neu: Bestand | undefined, letzterCommit?: string): string | undefined {
+  if (!neu?.git) return 'im neuen Ordner liegt kein Git-Projekt';
+  if (neu.cloud) return `auch der neue Ordner wird mit ${neu.cloud.dienst} abgeglichen`;
+  const soll = alt?.commits?.[0]?.sha ?? letzterCommit;
+  if (!soll) return 'der letzte Stand des alten Ordners ist nicht bekannt, eine Kopie lässt sich nicht belegen';
+  return neu.commits?.some(c => c.sha.startsWith(soll) || soll.startsWith(c.sha)) ? undefined : `im neuen Ordner fehlt der letzte Commit ${soll.slice(0, 7)} — die Kopie ist unvollständig oder ein anderes Projekt`;
+}
 
 /** Ordnername als Rückfall-Name: „/home/madh/claudecode/game" → „Game", „mein-tool" → „Mein Tool". */
 export function nameAusPfad(pfad: string): string {

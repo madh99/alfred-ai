@@ -19615,7 +19615,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
     const owner = () => this.ownerMasterUserId ?? this.tryOwner();
     // v1398 — Projektakten (Spec „Projekte sichtbar und fortsetzbar", Owner-Freigabe 12.10.)
     const { ProjektAktenUeberProjekte } = await import('./projekt/akten-projekte.js'); // v1399 — Akten im Projekt-System
-    const { nameAusPfad, nameBereinigen, akteTreffer, namensMuster, vorherigeLaeufe, bestandsBlock, akteZeile, akteDetail, umgebungZeile } = await import('./projekt/akten.js');
+    const { nameAusPfad, nameBereinigen, akteTreffer, namensMuster, vorherigeLaeufe, bestandsBlock, akteZeile, akteDetail, umgebungZeile, pfadUnter, umzugPruefen } = await import('./projekt/akten.js');
     type Bestand = import('./projekt/akten.js').Bestand;
     const { setzeProjektNamenMuster } = await import('./skill-filter.js');
     const aktenRepo = this.projectRepo ? new ProjektAktenUeberProjekte(this.projectRepo) : undefined;
@@ -19895,7 +19895,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       return { fehler: `Kein Projekt „${ref}" gefunden. Vorhanden: ${akten.filter(a => a.status !== 'archiviert').map(a => a.name).join(', ') || 'keine'}` };
     };
     /** Gemeinsamer Start (start und projekt_weiter): Verzeichnis prüfen, Akte und Bestand ermitteln, Plan erstellen, Owner fragen. */
-    const planeLauf = async (g: { id: string; name: string; aktionen: string[] }, o: { projekt: string; ziel: string; befehle: string[]; input: Record<string, unknown>; context: import('@alfred/types').SkillContext; name?: string; /** v1512 — aus der Warteschlange */ folge?: { hinweis?: string; ohneRueckfrage?: boolean } }) => {
+    const planeLauf = async (g: { id: string; name: string; aktionen: string[] }, o: { projekt: string; ziel: string; befehle: string[]; input: Record<string, unknown>; context: import('@alfred/types').SkillContext; name?: string; /** v1512 — aus der Warteschlange */ folge?: { hinweis?: string; ohneRueckfrage?: boolean }; /** v2053 — ursprünglich gewünschter Ordner in der Cloud */ statt?: { pfad: string; dienst: string } }): Promise<import('@alfred/types').SkillResult> => {
       const { projekt, befehle, context } = o;
       let input = o.input;
       // v2034 — „du hast alle Freigaben“ ist kein Projektziel (Realfall 25.12.: der Satz lief als Ziel eines eigenen Laufs)
@@ -19935,6 +19935,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       const grundV = (pr?.data as { ergebnisse?: Array<{ ok: boolean; grund: string }> } | undefined)?.ergebnisse?.[0]?.grund ?? '';
       if (/nicht freigegeben/i.test(grundV)) return { success: false, error: `${grundV}. Projekte nur in freigegebenen Verzeichnissen mit Schreibrecht auf ${g.name}.` };
       const verzeichnisNeu = /fehlt/i.test(grundV);
+      if (o.statt && !verzeichnisNeu) return { success: false, error: `${o.statt.pfad} wird mit ${o.statt.dienst} abgeglichen und eignet sich nicht für ein Projekt; ${projekt} gibt es dort aber schon. Bitte einen anderen Ordnernamen wählen.` };
       // v1397 — bestehendes Verzeichnis ohne .git: in der Planfrage nennen, mit dem Plan freigeben, beim ersten Auftrag anlegen
       let gitUebernehmen = false;
       if (!verzeichnisNeu && grundV) {
@@ -19948,6 +19949,14 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       // v1408 R3a — auch bei neuem Verzeichnis lesen: der Satellit liefert dann nur die Umgebung
       const lesen = g.aktionen.includes('projekt_lesen') ? await gw.sendeAktion(g.id, 'projekt_lesen', { projekt }, 60_000).catch(() => undefined) : undefined;
       const bestand = lesen?.success ? lesen.data as Bestand : undefined;
+      // v2053 — neue Projekte nie in iCloud/OneDrive anlegen (Realfall eRolla 27.12., Owner: „nicht nochmals so anlegen“)
+      if (verzeichnisNeu && bestand?.cloud?.besser) {
+        const neu = pfadUnter(bestand.cloud.besser, projekt);
+        this.logger.info({ geraet: g.name, projekt, neu, dienst: bestand.cloud.dienst }, 'v2053 neues Projekt außerhalb der Cloud');
+        return planeLauf(g, { ...o, projekt: neu, statt: { pfad: projekt, dienst: bestand.cloud.dienst } });
+      }
+      const cloudHinweis = o.statt ? `Ordner: ${projekt} statt ${o.statt.pfad}, weil der mit ${o.statt.dienst} abgeglichen wird.`
+        : bestand?.cloud ? `⚠ ${projekt} wird mit ${bestand.cloud.dienst} abgeglichen. Das kann doppelte Dateien erzeugen; besser liegt das Projekt außerhalb.` : '';
       const vorherige = akte ? vorherigeLaeufe(laeufeVon(akte.id)) : [];
       const hatBestand = !!bestand && (bestand.baum?.length ?? 0) > 0;
       const kontext = hatBestand || vorherige.length ? { vorherige, commits: bestand?.commits, bestand: hatBestand ? bestandsBlock(bestand, akte?.beschreibung) : undefined } : undefined;
@@ -19964,7 +19973,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       const kriterien = autopilot ? await mitKostenZweck('hintergrund:projekte', () => this.llmProvider.complete({ messages: [{ role: 'user', content: kriterienPrompt({ ziel, vorgaben: [...regeln, ...neueVorgaben], bestand: kontext?.bestand }) }], maxTokens: 4000 }))
         .then(r => kriterienAus(r.content ?? ''), (err: Error) => { this.logger.warn({ projekt, err: err.message }, 'v2048 keine Kriterien'); return [] as string[]; }) : [];
       this.logger.info({ projekt, kriterien: kriterien.length, vorgaben: regeln.length, neueVorgaben: neueVorgaben.length }, 'v2048 Kriterien und Vorgaben für den Lauf');
-      const s = await projekte.starte({ kriterien, vorgaben: regeln, neueVorgaben, ...(autopilot ? { autopilot: { upload: g.aktionen.includes('testflight_hochladen') } } : {}), geraetId: g.id, geraet: g.name, projekt, ziel, pruefBefehle: befehle, grenzen, herkunft: context.chatId ? { chatId: context.chatId, platform: context.platform } : undefined, ownerId: owner(), verzeichnisNeu, gitUebernehmen, akteId: akte?.id, akteName, nameNeu: !akte && !o.name?.trim(), kontext, umgebung: umgebungZeile(bestand?.umgebung), vorgefunden: bestand?.offen, ...(o.folge?.ohneRueckfrage ? { ohneRueckfrage: true } : {}), ...(o.folge?.hinweis || input.freigaben_entfernt ? { hinweis: [o.folge?.hinweis, input.freigaben_entfernt ? `Aus dem Ziel entfernt, weil du es nicht verlangt hast: ${String(input.freigaben_entfernt)}. Willst du es doch, sag Nein und schreib es dazu.` : ''].filter(Boolean).join('\n') } : {}), // v1512, v2047
+      const s = await projekte.starte({ kriterien, vorgaben: regeln, neueVorgaben, ...(autopilot ? { autopilot: { upload: g.aktionen.includes('testflight_hochladen') } } : {}), geraetId: g.id, geraet: g.name, projekt, ziel, pruefBefehle: befehle, grenzen, herkunft: context.chatId ? { chatId: context.chatId, platform: context.platform } : undefined, ownerId: owner(), verzeichnisNeu, gitUebernehmen, akteId: akte?.id, akteName, nameNeu: !akte && !o.name?.trim(), kontext, umgebung: umgebungZeile(bestand?.umgebung), vorgefunden: bestand?.offen, ...(o.folge?.ohneRueckfrage ? { ohneRueckfrage: true } : {}), ...(o.folge?.hinweis || input.freigaben_entfernt || cloudHinweis ? { hinweis: [o.folge?.hinweis, cloudHinweis, input.freigaben_entfernt ? `Aus dem Ziel entfernt, weil du es nicht verlangt hast: ${String(input.freigaben_entfernt)}. Willst du es doch, sag Nein und schreib es dazu.` : ''].filter(Boolean).join('\n') } : {}), // v1512, v2047
         // v1409 R3b — Projekt-Option (Tag) oder Start-Option; die Geräte-Einstellung meldet der Satellit beim Lesen
         sudoSperre: akte?.sudoSperre || input.sudo_sperre === true ? 'projekt' : (lesen?.data as { sudoSperreGeraet?: boolean } | undefined)?.sudoSperreGeraet ? 'geraet' : undefined });
       if (input.sudo_sperre === true && akte && !akte.sudoSperre && ow && aktenRepo) await aktenRepo.setzeSudoSperre(ow, akte.id, true).catch(() => undefined);
@@ -20118,6 +20127,29 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
         for (const l of laeufeVon(t.akte.id)) projekte.setzeAkte(l.id, t.akte.id, n);
         await namenAuffrischen();
         return { success: true, display: `Projekt ${t.akte.name} heißt jetzt ${n}.` };
+      },
+      // v2053 — Projekt liegt jetzt in einem anderen Ordner desselben Geräts (vorher kopiert); nur der Verweis ändert sich, keine Datei
+      umziehen: async (ref, neuRoh) => {
+        const t = await akteAus(ref);
+        if ('fehler' in t) return { success: false, error: t.fehler };
+        const neu = neuRoh.trim().replace(/(.)[\\/]+$/, '$1');
+        if (!/^([a-z]:[\\/]|\/)/i.test(neu)) return { success: false, error: 'cwd fehlt (absoluter Pfad des neuen Ordners auf dem Gerät)' };
+        if (laeufeVon(t.akte.id).some(l => l.status === 'laeuft' || l.status === 'wartet_owner') || folge.reihe(t.akte.geraetId, t.akte.pfad).length) return { success: false, error: `${t.akte.name} hat einen laufenden oder wartenden Lauf oder Folgeaufträge — erst danach umziehen` };
+        const g = gw.geraetNachName(t.akte.geraetId);
+        if (!g) return { success: false, error: `${t.akte.geraet} ist gerade nicht verbunden` };
+        if (await aktenRepo!.findePfad(t.o, g.id, neu)) return { success: false, error: `${neu} gehört schon zu einem Projekt` };
+        const lies = async (projekt: string) => { const r = await gw.sendeAktion(g.id, 'projekt_lesen', { projekt }, 60_000).catch((err: Error) => ({ success: false, error: err.message, data: undefined })); return { b: r.success ? r.data as Bestand : undefined, fehler: r.error }; };
+        const [a, n] = [await lies(t.akte.pfad), await lies(neu)];
+        if (!n.b) return { success: false, error: `Neuer Ordner nicht lesbar: ${n.fehler ?? neu}` };
+        const letzter = [...laeufeVon(t.akte.id)].sort((x, y) => y.start - x.start).flatMap(l => [...l.erledigt].reverse()).find(e => e.commit)?.commit?.sha;
+        const grund = umzugPruefen(a.b, n.b, letzter);
+        if (grund) return { success: false, error: `Umzug nicht eingetragen: ${grund}` };
+        const alt = t.akte.pfad;
+        await aktenRepo!.aendern(t.o, t.akte.id, { pfad: neu });
+        const zahl = projekte.umziehen(t.akte.id, neu);
+        this.projektFragen.vergissSitzung(t.akte.id); // die Sitzung gehört zum alten Ordner
+        this.logger.info({ projekt: t.akte.id, alt, neu, laeufe: zahl }, 'v2053 Projekt umgezogen');
+        return { success: true, data: { projekt: t.akte.id, alt, neu, laeufe: zahl }, display: `${t.akte.name} liegt für Alfred jetzt in ${neu} auf ${g.name} (vorher ${alt}). Der letzte Commit ist dort vorhanden, ${zahl} frühere Läufe sind mitgenommen. Der alte Ordner wurde nicht verändert.` };
       },
       // v1404 — Frage zum Projekt: Claude Code nur lesend auf dem Gerät; Antwort als Ende-Meldung in die fragende Sitzung
       frage: async (ref, frage, context, anhaenge, budgetUsd) => {

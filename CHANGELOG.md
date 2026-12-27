@@ -5,6 +5,13 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Projekte liegen nicht mehr in iCloud oder OneDrive (v2053)
+
+- **Neue Projekte am richtigen Ort:** Soll ein Projekt auf einem Gerät in einem abgeglichenen Ordner entstehen (am Mac „Dokumente“ und „Schreibtisch“ bei eingeschaltetem iCloud, sonst OneDrive, Dropbox und ähnliche), legt Alfred es stattdessen unter „Projekte“ im Benutzerordner an. Die Startkarte nennt den Ordner. Realfall eRolla: iCloud hatte über 220 doppelte Dateien erzeugt und ausgelagert, eine davon im Git-Ordner.
+- **Eigener Projektordner:** Liegt eine Freigabe des Geräts in der Cloud, legt der Satellit „Projekte“ einmalig an und gibt ihn frei. Nimmst du die Freigabe zurück, bleibt sie zurückgenommen.
+- **Bestehende Projekte:** Die Startkarte warnt, wenn ein Projekt in einem abgeglichenen Ordner liegt.
+- **Projekt umziehen:** Nach dem Kopieren stellt Alfred ein Projekt auf den neuen Ordner um. Er prüft vorher, ob der letzte Commit dort vorhanden ist, und verändert den alten Ordner nicht.
+
 ### Fixed — Rote Abnahme wird offen gemeldet und zuerst wiederholt (v2052)
 
 - **Erst prüfen, dann reparieren:** Meldet ein Lauf grüne Prüfungen und ist die Abnahme trotzdem rot, wiederholt Alfred sie einmal. Ist sie dann grün, geht es ohne neuen Auftrag weiter, und ein fertiges Archiv bleibt erhalten. Realfall eRolla 27.12.: Der C#-Compiler stürzte während der Abnahme ab, danach lief die ganze Etappe neu.
