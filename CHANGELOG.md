@@ -5,6 +5,16 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Rote Abnahme wird offen gemeldet und zuerst wiederholt (v2052)
+
+- **Erst prüfen, dann reparieren:** Meldet ein Lauf grüne Prüfungen und ist die Abnahme trotzdem rot, wiederholt Alfred sie einmal. Ist sie dann grün, geht es ohne neuen Auftrag weiter, und ein fertiges Archiv bleibt erhalten. Realfall eRolla 27.12.: Der C#-Compiler stürzte während der Abnahme ab, danach lief die ganze Etappe neu.
+- **Keine irreführende Frage mehr:** Bei roter Abnahme fragt Alfred nur nach Zugängen und Lizenzen und nennt das Prüfergebnis dazu. Handgriffe für später, etwa „am iPhone nachmessen“, sind ein Hinweis und halten den Lauf nicht auf.
+- **Grund im Protokoll:** Der Auszug einer roten Prüfung enthält jetzt auch die Zeilen mit den Fehlern, nicht nur den Schluss der Ausgabe.
+- **Bilder gehen nicht verloren:** Mehrere Bilder in einer Zeile werden erkannt, Bilder überstehen einen Fix-Versuch, und auch Etappen ohne Grafik im Titel zeigen ihre Bilder im Chat.
+- **Kriterien genauer ausgewertet:** Es zählen nur die Etappen, die danach gefragt wurden. Fehlt nur noch die Messung am echten Gerät, steht das Kriterium beim Owner und löst keine Zusatzetappe aus.
+- **Folgeauftrag übersteht einen Neustart:** Er bleibt in der Warteschlange, bis seine Planung abgeschlossen ist.
+- **Geänderte Dateien:** Von git ignorierte Dateien zählen nicht mehr mit. Realfall: 3535 gemeldete Dateien, fast alle aus dem Build-Ordner.
+
 ### Fixed — Update am Gerät bricht keine Abnahme mehr ab (v2051)
 
 - **Neustart erst in Ruhe:** Nach einem Update startet der Satellit erst neu, wenn 30 Sekunden lang keine Aktion und kein Auftrag läuft. Realfall eRolla 26.12.: Das Update begann genau zwischen Etappenende und Abnahme, der Neustart brach die Abnahme ab. Das abgebrochene Unity lief weiter und sperrte das Projekt. Die Wiederholung war deshalb rot, und ein unnötiger Fix-Versuch startete.

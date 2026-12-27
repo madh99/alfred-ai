@@ -19980,10 +19980,11 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       try {
         for (const v of folge.verzeichnisse()) {
           if (projekte.aktivImVerzeichnis(v.geraetId, v.projekt)) continue;
-          const e = folge.naechster(v.geraetId, v.projekt);
+          // v2052 — bleibt in der Reihe, bis der Lauf angelegt ist: ein Neustart während der Planung verlor den Auftrag
+          const e = folge.reihe(v.geraetId, v.projekt)[0];
           if (!e) continue;
           const g = gw.geraetNachName(e.geraetId);
-          if (!g) { folge.vorne(e); continue; }
+          if (!g) continue;
           const vorher = projekte.letzterImVerzeichnis(e.geraetId, e.projekt);
           const regulaer = !vorher || vorher.status === 'fertig';
           const akteId = e.akteId ?? vorher?.akteId;
@@ -19994,6 +19995,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
           const ctx = { userId: o ?? '', masterUserId: o, chatId: e.herkunft?.chatId ?? '', platform: e.herkunft?.platform ?? 'api' } as import('@alfred/types').SkillContext;
           const r = await planeLauf(g, { projekt: e.projekt, ziel: e.ziel, befehle: e.befehle, input: e.input, context: ctx, ...(e.name ? { name: e.name } : {}), folge: { hinweis, ohneRueckfrage: auto } })
             .catch((err: Error) => ({ success: false as const, error: err.message }));
+          folge.entferne(e.id);
           this.logger.info({ folge: e.id, geraet: e.geraet, projekt: e.projekt, auto, regulaer, ok: r.success }, 'v1512 Folgeauftrag nachgerückt');
           if (!r.success) {
             const f = projektFaden(akteId);

@@ -68,6 +68,18 @@ export function kriterienAus(antwort: string): string[] {
 }
 
 export type KriteriumStand = 'erfuellt' | 'offen' | 'owner';
+/**
+ * v2052 — Fehlt laut Beleg nur noch die Messung am echten Gerät, kann kein weiterer Auftrag das erledigen (Realfall eRolla 27.12.: zweimal
+ * eine Zusatzetappe für „60 FPS am iPhone nicht gemessen“). Nennt der Beleg noch einen anderen Mangel, bleibt das Kriterium offen.
+ */
+export function nurAmGeraet(beleg: string): boolean {
+  const mangel = /\b(fehl\w*|nicht|kein\w*|offen\w*|ungeprüft|ungemessen|langsamer|schlechter|weniger|niedriger|erst|noch|nur|ruckel\w*)\b/i;
+  const geraet = /\b(iphone|ipad|android|handy|smartphone|(echte[nms]?|physische[nms]?|reale[nms]?) (gerät|telefon))/i;
+  const messung = /\b(mess\w*|gemessen|ungemessen|geprüft|ungeprüft|prüfung|getestet|test|nachweis|belegt?|nachgewiesen)\b/i;
+  const teile = beleg.split(/[;,.](?!\d)|\s[—–-]\s/).map(x => x.trim()).filter(x => mangel.test(x));
+  return teile.some(x => geraet.test(x) && messung.test(x)) && teile.every(x => messung.test(x) && !/\b(langsamer|schlechter|weniger|niedriger|ruckel\w*)\b/i.test(x));
+}
+
 /** Zeilen „KRITERIUM 2: erfüllt — Beleg“. */
 export function kriterienStand(bericht: string, anzahl: number): Record<number, { stand: KriteriumStand; beleg: string }> {
   const aus: Record<number, { stand: KriteriumStand; beleg: string }> = {};
@@ -75,7 +87,8 @@ export function kriterienStand(bericht: string, anzahl: number): Record<number, 
     const n = Number(m[1]);
     if (n < 1 || n > anzahl) continue;
     const w = m[2]!.toLowerCase();
-    aus[n] = { stand: w === 'owner' ? 'owner' : w === 'erfüllt' || w === 'erfuellt' ? 'erfuellt' : 'offen', beleg: zeile(m[3], 200) };
+    const beleg = zeile(m[3], 200);
+    aus[n] = { stand: w === 'owner' ? 'owner' : w === 'erfüllt' || w === 'erfuellt' ? 'erfuellt' : nurAmGeraet(beleg) ? 'owner' : 'offen', beleg };
   }
   return aus;
 }
@@ -91,7 +104,7 @@ export function kriterienRegel(kriterien: string[], abschluss: boolean): string[
   if (!kriterien.length) return [];
   return [
     `Fertig ist das Projekt, wenn (vom Owner mit der Startkarte bestätigt): ${kriterien.map((k, i) => `(${i + 1}) ${k}`).join(' ')}`,
-    ...(abschluss ? ['Prüfe am Ende dieser Etappe jedes Kriterium am laufenden Programm und schreib je eine eigene Zeile „KRITERIUM <Nummer>: erfüllt — <Beleg>“ oder „KRITERIUM <Nummer>: offen — <was fehlt>“; kann es nur der Owner prüfen (z. B. am echten Gerät), „KRITERIUM <Nummer>: OWNER — <was er prüfen soll>“. Nichts als erfüllt melden, was du nicht gesehen oder gemessen hast.'] : []),
+    ...(abschluss ? ['Prüfe am Ende dieser Etappe jedes Kriterium am laufenden Programm und schreib je eine eigene Zeile „KRITERIUM <Nummer>: erfüllt — <Beleg>“ oder „KRITERIUM <Nummer>: offen — <was fehlt>“; kann es nur der Owner prüfen (z. B. am echten Gerät), „KRITERIUM <Nummer>: OWNER — <was er prüfen soll>“. Fehlt nur noch eine Messung am echten Gerät, ist das OWNER und nicht offen; was sich ohne Gerät messen lässt (z. B. Zeichenzeit im Simulator), miss aber gegen den Stand vor dem Lauf, und ist es schlechter geworden, bleibt es offen. Nichts als erfüllt melden, was du nicht gesehen oder gemessen hast.'] : []),
   ];
 }
 
@@ -117,9 +130,18 @@ function bildPfad(roh: string, projekt: string): string | undefined {
 
 export function bildZeilen(bericht: string, projekt: string): { vorher: string[]; nachher: string[]; keine?: string } {
   const aus = { vorher: [] as string[], nachher: [] as string[] };
-  for (const m of bericht.matchAll(/^[\s>*_-]*BILD\s+(vorher|nachher)\s*:[*_\s]*[`"„]?([^\n`"“]+?\.(?:png|jpe?g|webp))[`"“*_\s.]*$/gim)) {
-    const p = bildPfad(m[2]!, projekt); const l = aus[m[1]!.toLowerCase() as 'vorher' | 'nachher'];
-    if (p && !l.includes(p)) { l.push(p); if (l.length > 2) l.shift(); } // die letzten zählen
+  for (const m of bericht.matchAll(/^[\s>*_-]*BILD\s+(vorher|nachher)\s*:(.*)$/gim)) {
+    const l = aus[m[1]!.toLowerCase() as 'vorher' | 'nachher'];
+    // v2052 — mehrere Pfade in einer Zeile und Zusätze dahinter (Realfall 27.12.: „`docs/bilder/a.jpg`, `b.jpg`“); ein bloßer Dateiname liegt im Ordner des vorigen
+    let ordner = '';
+    for (const teil of m[2]!.split(/[,;|]|\s(?:und|sowie)\s/i)) {
+      const roh = /^[\s*_`"„“(]*(.+?\.(?:png|jpe?g|webp))(?=$|[\s`"“”*_).:])/i.exec(teil)?.[1];
+      if (!roh) continue;
+      const mitOrdner = /[\\/]/.test(roh);
+      const p = bildPfad(mitOrdner ? roh : ordner + roh, projekt);
+      if (mitOrdner) ordner = roh.replace(/[^\\/]*$/, '');
+      if (p && !l.includes(p)) { l.push(p); if (l.length > 2) l.shift(); } // die letzten zählen
+    }
   }
   const k = /^[\s>*_-]*BILD\s*:[*_\s]*nicht möglich[*_\s—–:.-]*(.*)$/im.exec(bericht);
   return { ...aus, ...(k ? { keine: zeile(k[1], 200) || 'ohne Angabe' } : {}) };

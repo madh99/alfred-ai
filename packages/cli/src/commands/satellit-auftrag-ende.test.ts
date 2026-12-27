@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import os from 'node:os';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs';
 import { geaenderteDateien, endeEreignis, offeneEndmeldungen, markiereGemeldet, ladeMeta, type AuftragMeta } from './satellit-auftrag.js';
@@ -36,6 +37,15 @@ describe('Auftragsende (v1382)', () => {
     expect(r.dateien).toEqual(['package.json', 'src/index.ts']);
     expect(r.anzahl).toBe(2);
     expect(geaenderteDateien(dir, start, { max: 1 }).dateien).toHaveLength(1);
+  });
+
+  it('v2052 von git ignorierte Ordner und Dateien zählen nicht', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'r1-ignoriert-')); const start = Date.now() - 1000;
+    if (spawnSync('git', ['init', '-q', dir]).status !== 0) return;
+    mkdirSync(path.join(dir, '.unity.nosync', 'x'), { recursive: true });
+    writeFileSync(path.join(dir, '.unity.nosync', 'x', 'a.pch'), ''); writeFileSync(path.join(dir, 'b.log'), ''); writeFileSync(path.join(dir, 'c.ts'), '');
+    writeFileSync(path.join(dir, '.gitignore'), '/.unity.nosync/\n*.log\n');
+    expect(geaenderteDateien(dir, start)).toEqual({ dateien: ['.gitignore', 'c.ts'], anzahl: 2 });
   });
 
   it('Ereignis trägt Status, Kosten, Dauer und Dateien; Text gekürzt', () => {

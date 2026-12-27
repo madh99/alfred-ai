@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { GeraetEreignis } from '@alfred/types';
 import { SatellitProjekte, type ProjektStand } from '../satellit-projekt.js';
-import { bildTyp, bildUrteilAus, bildZeilen, istSichtbar, kriterienAus, kriterienStand, letzteArbeitsetappe, vorabWerkzeuge, vorgabenAus, vorhandenBefehl, type Bild, type BildUrteil } from '../abnahme.js';
+import { bildTyp, bildUrteilAus, bildZeilen, istSichtbar, kriterienAus, kriterienStand, letzteArbeitsetappe, nurAmGeraet, vorabWerkzeuge, vorgabenAus, vorhandenBefehl, type Bild, type BildUrteil } from '../abnahme.js';
 
 const PNG = (n: number) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from([n, n, n])]);
 
@@ -45,8 +45,20 @@ describe('v2048 Regeln', () => {
   });
 });
 
+describe('v2052 Regeln', () => {
+  it('nur noch am Gerät zu messen → Owner, andere Mängel bleiben offen', () => {
+    for (const b of ['Materialien, Licht und FPS-Anzeige im Simulator geprüft; es fehlt die Messung der 60 FPS am iPhone', 'Simulator im Mittel 40,3 Bilder/s (vorher 40,1), er steht aber bei rund 40 an; iPhone nicht gemessen, 60 FPS nicht belegt']) expect(nurAmGeraet(b), b).toBe(true);
+    for (const b of ['Simulator noch rund 3 % langsamer als Build 13; Messung am iPhone fehlt, 60 FPS sind nicht belegt', '40 fps', 'Schatten fehlen, am iPhone nicht geprüft', 'Schatten fehlen', '']) expect(nurAmGeraet(b), b).toBe(false);
+    expect(kriterienStand('KRITERIUM 1: offen — es fehlt die Messung am iPhone', 1)[1]!.stand).toBe('owner');
+  });
+  it('mehrere Bilder in einer Zeile, Zusatz dahinter', () => {
+    const z = bildZeilen('BILD vorher: `docs/bilder/a.jpg`, `b.jpg`\nBILD nachher: docs/bilder/c.png (Mittag) und docs/bilder/d.png', '/x/spiel');
+    expect(z.vorher).toEqual(['docs/bilder/a.jpg', 'docs/bilder/b.jpg']); expect(z.nachher).toEqual(['docs/bilder/c.png', 'docs/bilder/d.png']);
+  });
+});
+
 describe('v2048 Ablauf', () => {
-  function aufbau(o: { plan?: string[]; ziel?: string; blender?: boolean; urteile?: Array<BildUrteil | undefined>; gleich?: boolean; befehle?: string[]; offline?: { an: boolean } } = {}) {
+  function aufbau(o: { plan?: string[]; ziel?: string; blender?: boolean; /** Ergebnisse der Abnahme der Reihe nach, danach grün */ abnahmen?: boolean[]; urteile?: Array<BildUrteil | undefined>; gleich?: boolean; befehle?: string[]; offline?: { an: boolean } } = {}) {
     const aufrufe: Array<{ aktion: string; params: Record<string, unknown> }> = [];
     const fragen: Array<{ text: string; nonce: string }> = []; const meldungen: string[] = []; const ziele: string[] = []; const gezeigt: Bild[][] = [];
     let n = 0;
@@ -56,7 +68,7 @@ describe('v2048 Ablauf', () => {
         aufrufe.push({ aktion, params });
         if (o.offline?.an) return { success: false, error: 'Gerät nicht verbunden' };
         if (aktion === 'auftrag_starten') return { success: true, data: { id: `a${++n}` } };
-        if (aktion === 'pruefen_befehl') return { success: true, data: { ok: JSON.stringify(params).includes('command -v blender') ? !!o.blender : true }, display: 'x' };
+        if (aktion === 'pruefen_befehl') return { success: true, data: { ok: JSON.stringify(params).includes('command -v blender') ? !!o.blender : (o.abnahmen ?? []).shift() ?? true }, display: 'x FEHLER Schritt 3' };
         if (aktion === 'datei_holen') return { success: true, data: { dateiBase64: PNG(!o.gleich && String(params.path).includes('nach') ? 2 : 1).toString('base64') } };
         return { success: true, data: {} };
       },
@@ -133,6 +145,29 @@ describe('v2048 Ablauf', () => {
     const m = { ok: false, maengel: ['Rad schwebt'] }; const a = aufbau({ plan: ['Grafik der Roller', 'Tests ergänzen'], urteile: [m, m] }); const s = await a.start(); await a.ja(s);
     await a.ende(s, BILDER); expect(s.nr).toBe(1); expect(a.auftraege()[1]).toContain('Rad schwebt');
     await a.ende(s, BILDER); expect(s.nr).toBe(2); expect(a.meldungen.join('\n')).toContain('noch nicht überzeugend: Rad schwebt');
+  });
+  it('v2052 rot trotz grüner Meldung: erst wiederholen; Handgriffe für später halten nicht auf, das Archiv bleibt', async () => {
+    const text = 'pruefen.sh endet mit Exit 0, alle 597 Tests sind grün.\nOWNER: Build 14 am iPhone darüber installieren und die Bildrate notieren.\nOWNER: Entscheiden, ob die Grafik genügt.\nTESTFLIGHT: Builds/a.xcarchive';
+    const a = aufbau({ plan: ['iOS-Archiv für TestFlight'], ziel: 'Spiel bis TestFlight', abnahmen: [false, true] }); const s = await a.start({ autopilot: { upload: true } }); await a.ja(s);
+    await a.ende(s, text);
+    expect(a.fragen).toHaveLength(1); expect(a.auftraege()).toHaveLength(1); expect(a.meldungen.join('\n')).toContain('Ich wiederhole sie einmal');
+    expect(a.aufrufe.filter(x => x.aktion === 'testflight_hochladen')).toHaveLength(1);
+    const b = aufbau({ plan: ['Tests ergänzen'], abnahmen: [false, false] }); const t = await b.start(); await b.ja(t); await b.ende(t, text.replace(/\nTESTFLIGHT.*/, ''));
+    expect(b.fragen).toHaveLength(1); expect(t.fixVersuch).toBe(1); expect(b.auftraege()[1]).toContain('FEHLER Schritt 3');
+  });
+  it('v2052 rote Abnahme mit fehlender Lizenz: Frage nennt das Rot, der neue Auftrag auch', async () => {
+    const a = aufbau({ plan: ['Tests ergänzen'], abnahmen: [false] }); const s = await a.start(); await a.ja(s); await a.ende(s, 'OWNER: Im Unity Hub anmelden');
+    expect(a.fragen).toHaveLength(2); expect(a.fragen[1]!.text).toContain('Die Abnahme der Etappe ist rot:\nx FEHLER Schritt 3');
+    await a.ja(s); expect(a.auftraege()[1]).toContain('Die letzte Abnahme dieser Etappe war rot:');
+  });
+  it('v2052 Kriterien einer Zwischenetappe zählen nicht, Bilder überstehen einen Fix-Versuch', async () => {
+    const a = aufbau({ plan: ['Grafik A', 'Tests'], abnahmen: [false], urteile: [{ ok: true, maengel: [] }] }); const s = await a.start({ kriterien: ['Wasser spiegelt'] }); await a.ja(s);
+    await a.ende(s, `KRITERIUM 1: offen — 40 fps\n${BILDER}`); expect(s.kriterienStand).toBeUndefined(); expect(s.fixVersuch).toBe(1);
+    await a.ende(s, 'repariert'); expect(s.nr).toBe(2); expect(a.gezeigt).toHaveLength(1); expect(a.auftraege().join('\n')).not.toContain('fehlen die Bilder');
+  });
+  it('v2052 Bilder einer anderen Etappe werden gezeigt, aber nicht beurteilt', async () => {
+    const a = aufbau({ plan: ['Bildrate verbessern', 'Tests'], gleich: true }); const s = await a.start(); await a.ja(s); await a.ende(s, BILDER);
+    expect(a.gezeigt).toHaveLength(1); expect(s.nr).toBe(2); expect(a.auftraege()).toHaveLength(2);
   });
   it('identische Bilder sind ein Mangel, fehlendes Urteil hält nicht auf', async () => {
     const a = aufbau({ plan: ['Grafik A', 'Tests'], gleich: true }); const s = await a.start(); await a.ja(s); await a.ende(s, BILDER);

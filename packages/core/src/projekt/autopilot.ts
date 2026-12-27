@@ -38,6 +38,19 @@ export function ownerSchritte(ergebnis: string): string[] {
 }
 
 /**
+ * v2052 — Kann dieser Handgriff eine rote Abnahme erklären? Nur Zugang und Lizenzen. „Am iPhone nachmessen“ oder „Grafik beurteilen“ ist
+ * nie der Grund (Realfall eRolla 27.12. 10:48: der Owner bestätigte zwei solche Punkte, das Rot stand nicht dabei, die Etappe lief neu).
+ */
+export function istZugang(schritt: string): boolean {
+  return /lizenz|licen[sc]e|anmeld|einlogg|\blog-?in\b|\bsign[- ]?in\b|passwort|kennwort|\b2fa\b|zwei-?faktor|aktivier|vertr(a|ä)g|kauf|zugang|zugriff|berechtigung|systemeinstellung/i.test(schritt);
+}
+
+/** v2052 — sagt der Bericht, die Prüfbefehle seien grün gewesen? Ist die Abnahme trotzdem rot, wird sie erst einmal wiederholt. */
+export function meldetGruen(bericht: string): boolean {
+  return bericht.split(/\r?\n|(?<=[.!?])\s+/).some(z => !/\bnicht\b|\brot\b|fehlgeschlagen/i.test(z) && /\bexit(?:[- ]?code)?\s*:?\s*0\b|\b(?:tests?|prüfungen|prüfbefehle)\b.{0,40}\b(?:grün|bestanden|passed)\b/i.test(z));
+}
+
+/**
  * v2037 — Handgriffe zu Signatur, Xcode-Konto oder Upload entfallen, wenn Alfred den Upload selbst macht (Realfall 25.12. 19:50: dreimal
  * „Xcode → Settings → Accounts prüfen“ in Etappe 1, danach lief der Upload ohne Xcode-Konto). Lizenzen, Installation, Käufe bleiben.
  */

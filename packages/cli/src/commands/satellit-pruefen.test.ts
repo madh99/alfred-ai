@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { pruefungenAus, pruefeAlle, type PruefMittel } from './satellit-pruefen.js';
+import { pruefungenAus, pruefeAlle, type PruefMittel, fehlerAuszug } from './satellit-pruefen.js';
 
 // v1383 (R1) — harte Prüfschritte ohne Modell
 const mittel = (o: Partial<PruefMittel> = {}): PruefMittel => ({
@@ -70,5 +70,13 @@ describe('HTTP ohne Bestätigung nur lokal', () => {
     expect(abgefragt).toBe(0);
     expect(r.ergebnisse[0]).toMatchObject({ ok: false });
     expect(JSON.stringify(r)).not.toContain('geheim');
+  });
+});
+
+describe('v2052 fehlerAuszug', () => {
+  it('nennt den gescheiterten Schritt, auch wenn der Schluss ihn nicht mehr zeigt', () => {
+    const a = fehlerAuszug(`OK Tests\nFEHLER  C# kompiliert (Exit 1, Log: x)\n45 Dateien, 0 Fehler\n${'HINWEIS viel Text\n'.repeat(200)}ERGEBNIS: NICHT bestanden`);
+    expect(a).toMatch(/^FEHLER  C# kompiliert/); expect(a).toMatch(/NICHT bestanden$/); expect(a).not.toContain('0 Fehler');
+    expect(fehlerAuszug('kurz: Error x')).toBe('kurz: Error x');
   });
 });

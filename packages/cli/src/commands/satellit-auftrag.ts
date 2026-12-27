@@ -290,11 +290,17 @@ export function formatiereMeta(m: AuftragMeta): string {
 
 /** v1382 — Ende melden (R1): geänderte Dateien im Projekt seit dem Start, ohne Abhängigkeiten und Build-Ordner. */
 const DATEIEN_OHNE = new Set(['.git', 'node_modules', 'dist', 'build', '.next', '.venv', 'venv', '__pycache__', '.dart_tool', 'target', '.turbo', 'coverage']);
+/** v2052 — was git ignoriert (Ordner zusammengefasst), als absolute Pfade; ohne git leer. */
+function ignorierte(projekt: string): Set<string> {
+  const r = spawnSync('git', ['-C', projekt, 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], { encoding: 'utf8', timeout: 15_000, windowsHide: true, maxBuffer: 32 * 1024 * 1024 });
+  return new Set(r.status === 0 ? r.stdout.split('\0').filter(Boolean).map(p => path.resolve(projekt, p)) : []);
+}
 export function geaenderteDateien(projekt: string, seitMs: number, opts: { max?: number; ohne?: string[] } = {}): { dateien: string[]; anzahl: number } {
   const max = opts.max ?? 20;
   const ohne = new Set((opts.ohne ?? []).map(d => path.resolve(d)));
   const treffer: string[] = [];
   let anzahl = 0, besucht = 0;
+  const ignoriert = ignorierte(projekt); // Realfall eRolla 27.12.: 3535 „geänderte Dateien“, fast alle aus dem Build-Ordner
   const geh = (dir: string, tiefe: number) => {
     if (tiefe > 8 || besucht > 20_000) return;
     let eintraege: import('node:fs').Dirent[];
@@ -302,6 +308,7 @@ export function geaenderteDateien(projekt: string, seitMs: number, opts: { max?:
     for (const e of eintraege) {
       if (++besucht > 20_000) return;
       const voll = path.join(dir, e.name);
+      if (ignoriert.has(path.resolve(voll))) continue;
       if (e.isDirectory()) { if (!DATEIEN_OHNE.has(e.name)) geh(voll, tiefe + 1); continue; }
       if (!e.isFile() || ohne.has(path.resolve(voll))) continue;
       try { if (statSync(voll).mtimeMs >= seitMs) { anzahl++; if (treffer.length < max) treffer.push(path.relative(projekt, voll).split(path.sep).join('/')); } } catch { /* weg */ }

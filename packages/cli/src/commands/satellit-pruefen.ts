@@ -63,6 +63,18 @@ function enthaeltPruefung(text: string, p: Pruefung): { ok: boolean; grund: stri
   return text.toLowerCase().includes(p.enthaelt.toLowerCase()) ? { ok: true, grund: `enthält „${p.enthaelt}"` } : { ok: false, grund: `enthält „${p.enthaelt}" nicht` };
 }
 
+/**
+ * v2052 — Auszug einer roten Ausgabe: Der Schluss allein nennt oft nur „NICHT bestanden“ (Realfall eRolla 27.12.: die Zeile mit dem
+ * gescheiterten Schritt fiel weg, Owner und Fix-Versuch sahen den Grund nicht). Zeilen mit Fehlern davor kommen deshalb mit.
+ */
+export function fehlerAuszug(ausgabe: string): string {
+  const ende = auszug(ausgabe);
+  const zeilen = ausgabe.split(/\r?\n/).map(z => z.trim()).filter(z => z && !/\b0 (fehler|errors?|failed|fehlgeschlagen)\b/i.test(z)
+    && /\b(fehler|errors?|fail(ed|ure)?|fehlgeschlagen|fehlt|abbruch|exception|fatal|panic|terminated)\b|❌|✗|✖/i.test(z));
+  const vorn = [...new Set(zeilen)].slice(0, 12).map(z => z.slice(0, 200)).filter(z => !ende.includes(z));
+  return vorn.length ? `${vorn.join('\n').slice(0, 1200)}\n…\n${ende}` : ende;
+}
+
 export async function pruefe(p: Pruefung, m: PruefMittel, nurLokal = false): Promise<PruefErgebnis> {
   const basis = { art: p.art, ziel: p.ziel };
   try {
@@ -90,7 +102,7 @@ export async function pruefe(p: Pruefung, m: PruefMittel, nurLokal = false): Pro
       }
       case 'befehl': {
         const r = await m.befehl(p.ziel, p.cwd, (p.timeoutS ?? 300) * 1000);
-        if (r.exit !== 0) return { ...basis, ok: false, grund: r.exit === null ? 'abgebrochen (Zeitlimit)' : `Exit ${r.exit}`, auszug: auszug(r.ausgabe) };
+        if (r.exit !== 0) return { ...basis, ok: false, grund: r.exit === null ? 'abgebrochen (Zeitlimit)' : `Exit ${r.exit}`, auszug: fehlerAuszug(r.ausgabe) };
         const e = enthaeltPruefung(r.ausgabe, p);
         return { ...basis, ok: e?.ok ?? true, grund: e ? `Exit 0, ${e.grund}` : 'Exit 0', auszug: auszug(r.ausgabe) };
       }
