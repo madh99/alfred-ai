@@ -5,6 +5,12 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Geplante Changes starten pünktlich (v2054)
+
+- **Start auf die Minute:** Steht ein freigegebener Change an, weckt sich der Motor genau zum geplanten Zeitpunkt. Bisher sah er nur alle zehn Minuten nach. Realfall 28.12.: Ein für 00:35 geplantes Update begann um 00:42 und hielt an seinem eigenen Startfenster (00:35–00:39) an.
+- **Keine Startfenster als Schritt:** Pläne, die vor der ersten Änderung die Uhrzeit vergleichen, werden schon beim Planen abgewiesen, in Shell, Python, awk und PowerShell. Den Beginn legt der geplante Zeitpunkt fest, zulässige Zeiten der Wartungskalender. Altersprüfungen, etwa „Sicherung jünger als 24 Stunden“, bleiben erlaubt, ebenso ein ausgeschriebenes Wartungsfenster von mindestens einer Stunde, in dem der geplante Beginn liegt.
+- **Spätere Zeitprüfungen sichtbar:** Vergleicht ein Schritt nach der ersten Änderung die Uhrzeit, steht das als Hinweis bei der Freigabe.
+
 ### Added — Projekte liegen nicht mehr in iCloud oder OneDrive (v2053)
 
 - **Neue Projekte am richtigen Ort:** Soll ein Projekt auf einem Gerät in einem abgeglichenen Ordner entstehen (am Mac „Dokumente“ und „Schreibtisch“ bei eingeschaltetem iCloud, sonst OneDrive, Dropbox und ähnliche), legt Alfred es stattdessen unter „Projekte“ im Benutzerordner an. Die Startkarte nennt den Ordner. Realfall eRolla: iCloud hatte über 220 doppelte Dateien erzeugt und ausgelagert, eine davon im Git-Ordner.

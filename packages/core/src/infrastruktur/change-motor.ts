@@ -211,6 +211,9 @@ export function falscheNummer(s: ChangeSchritt, daten: unknown): string | undefi
   return `Angelegt werden sollte VM ${String(soll)}, das Ergebnis nennt VM ${String(ist)} — nichts weiter ausgeführt, VM bitte prüfen`;
 }
 
+/** v2054 — etwas mehr als der Takt des Jobs change-motor (10 min), damit kein Termin zwischen zwei Durchgänge fällt */
+const WECKER_HORIZONT_MS = 15 * 60_000;
+
 export class ChangeMotor {
   private readonly laufend = new Set<string>();
   /**
@@ -265,14 +268,29 @@ export class ChangeMotor {
   }
   /** v1604 — „wartet auf angehaltenen Change“ nur einmal je Paar melden */
   private readonly wartenGemeldet = new Set<string>();
+  private wecker?: ReturnType<typeof setTimeout>;
 
   /**
    * Fällige freigegebene Changes starten, unterbrochene nach einem Neustart behandeln, abgebrochene abschließen.
    * Aufruf: nach jeder Freigabe, beim Start und über das Job-Register.
    */
+  /**
+   * v2054 — Realfall 28.12. (a248eb51): fällig 00:35, der 10-Minuten-Takt startete erst um 00:42. Steht ein Termin vor dem nächsten Takt an,
+   * weckt sich der Motor genau dann selbst; der Takt bleibt als Rückfall.
+   */
+  private stelleWecker(alle: CmdbChangeRequest[]): void {
+    if (this.wecker) { clearTimeout(this.wecker); this.wecker = undefined; }
+    const jetzt = this.jetzt();
+    const termine = alle.filter(c => c.status === 'approved').flatMap(c => [c.scheduledAt, c.ankuendigung?.start]).map(t => (t ? Date.parse(t) : NaN)).filter(t => t > jetzt && t - jetzt <= WECKER_HORIZONT_MS);
+    if (!termine.length) return;
+    this.wecker = setTimeout(() => { this.wecker = undefined; void this.anstossen().catch(err => this.log('I4 Motorfehler', { fehler: (err as Error).message })); }, Math.min(...termine) - jetzt + 500);
+    this.wecker.unref?.();
+  }
+
   async anstossen(): Promise<string[]> {
     const o = this.d.owner(); if (!o) return [];
     const alle = (await this.d.itsm.liste(o)).filter(c => c.schritte?.length);
+    this.stelleWecker(alle);
     const gestartet: string[] = [];
     // v1969 — Assets der in DIESEM Durchgang gestarteten Changes: `alle` ist ein Stand vor dem Durchgang (Realfall 26.11.: ffdfb929 und
     // 347d2aea starteten in derselben Millisekunde auf VM 144, beide waren beim Laden noch `approved`)

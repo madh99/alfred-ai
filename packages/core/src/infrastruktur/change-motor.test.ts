@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import type { CmdbChangeRequest } from '@alfred/types';
 import { ChangeMotor, ownerFrageVeraltet, totGesperrte, ueberspringbar, type MotorDeps } from './change-motor.js';
 import { geplantAus, genannteVms, loeseAuf, merkeVerlauf, pfadWert, restWirkung, rueckwegSchritte, textErfuellt, unaufgeloesterVerweis, kuerzeDaten, MAX_DATEN, BASE64_DATEN_MAX, BASE64_DATEN_SUMME, type ChangeLauf } from './change-lauf.js';
@@ -1081,6 +1081,20 @@ describe('Folge-Change', () => {
     expect(w.c.status).toBe('completed');
     expect(b.status).toBe('completed');
   });
+});
+
+// v2054 — Realfall 28.12. (a248eb51): fällig 00:35, gestartet 00:42
+describe('v2054 pünktlicher Start', () => {
+  it('ein Termin zwischen zwei Takten startet von selbst; später als der Horizont nicht', async () => {
+    const plan = [S({ nr: 1, art: 'pruefung', pruefung: { typ: 'ping', ziel: 'x' } })];
+    const w = welt(plan); w.c.scheduledAt = new Date(Date.now() + 300).toISOString();
+    const spaet = welt(plan); spaet.c.scheduledAt = new Date(Date.now() + 3_600_000).toISOString();
+    expect(await w.motor.anstossen()).toEqual([]);
+    expect(await spaet.motor.anstossen()).toEqual([]);
+    expect((spaet.motor as unknown as { wecker?: unknown }).wecker).toBeUndefined();
+    await vi.waitFor(() => expect(w.c.status).toBe('completed'), { timeout: 8000 });
+    expect(spaet.c.status).toBe('approved');
+  }, 10_000);
 });
 
 // v2031 — Spec Bauplan „Offen nach V3“: scheitert der Test, startet der freigegebene Abbau nie — bisher ohne Meldung

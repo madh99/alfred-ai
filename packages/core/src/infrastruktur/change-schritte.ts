@@ -11,6 +11,7 @@
  *   warten   — feste Zeit oder bis eine Prüfung erfüllt ist
  *   owner    — Handgriff oder Entscheidung des Owners mitten im Change (z. B. solange eine Skill-Aktion fehlt)
  */
+import { breitesFenster, uhrzeitVergleich } from './uhrzeit-pruefung.js'; // v2054
 import { createHash } from 'node:crypto';
 import { befehlsklasse, normalisiereBefehl, windowsBefehlsklasse, windowsKaefigGrund, WIN_KAEFIG_CMDLETS, bashEigenheit } from '../fernzugriff/regeln.js';
 import { nurMetadaten, geheimnisGrund } from '../fernzugriff/kaefig.js';
@@ -1315,6 +1316,13 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
     plan.schritte.push(schritt);
   }
   f.push(...durchFehler(plan.schritte, ctx.zugangVm));
+  // v2054 — Realfall 28.12. (a248eb51): Startfenster 00:35–00:39 als erster Schritt, der Lauf begann um 00:42 und hielt an
+  for (const s of plan.schritte) {
+    const uhr = [s.pruefung?.befehl, s.parameter?.befehl, ...(Array.isArray(s.parameter?.befehle) ? s.parameter!.befehle as unknown[] : [])].map(b => (typeof b === 'string' && !breitesFenster(b, plan.geplantAb) ? uhrzeitVergleich(b) : undefined)).find(Boolean);
+    if (!uhr) continue;
+    if (ersteAenderung === undefined || s.nr < ersteAenderung) f.push(`Schritt ${s.nr} vergleicht vor der ersten Änderung die Uhrzeit („${uhr}“) — Startfenster gehören nicht in einen Schritt: Beginn über geplantAb festlegen (der Motor startet pünktlich), zulässige Zeiten über den Wartungskalender. Den Uhrzeitvergleich aus dem Befehl entfernen`);
+    else h.push(`Schritt ${s.nr} vergleicht die Uhrzeit („${uhr}“) — reicht das Fenster nicht, greift beiFehler „${s.beiFehler ?? 'anhalten'}“`);
+  }
   for (const s of plan.schritte) if (s.rueckweg?.durch !== undefined) h.push(`Schritt ${s.nr} wird durch den Snapshot-Rückweg von Schritt ${s.rueckweg.durch} zurückgenommen — gilt nur für Änderungen in der VM selbst`);
   // Erst sichern, dann ändern (Spec Grundsatz 4) — außer der Change legt nur Neues an und sagt das
   if (ersteAenderung !== undefined && (ersteSicherung === undefined || ersteSicherung > ersteAenderung) && !plan.ohneSicherungGrund) {

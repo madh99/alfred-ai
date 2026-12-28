@@ -1011,6 +1011,20 @@ describe('V3 Change-Verweise — Fix-Runde 2', () => {
 });
 
 // v2006 — Realfall 18.12. (cb941499 Schritt 13): Dump nach /var/backups auf die volle Systemplatte, Rückweg nur „ls -ld“ → 20 GiB Teildatei blieb
+describe('v2054 Uhrzeit als Startfenster', () => {
+  const plan = (vor: boolean) => {
+    const p = snapshotChange(); const uhr = { titel: 'Zeit', art: 'pruefung', pruefung: { typ: 'befehl', zugang: 'pve', befehl: "date +%H:%M | grep -E '^00:3[5-9]$'", erwartet: '00:3' } } as never;
+    if (vor) p.schritte.unshift(uhr); else p.schritte.push(uhr);
+    return pruefeChangePlan(p, ctx());
+  };
+  it('vor der ersten Änderung abgewiesen, danach nur Hinweis', () => {
+    expect(plan(true).fehler.join()).toContain('Schritt 1 vergleicht vor der ersten Änderung die Uhrzeit');
+    const n = plan(false);
+    expect(n.fehler.filter(x => x.includes('Uhrzeit'))).toEqual([]);
+    expect(n.hinweise.join()).toContain('Schritt 5 vergleicht die Uhrzeit');
+  });
+});
+
 describe('v2006 Dump nur mit Platzprüfung, Rückweg darf nicht nur lesen', () => {
   const real = 'set -eu\nd=/var/backups/a2-6ee85cc6\ninstall -d -m 700 "$d"\ntmp=$(mktemp "$d/synapse.dump.XXXXXXXX")\nrunuser -u postgres -- /usr/lib/postgresql/17/bin/pg_dump -w -Fc -d synapse > "$tmp"\nmv -T "$tmp" "$d/synapse.dump"';
   const mitPlatz = real.replace('install -d', 'frei=$(df -B1 --output=avail /pgdata | tail -1); [ "$frei" -gt 200000000000 ] || { echo PLATZ_FEHLT; exit 1; }\ninstall -d');
