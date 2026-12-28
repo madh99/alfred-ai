@@ -17,6 +17,7 @@ Quellen `apps/flutter`, Skripte `apps/flutter/release/`. Verteilung: Desktop üb
 
 ## 2. Windows (am PC)
 ```bash
+export PATH=/f/tools/flutter/bin:$PATH   # sonst findet das Skript flutter nicht
 node F:/sources/alfred/apps/flutter/release/windows.cjs        # bauen, signieren (Azure Key Vault), Inno Setup, Upload
 ```
 - **Absoluter Pfad** beim Aufruf (cwd ist zwischen Aufrufen geteilt).

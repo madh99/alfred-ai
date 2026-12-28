@@ -19,13 +19,15 @@ Das Skript gibt nur die EINE offene Bestätigung mit `skillName=selbstupdate`, `
 ssh … 'bash -s' <<'EOF'
 Q() { sudo bash /tmp/q.sh -A -t -c "$1" </dev/null; }
 TZ=Europe/Vienna date +%H:%M
-Q "select id, status from cmdb_change_requests where status in ('in_progress','approved')"   # muss leer sein
+Q "select id, status from cmdb_change_requests where status in ('in_progress','approved')"   # in_progress muss leer sein, approved siehe unten
 Q "select m.role from messages m join conversations c on c.id=m.conversation_id where c.chat_id='owner:faden:infra-cf82f3f2' order by m.created_at desc limit 1"   # muss assistant sein
 df -h / | tail -1
 EOF
 ```
 - **Pass-Fenster meiden** (Wiener Zeit): Minute :57–:02 und :27–:32.
-- Ein freigegebener (approved) Change blockt — der Deploy bräche ihn hart ab. Erst nach seinem Lauf deployen.
+- Ein laufender Change (`in_progress`, auch angehalten) blockt immer: Der Deploy bräche ihn hart ab.
+- Ein freigegebener (`approved`) Change blockt ebenfalls, außer der Owner stimmt dem Deploy ausdrücklich zu. Auch dann nie kurz vor oder nach seinem Starttermin (`scheduled_at` ist UTC).
+- Läuft ein Claude-Code-Projekt auf einem Gerät: auf eine Pause warten oder den Owner fragen. Mit OK nur einspielen, wenn gerade kein vom Server gesteuerter Schritt läuft (Abnahme, Upload, Verarbeitung bei Apple). Die Claude-Sitzung selbst übersteht den Neustart, der Satellit aktualisiert sich nach dem Lauf.
 
 ## 2. Hochladen und prüfen
 ```bash
@@ -43,10 +45,11 @@ ssh … 'bash /tmp/deploy-explizit.sh 0.19.0-jarvis.<n> 2>&1 | tail -6'
 
 ## 4. Beobachten (im Hintergrund, kein Vordergrund-sleep)
 ```bash
-ssh … 'for i in $(seq 1 40); do sudo grep -q "\"version\":\"0.19.0-jarvis.<n>\".*Alfred is ready" /root/alfred/data/logs/alfred.$(date -u +%F).1.log && break; sleep 15; done
-       sudo grep -h "\"version\":\"0.19.0-jarvis.<n>\".*Alfred is ready" /root/alfred/data/logs/alfred.$(date -u +%F).1.log | cut -c1-160
+ssh … 'for i in $(seq 1 40); do sudo grep -q "\"version\":\"0.19.0-jarvis.<n>\".*Alfred is ready" /root/alfred/data/logs/alfred.$(TZ=Europe/Vienna date +%F).1.log && break; sleep 15; done
+       sudo grep -h "\"version\":\"0.19.0-jarvis.<n>\".*Alfred is ready" /root/alfred/data/logs/alfred.$(TZ=Europe/Vienna date +%F).1.log | cut -c1-160
        for i in $(seq 1 30); do sudo grep -q "\"bestaetigt\": true" /root/.alfred/cli/aktuell.json && break; sleep 20; done; sudo cat /root/.alfred/cli/aktuell.json'
 ```
+- Der Name der Logdatei folgt dem Wiener Datum, nicht UTC.
 - Immer auf `"version":"0.19.0-jarvis.<n>"` greppen, nie nur auf `<n>` (stand schon im Zeitstempel einer alten Zeile).
 - **Fertig melden erst bei `"bestaetigt": true`** in `/root/.alfred/cli/aktuell.json` mit der neuen Version.
 

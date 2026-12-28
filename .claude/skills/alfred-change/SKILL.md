@@ -22,6 +22,8 @@ Plus die Bestätigung aus `pend.cjs` (enthält Ultra-Ergebnis, betroffene Assets
 - Überschneidungen mit anderen Changes, offene Incidents auf betroffenen Assets.
 - Schlussfrage in eigenem Absatz: was genau freigegeben würde (Change-ID + Ziel).
 
+- **Prozessprüfungen vorab beweisen**: Schritte mit `pgrep -f` oder Prozesslisten vor der Freigabe nur lesend am Ziel laufen lassen. Realfälle: `pgrep -f` traf den eigenen `bash -ec`-Aufruf; `unattended-upgrade-shutdown --wait-for-signal` läuft unter Ubuntu dauernd und ist keine Paketinstallation.
+
 ## 3. Freigabe
 Nur mit ausdrücklichem OK. Weg: Bestätigung per `conf-ok.cjs <id>` (siehe alfred-auftrag) oder der Owner in Telegram. Abgelaufene Freigabe-Anfrage (24 h) → Alfred neu anfragen lassen; Terminänderung verwirft die Freigabe.
 
@@ -29,6 +31,7 @@ Nur mit ausdrücklichem OK. Weg: Bestätigung per `conf-ok.cjs <id>` (siehe alfr
 - Nach ≤ 1 min prüfen, ob er gestartet ist; wenn nicht, Log/DB lesen und Ursache melden (nicht blind warten).
 - Fortschritt: `select status, lauf::text from cmdb_change_requests …` bzw. je Schritt:
   `select e->>'nr', e->>'ok', left(coalesce(e->>'ausgabe',''),160) from cmdb_change_requests c, jsonb_array_elements(c.lauf::jsonb->'ergebnisse') e where c.id::text like '<kurz>%';`
+- **Halt erkennen**: Ein angehaltener Change behält `status = in_progress`. Maßgeblich ist `lauf::jsonb->>'phase' = 'angehalten'` (Grund in `lauf::jsonb->>'grund'`); jeder Beobachter muss die Phase prüfen.
 - **Jeden Halt sofort melden** (Schritt, Fehlertext, Rückweg-Zustand).
 - Owner-Schritte: ab v2029 gilt ein vom Standard (600) abweichendes zeitlimitS als Frist (danach beiFehler: Rückweg oder Halt); mit 600 wartet der Change unbegrenzt. Vor v2029 galt nie eine Frist.
 - Abschluss erst mit `status = completed` und eigener Nachprüfung von außen (curl, Port, Version, Hash) melden.
