@@ -7,7 +7,7 @@ import WebSocket from 'ws';
 import type { GeraetManifest, GeraetNachricht, GeraetPlattform } from '@alfred/types';
 import { istPfadErlaubt, PULS_INTERVALL_MS, SHELL_TIMEOUT_MS, TRANSFER_MAX_BYTES, TRANSFER_GROSS_MAX_BYTES, sha256Hex, mimeAusName, eindeutigerName, sichererDateiname } from '@alfred/core';
 import { geraetAnfrage, geraetJson } from './geraet-http.js'; // v1249
-import { aktualisiereWennNeuer, bestaetigeAktuell, merkeReleaseKey, NEUSTART_CODE, ladeAktuell, speichereAktuell } from './satellit-update.js'; // v1258, v1321 speichereAktuell
+import { aktualisiereWennNeuer, beginneProbe, bestaetigeAktuell, merkeReleaseKey, NEUSTART_CODE, ladeAktuell, speichereAktuell } from './satellit-update.js'; // v1258, v1321 speichereAktuell
 import { vergleicheVersion, raeumeVersionen } from '@alfred/core';
 import { getVersion } from '../version.js';
 import { ladeKonfig, speichereKonfig, konfigPfad, type GeraetKonfig } from './pair.js';
@@ -932,7 +932,7 @@ export function starteSatellit(k: GeraetKonfig, opts: { einmal?: boolean; log?: 
               setTimeout(neustart, 5_000); return;
             }
             log(`Update auf ${neu} installiert — Neustart über den Starter`); ereignis('update', `Update auf ${neu} installiert — Neustart`);
-            setTimeout(() => { stop(); process.exit(NEUSTART_CODE); }, 500);
+            setTimeout(() => { stop(); try { beginneProbe(neu); } catch (err) { fehler(`Probezeit nicht gesetzt: ${(err as Error).message}`); } process.exit(NEUSTART_CODE); }, 500); // v2055
           };
           neustart(); return;
         }

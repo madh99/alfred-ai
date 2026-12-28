@@ -55,6 +55,18 @@ export function bestaetigeAktuell(version: string, ordner = cliOrdner()): boolea
   return false;
 }
 
+/**
+ * v2055 — Unmittelbar vor dem Neustart: Die Probezeit zählt ab dem Start, nicht ab der Installation. Realfall MacBook 28.12.: v2054 lag seit
+ * 11:44 bereit, der Neustart wartete auf den laufenden Auftrag bis 16:19. Die Probe galt damit als abgelaufen, der Starter nahm wieder die
+ * vorige Version, und das wiederholte sich in jeder Pause. Eine gescheiterte Probe wird nie verlängert.
+ */
+export function beginneProbe(version: string, ordner = cliOrdner(), jetzt = Date.now()): boolean {
+  const a = ladeAktuell(ordner);
+  if (!a || a.version !== version || a.bestaetigt || a.gescheitert) return false;
+  speichereAktuell({ ...a, zeit: new Date(jetzt).toISOString() }, ordner);
+  return true;
+}
+
 /** Starter: die Probe ist abgestürzt — sofort auf die vorige zurück (v1266). */
 export function markiereGescheitert(version: string, ordner = cliOrdner()): boolean {
   const a = ladeAktuell(ordner);

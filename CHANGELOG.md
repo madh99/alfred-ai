@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Geräte übernehmen ein Update auch nach langer Wartezeit (v2055)
+
+- **Probezeit zählt ab dem Start:** Eine neue Version auf einem Gerät muss sich innerhalb von zehn Minuten beim Server melden. Diese Frist lief ab der Installation, der Neustart wartet aber, bis laufende Aufträge fertig sind. Realfall 28.12. am MacBook: v2054 war um 11:44 installiert, der Auftrag lief bis 16:19. Die Version galt damit als durchgefallen, das Gerät startete wieder mit v2053, und das wiederholte sich in jeder Pause. Jetzt beginnt die Frist unmittelbar vor dem Neustart.
+- **Schutz bleibt:** Meldet sich eine neue Version nicht oder stürzt sie ab, läuft weiterhin die vorige.
+
 ### Fixed — Geplante Changes starten pünktlich (v2054)
 
 - **Start auf die Minute:** Steht ein freigegebener Change an, weckt sich der Motor genau zum geplanten Zeitpunkt. Bisher sah er nur alle zehn Minuten nach. Realfall 28.12.: Ein für 00:35 geplantes Update begann um 00:42 und hielt an seinem eigenen Startfenster (00:35–00:39) an.

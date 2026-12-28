@@ -4,7 +4,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import {
-  imPassFenster, startbareVersion, speichereAktuell, ladeAktuell, bestaetigeAktuell, markiereGescheitert,
+  imPassFenster, startbareVersion, speichereAktuell, ladeAktuell, bestaetigeAktuell, beginneProbe, markiereGescheitert,
   einstiegVon, pruefeTarball, raeumeVersionen, tarballInfo,
 } from './aktualisierung.js';
 import { sha256Datei } from './releases.js';
@@ -46,6 +46,27 @@ describe('startbareVersion', () => {
     const r = startbareVersion('1.0.0', ordner, t0 + 11 * 60_000);
     expect(r?.version).toBe('1.0.5');
     expect(r?.bestaetigt).toBe(true);
+  });
+
+  it('v2055 — wartet der Neustart Stunden auf laufende Arbeit, zählt die Probe ab dem Start (Realfall MacBook 28.12.)', () => {
+    installiert('1.0.5'); const e6 = installiert('1.0.6');
+    const t0 = Date.now(); const start = t0 + 275 * 60_000;
+    speichereAktuell({ version: '1.0.6', einstieg: e6, zeit: new Date(t0).toISOString(), bestaetigt: false, vorige: '1.0.5' }, ordner);
+    expect(startbareVersion('1.0.0', ordner, start)?.version).toBe('1.0.5'); // der Fehler: neue Version läuft nie an
+    expect(beginneProbe('1.0.6', ordner, start)).toBe(true);
+    expect(startbareVersion('1.0.0', ordner, start + 5_000)?.version).toBe('1.0.6');
+    expect(startbareVersion('1.0.0', ordner, start + 11 * 60_000)?.version).toBe('1.0.5'); // meldet sie sich nicht, gilt der Rückfall weiter
+  });
+
+  it('v2055 — bestätigte, gescheiterte oder andere Versionen bekommen keine neue Probe', () => {
+    installiert('1.0.5'); const e6 = installiert('1.0.6');
+    const zeit = '2026-12-28T10:44:59.178Z';
+    speichereAktuell({ version: '1.0.6', einstieg: e6, zeit, bestaetigt: false, gescheitert: true, vorige: '1.0.5' }, ordner);
+    expect(beginneProbe('1.0.6', ordner)).toBe(false);
+    expect(beginneProbe('1.0.5', ordner)).toBe(false);
+    speichereAktuell({ version: '1.0.6', einstieg: e6, zeit, bestaetigt: true }, ordner);
+    expect(beginneProbe('1.0.6', ordner)).toBe(false);
+    expect(ladeAktuell(ordner)?.zeit).toBe(zeit);
   });
 
   it('gescheiterte Probe fällt sofort zurück — ohne vorige auf den Starter', () => {

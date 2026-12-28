@@ -2,7 +2,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync, unlinkSync, rmSync } from 'node:fs';
-import { vergleicheVersion, pruefeSignatur, NEUSTART_CODE, cliOrdner, ladeAktuell, speichereAktuell, bestaetigeAktuell, startbareVersion, markiereGescheitert, installiereTarball, startprobe, type AktuellEintrag } from '@alfred/core'; // v1319 startprobe, rmSync
+import { vergleicheVersion, pruefeSignatur, NEUSTART_CODE, cliOrdner, ladeAktuell, speichereAktuell, bestaetigeAktuell, beginneProbe, startbareVersion, markiereGescheitert, installiereTarball, startprobe, type AktuellEintrag } from '@alfred/core'; // v1319 startprobe, rmSync
 import { geraetAnfrage, geraetJson } from './geraet-http.js';
 import { ladeKonfig, speichereKonfig, type GeraetKonfig } from './pair.js';
 
@@ -17,7 +17,7 @@ import { ladeKonfig, speichereKonfig, type GeraetKonfig } from './pair.js';
  * sonst fällt der Starter auf die vorige bestätigte Version zurück.
  */
 // v1266 — Ablage, aktuell.json, Probe/Rückfall-Logik liegen jetzt in @alfred/core (geraete/aktualisierung.ts), gemeinsam mit dem Alfred-Selbstupdate
-export { NEUSTART_CODE, cliOrdner, ladeAktuell, speichereAktuell, bestaetigeAktuell, startbareVersion };
+export { NEUSTART_CODE, cliOrdner, ladeAktuell, speichereAktuell, bestaetigeAktuell, beginneProbe, startbareVersion };
 export type { AktuellEintrag };
 
 /**

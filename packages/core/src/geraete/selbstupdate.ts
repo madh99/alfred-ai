@@ -7,6 +7,7 @@ import { vergleicheVersion } from './releases.js';
 import {
   PAKET_NAME, cliOrdner, ladeAktuell, speichereAktuell, bestaetigeAktuell, imPassFenster,
   pruefeTarball, installiereTarball, startprobe, raeumeVersionen, tarballInfo, npmBefehl, type AktuellEintrag,
+  beginneProbe,
 } from './aktualisierung.js';
 
 /**
@@ -196,8 +197,7 @@ export class Selbstupdate {
     await this.deps.melde(`⬆️ Update ${this.deps.eigeneVersion} → ${version} installiert und geprüft (${dauer} s). Neustart folgt außerhalb des Pass-Fensters, sobald kein Vorhaben und keine Hör-Sitzung läuft.`);
     const grund = await this.warteAufRuhe();
     // aktuell.json frisch stempeln: die Probe-Frist beginnt mit dem Neustart, nicht mit der Installation
-    const b = ladeAktuell(this.ordner);
-    if (b && b.version === version) speichereAktuell({ ...b, zeit: new Date().toISOString() }, this.ordner);
+    beginneProbe(version, this.ordner);
     this.setze('neustart', grund);
     await this.deps.melde(`🔄 Neustart auf ${version}${grund ? ` (${grund})` : ''}. Bestätigung nach zwei Minuten Lebenszeichen.`);
     this.deps.neustart();
