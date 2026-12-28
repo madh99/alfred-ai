@@ -12,6 +12,7 @@ import { erreichbar } from './wartung-dienst.js';
 import { PRUEF_TYPEN, pruefText } from './change-schritte.js';
 import { standZeilen } from './change-endstand.js';
 import { nurFormfehler } from '../ultra-eskalation.js'; // v2028
+import { OwnerVerschiebung } from './owner-verschiebung.js'; // v2056
 
 /** Ausschnitt des VorhabenRepository (@alfred/storage), damit der Skill ohne DB testbar bleibt. */
 export interface VorhabenSpeicher {
@@ -251,6 +252,8 @@ export class InfrastrukturSkill extends Skill {
     },
   };
 
+  /** v2056 — Formfehler beheben statt Schritte auf den Owner schieben */
+  private readonly verschiebung = new OwnerVerschiebung();
   constructor(private readonly deps: InfrastrukturDeps) { super(); }
 
   async execute(input: Record<string, unknown>, context: SkillContext): Promise<SkillResult> {
@@ -522,15 +525,19 @@ export class InfrastrukturSkill extends Skill {
         if (!vorhaben) return { success: false, error: `Vorhaben „${input.vorhaben}“ nicht gefunden` };
       }
       const plaene = Array.isArray(input.changes) ? input.changes : typeof input.changes === 'string' ? (() => { try { const x = JSON.parse(input.changes as string); return Array.isArray(x) ? x : []; } catch { return []; } })() : [];
+      const vs = this.verschiebung.pruefe(owner, plaene);
+      if (vs.mahnung) { this.deps.protokoll?.('v2056 Owner-Verschiebung abgewiesen', { grund: vs.mahnung.slice(0, 120) }); return { success: false, error: `Changes nicht gespeichert — ${vs.mahnung}. Das ganze Paket erneut senden.` }; }
       const r = await ch.planen(owner, plaene, vorhaben ? { id: vorhaben.id, status: vorhaben.status, titel: vorhaben.titel } : undefined);
       if (!r.ok) {
+        this.verschiebung.abgewiesen(owner, plaene);
         this.deps.protokoll?.('I3 Changes abgewiesen', { fehler: r.fehler.length, erste: r.fehler.slice(0, 5) });
         return { success: false, error: `Changes nicht gespeichert (${r.fehler.length} Punkte) — bitte nachbessern und das ganze Paket erneut senden:\n${r.fehler.map(x => `- ${x}`).join('\n')}` };
       }
+      this.verschiebung.angenommen(owner);
       if (vorhaben) await repo.fuegeChangesHinzu?.(owner, vorhaben.id, r.changes.map(c => c.id));
       return {
         success: true, data: r.changes.map(c => ({ id: c.id, titel: c.title, fingerabdruck: c.fingerabdruck })),
-        display: `${r.changes.length} Change${r.changes.length > 1 ? 's' : ''} geplant und geprüft (nichts ausgeführt):\n${r.changes.map(c => `- **${c.title}** (${c.id.slice(0, 8)}) — ${(c.schritte ?? []).length} Schritte${c.pruefung?.hinweise.length ? `; Hinweise: ${c.pruefung.hinweise.join('; ')}` : ''}`).join('\n')}\n\nZur Freigabe: freigabe_anfragen mit den IDs (der Owner bestätigt per Button). Ansicht auch im Web unter ITSM → Changes.`,
+        display: `${r.changes.length} Change${r.changes.length > 1 ? 's' : ''} geplant und geprüft (nichts ausgeführt):\n${r.changes.map(c => `- **${c.title}** (${c.id.slice(0, 8)}) — ${(c.schritte ?? []).length} Schritte${c.pruefung?.hinweise.length ? `; Hinweise: ${c.pruefung.hinweise.join('; ')}` : ''}`).join('\n')}\n\nZur Freigabe: freigabe_anfragen mit den IDs (der Owner bestätigt per Button). Ansicht auch im Web unter ITSM → Changes.${vs.hinweis ? `\n⚠️ ${vs.hinweis}` : ''}`,
       };
     }
     if (action === 'changes_liste') {
@@ -570,9 +577,13 @@ export class InfrastrukturSkill extends Skill {
         plan = m.plan;
         if (typeof input.geplant_ab === 'string' && input.geplant_ab.trim()) (plan as Record<string, unknown>).geplantAb = input.geplant_ab.trim();
       }
+      const vk = `${owner}:${String(input.change ?? '').slice(0, 8)}`;
+      const vs = this.verschiebung.pruefe(vk, plan);
+      if (vs.mahnung) { this.deps.protokoll?.('v2056 Owner-Verschiebung abgewiesen', { change: input.change, grund: vs.mahnung.slice(0, 120) }); return { success: false, error: `Änderung nicht gespeichert — ${vs.mahnung}.` }; }
       const r = await ch.aendern(owner, String(input.change ?? ''), plan, input.antworten);
+      if (r.ok) this.verschiebung.angenommen(vk); else this.verschiebung.abgewiesen(vk, plan);
       if (!r.ok) return { success: false, error: `Änderung nicht gespeichert:\n${r.fehler.map(x => `- ${x}`).join('\n')}` };
-      return { success: true, data: { id: r.change.id, status: r.change.status }, display: `Change **${r.change.title}** geändert (Plan ${r.change.fingerabdruck?.slice(0, 12)}).${r.freigabeVerfallen ? ' Die bisherige Freigabe ist verfallen — neue Freigabe nötig.' : ''}${r.hinweis ? `\n⚠️ ${r.hinweis}` : ''}` };
+      return { success: true, data: { id: r.change.id, status: r.change.status }, display: `Change **${r.change.title}** geändert (Plan ${r.change.fingerabdruck?.slice(0, 12)}).${r.freigabeVerfallen ? ' Die bisherige Freigabe ist verfallen — neue Freigabe nötig.' : ''}${r.hinweis ? `\n⚠️ ${r.hinweis}` : ''}${vs.hinweis ? `\n⚠️ ${vs.hinweis}` : ''}` };
     }
     if (action === 'freigabe_anfragen') {
       const ids = (Array.isArray(input.ids) ? input.ids : Array.isArray(input.changes) ? input.changes : typeof input.change === 'string' ? [input.change] : []).map(x => typeof x === 'string' ? x : String((x as { id?: string })?.id ?? '')).filter(Boolean);

@@ -60,7 +60,7 @@ const hash = (nonce: string) => createHash('sha256').update(nonce).digest('hex')
 export interface ChangeDeps {
   itsm: ChangeSpeicher;
   skill: PruefKontext['skill'];
-  assets: () => Promise<Array<{ id: string; name: string; hostname?: string; status?: string; assetType?: string; sourceId?: string; sourceSkill?: string; environment?: string; attributes?: Record<string, unknown> }>>;
+  assets: () => Promise<Array<{ id: string; name: string; hostname?: string; status?: string; assetType?: string; sourceId?: string; sourceSkill?: string; ipAddress?: string; environment?: string; attributes?: Record<string, unknown> }>>;
   auswirkung: (assetIds: string[], ohneChangeId?: string) => Promise<Auswirkung>;
   bestaetigung?: (frage: { description: string; params: Record<string, unknown> }) => Promise<boolean>;
   jetzt?: () => number;
@@ -188,6 +188,18 @@ export function vmJeZugang(assets: Array<{ name: string; assetType?: string; sta
   return new Map([...nummern].filter(([, v]) => v.size === 1).map(([n, v]) => [n, [...v][0]!]));
 }
 
+/**
+ * v2056 — Realfall 28.12. (unbound 34783317): „pve“ steht zweimal in der CMDB, als Proxmox-Knoten (node:pve) und als Fernzugang (host:pve).
+ * Das ist dieselbe Maschine, wenn Name UND IP-Adresse übereinstimmen; dann gilt der Knoten, an dem die VM-Beziehungen hängen.
+ * Fehlt eine Adresse oder weicht sie ab, bleibt es mehrdeutig.
+ */
+export function gleicherHost<T extends { assetType?: string; sourceSkill?: string; sourceId?: string; ipAddress?: string }>(treffer: T[]): T[] {
+  if (treffer.length !== 2) return treffer;
+  const knoten = treffer.find(a => a.assetType === 'server' && a.sourceSkill === 'proxmox' && a.sourceId?.startsWith('node:'));
+  const zugang = treffer.find(a => a.assetType === 'server' && a.sourceSkill === 'fernzugriff' && a.sourceId?.startsWith('host:'));
+  return knoten && zugang && knoten.ipAddress && knoten.ipAddress === zugang.ipAddress ? [knoten] : treffer;
+}
+
 export class ChangePlanung {
   constructor(private readonly d: ChangeDeps) {}
 
@@ -213,6 +225,7 @@ export class ChangePlanung {
         if (quelle.length === 1) return eins(quelle[0]!);
         let treffer = assets.filter(a => a.name.toLowerCase() === n || a.hostname?.toLowerCase() === n);
         if (treffer.length > 1) { const aktiv = treffer.filter(a => a.status === 'active'); if (aktiv.length) treffer = aktiv; }
+        treffer = gleicherHost(treffer);
         if (treffer.length > 1) return { mehrdeutig: treffer.map(a => `${a.id} (${a.assetType ?? '?'}, ${a.sourceSkill ?? '?'}${a.sourceId ? ` ${a.sourceId}` : ''})`) };
         return treffer[0] ? eins(treffer[0]) : undefined;
       },

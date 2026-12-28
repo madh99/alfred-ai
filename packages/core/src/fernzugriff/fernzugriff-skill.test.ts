@@ -245,6 +245,20 @@ describe('v1549 S1–S3 Lese-Käfig, Geheimnisse, Seiten', () => {
     expect(t.zeilen.get('z1')!.kaefig).toBe('fehlt');
   });
 
+  it('v2056 — gescheiterter Selbsttest wird nach einem Tag einmal wiederholt, vorher nicht', async () => {
+    let probe = 'PROBE_SCHREIBEN /etc\nPROBE_LESEN_OK\nPROBE_ENDE\n';
+    const t = aufbau(b => kaefigSsh(probe, () => 'inhalt')(b));
+    await aktiv(t);
+    const lies = () => t.skill.execute({ action: 'lesen', name: 'pve', befehl: 'cat /etc/nginx/nginx.conf' }, ctx);
+    expect((await lies()).success).toBe(false);
+    probe = 'PROBE_LESEN_OK\nPROBE_ENDE\n';
+    t.zeilen.get('z1')!.geaendert = new Date(Date.now() - 3_600_000).toISOString();
+    expect((await lies()).success).toBe(false);
+    t.zeilen.get('z1')!.geaendert = new Date(Date.now() - 25 * 3_600_000).toISOString();
+    expect((await lies()).success).toBe(true);
+    expect(t.zeilen.get('z1')!.kaefig).toBe('aktiv');
+  });
+
   it('Schreibversuch im Käfig scheitert mit Hinweis auf ausfuehren', async () => {
     const t = aufbau(kaefigSsh('PROBE_LESEN_OK\nPROBE_ENDE\n', () => 'x'));
     await aktiv(t);

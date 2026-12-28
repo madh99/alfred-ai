@@ -132,6 +132,9 @@ export function lesebuendelFehler(befehle: unknown): string | undefined {
   return undefined;
 }
 
+/** v2056 — so lange gilt ein gescheiterter Selbsttest des Lese-Käfigs */
+const KAEFIG_NEUTEST_MS = 24 * 3_600_000;
+
 export class FernzugriffSkill extends Skill {
   readonly metadata: SkillMetadata = {
     name: 'fernzugriff',
@@ -1152,7 +1155,8 @@ export class FernzugriffSkill extends Skill {
     if (z.system === 'windows') return { ok: true, grund: 'Windows-Lese-Käfig (eingeschränkter Runspace, NoLanguage)' };
     if (z.kaefig === 'aktiv' && this.kaefigGeprueft.has(z.id)) return { ok: true, grund: 'aktiv' };
     if (z.kaefig === 'aus') return { ok: false, grund: 'vom Owner abgeschaltet' };
-    if (z.kaefig === 'fehlt') return { ok: false, grund: 'Selbsttest gescheitert' };
+    // v2056 — Realfall pve: am 15.12. gescheitert, danach nie wieder geprüft, am 28.12. im ersten Versuch aktiv. Höchstens ein neuer Test je Tag.
+    if (z.kaefig === 'fehlt' && !(Date.now() - Date.parse(z.geaendert) > KAEFIG_NEUTEST_MS)) return { ok: false, grund: 'Selbsttest gescheitert' };
     if (!this.deps.repo.setzeKaefig) return { ok: false, grund: 'nicht eingerichtet' };
     // v1632 — stärkste Stufe zuerst; die erste, deren Selbsttest besteht, gilt (Realfall 24.10.: SELinux, Fedora ohne --pipe)
     let w = { ok: false, grund: 'kein Selbsttest' }; let r = { code: -1, stdout: '', stderr: '' } as SshErgebnis; const versucht: string[] = [];

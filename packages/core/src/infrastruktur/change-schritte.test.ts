@@ -338,6 +338,16 @@ describe('I3 Asset-Auflösung (Realfall 22.10.: test-ubuntu als Deploy-Anwendung
   });
 });
 
+describe('v2056 Proxmox-Knoten und Fernzugang derselben Maschine (Realfall 28.12.: pve)', () => {
+  const knoten = { id: 'b4e48d79-2872-45aa-9a45-6843a2a85c0f', name: 'pve', status: 'active', assetType: 'server', sourceSkill: 'proxmox', sourceId: 'node:pve', ipAddress: '192.168.1.30' };
+  const zugang = { id: '8a816da1-239f-46ac-89f0-341b287a4f07', name: 'pve', status: 'active', assetType: 'server', sourceSkill: 'fernzugriff', sourceId: 'host:pve', ipAddress: '192.168.1.30' };
+  const loese = (liste: unknown[]) => new ChangePlanung({ itsm: speicher(), skill: n => SKILLS[n] as never, assets: async () => liste as never, auswirkung: keineAuswirkung }).loeseAssets('o', ['pve']);
+  it('gleicher Name und gleiche IP → Knoten', async () => { expect((await loese([zugang, knoten])).ids).toEqual([knoten.id]); });
+  it('andere oder fehlende IP, dritter Treffer → weiter mehrdeutig', async () => {
+    for (const l of [[{ ...zugang, ipAddress: '192.168.1.99' }, knoten], [{ ...zugang, ipAddress: undefined }, { ...knoten, ipAddress: undefined }], [zugang, knoten, { ...knoten, id: 'cccccccc-0000-0000-0000-000000000000', assetType: 'vm', sourceId: 'pve:1' }]]) expect((await loese(l)).fehler.join()).toContain('mehrdeutig');
+  });
+});
+
 describe('I3 Negative Prüfung (Realfall 22.10.: „abbrechen, wenn i3probe schon existiert“)', () => {
   it('nichtEnthalten bei skill/befehl/http, sonst Fehler; im Plan lesbar', () => {
     const c = snapshotChange();

@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Change-Planung ohne unnötige Handarbeit, Lese-Käfig prüft sich neu (v2056)
+- **Formfehler landen nicht mehr beim Owner**: Wird ein Plan wegen Formfehlern abgewiesen und kommt mit weniger Aktionen und mehr Owner-Schritten zurück, weist Alfred ihn einmal ab und verlangt die Korrektur. Bleibt es dabei, wird der Plan angenommen und der Owner sieht einen deutlichen Hinweis. Realfall 28.12.: Sechs von elf Schritten des unbound-Plans waren so zu Handarbeit geworden.
+- **Proxmox-Hosts eindeutig**: Steht eine Maschine als Proxmox-Knoten und als Fernzugang in der CMDB, gilt der Name als eindeutig, wenn die IP-Adresse übereinstimmt. Weicht sie ab oder fehlt sie, bleibt es bei der Rückfrage nach der ID.
+- **Lese-Käfig**: Ein gescheiterter Selbsttest wird nach 24 Stunden beim nächsten Lesezugriff wiederholt. Bisher blieb der Zugang dauerhaft eingeschränkt. Realfall pve: seit dem 15.12. gesperrt, der erneute Test bestand sofort.
+
 ### Fixed — Geräte übernehmen ein Update auch nach langer Wartezeit (v2055)
 
 - **Probezeit zählt ab dem Start:** Eine neue Version auf einem Gerät muss sich innerhalb von zehn Minuten beim Server melden. Diese Frist lief ab der Installation, der Neustart wartet aber, bis laufende Aufträge fertig sind. Realfall 28.12. am MacBook: v2054 war um 11:44 installiert, der Auftrag lief bis 16:19. Die Version galt damit als durchgefallen, das Gerät startete wieder mit v2053, und das wiederholte sich in jeder Pause. Jetzt beginnt die Frist unmittelbar vor dem Neustart.
