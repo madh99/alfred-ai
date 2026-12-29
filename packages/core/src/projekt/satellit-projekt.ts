@@ -454,6 +454,9 @@ export class SatellitProjekte {
     return [...this.staende.values()].find(x => x.id !== ausser && (x.status === 'laeuft' || x.status === 'wartet_owner') && pfadSchluessel(x.geraetId, x.projekt) === k);
   }
 
+  /** v2057 — läuft auf dem Gerät gerade irgendein Projekt? */
+  laeuftAufGeraet(geraetId: string): boolean { return [...this.staende.values()].some(x => x.geraetId === geraetId && x.status === 'laeuft'); }
+
   /** v2053 — Projekt liegt jetzt woanders: beendete Läufe zeigen auf den neuen Ordner (Autopilot und Upload-Freigabe hängen am Verzeichnis). */
   umziehen(akteId: string, pfad: string): number {
     const l = this.laeufeDerAkte(akteId).filter(s => s.status !== 'laeuft' && s.status !== 'wartet_owner');

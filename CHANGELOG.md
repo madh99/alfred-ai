@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Geräte aktualisieren sich zwischen zwei Folgeaufträgen (v2057)
+- **Kurze Pause fürs Update**: Hat ein Gerät eine ältere Version als der Server, wartet der nächste Folgeauftrag bis zu 15 Minuten, damit es sich aktualisieren kann. Bisher startete er sofort, und das Gerät kam nie zur Ruhe. Realfall 28./29.12.: Das MacBook blieb bei durchgehend gefüllter Warteschlange auf v2053.
+- **Neuer Anstoß**: Nach sechs Stunden Warten gibt ein Gerät das Update auf, bis es sich neu verbindet. Der Server stößt es zu Beginn der Pause wieder an, das wirkt auch bei älteren Geräteversionen.
+- **Kein Stillstand**: Gelingt das Update nicht, startet der Auftrag trotzdem, und weitere Aufträge warten nicht noch einmal. Läuft auf dem Gerät ein anderes Projekt, entfällt die Pause.
+
 ### Fixed — Change-Planung ohne unnötige Handarbeit, Lese-Käfig prüft sich neu (v2056)
 - **Formfehler landen nicht mehr beim Owner**: Wird ein Plan wegen Formfehlern abgewiesen und kommt mit weniger Aktionen und mehr Owner-Schritten zurück, weist Alfred ihn einmal ab und verlangt die Korrektur. Bleibt es dabei, wird der Plan angenommen und der Owner sieht einen deutlichen Hinweis. Realfall 28.12.: Sechs von elf Schritten des unbound-Plans waren so zu Handarbeit geworden.
 - **Proxmox-Hosts eindeutig**: Steht eine Maschine als Proxmox-Knoten und als Fernzugang in der CMDB, gilt der Name als eindeutig, wenn die IP-Adresse übereinstimmt. Weicht sie ab oder fehlt sie, bleibt es bei der Rückfrage nach der ID.

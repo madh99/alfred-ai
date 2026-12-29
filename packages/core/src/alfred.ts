@@ -15,6 +15,7 @@ import { createLogger } from '@alfred/logger';
 import { Database, ConversationRepository, UserRepository, AuditRepository, MemoryRepository, ReminderRepository, NoteRepository, EmbeddingRepository, LinkTokenRepository, BackgroundTaskRepository, ScheduledActionRepository, DocumentRepository, TodoRepository, WatchRepository, SummaryRepository, UsageRepository, CalendarNotificationRepository, ConfirmationRepository, ActivityRepository, SkillHealthRepository, WorkflowRepository, FeedbackRepository, SkillStateRepository, KnowledgeGraphRepository, BmwTelematicRepository, ServiceUsageRepository, CmdbRepository, ItsmRepository, AgentConventionsRepository, type AsyncDbAdapter } from '@alfred/storage';
 import { aktuellerKostenZweck, mitKostenZweck } from './kosten-zweck.js'; // v1506 D5, v1511
 import { FolgeAuftraege } from './projekt/folgeauftraege.js'; // v1512 P1
+import { UpdatePause, UPDATE_PAUSE_TAKT_MS } from './projekt/update-pause.js'; // v2057
 import { autopilotKarte, istRueckfrage, ohneErfundeneVorbehalte, ownerWillVorbehalt, testflightZiel, zielBereinigen } from './projekt/autopilot.js'; // v2034, v2047
 import { kriterienAus, kriterienPrompt, vorgabenAus } from './projekt/abnahme.js'; // v2048
 import { anhangFehlerText, anhangTextOhneZeilen, ohneDubletten } from './projekt/anhaenge.js'; // v2047
@@ -19983,6 +19984,14 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
     // v1512 P1 — Folgeaufträge nachrücken: je Verzeichnis ohne aktiven Lauf den ersten planen. Nach regulärem Ende Startkarte
     // (oder direkt mit Schalter „ohne Rückfrage“), nach Abbruch/Anhalten immer mit Nachfrage. Gerät weg → bleibt vorne in der Reihe.
     let rueckt = false;
+    // v2057 — veraltetes Gerät zwischen zwei Aufträgen erst aktualisieren lassen (begrenzt, je Gerät einmal)
+    const updatePause = new UpdatePause((this.config as { version?: string }).version ?? 'jarvis');
+    let pauseTimer: ReturnType<typeof setTimeout> | undefined;
+    const nachPauseWeiter = () => {
+      if (pauseTimer) return;
+      pauseTimer = setTimeout(() => { pauseTimer = undefined; void folgeNachruecken().catch((err: Error) => this.logger.warn({ err: err.message }, 'v2057 Nachrücken nach der Update-Pause gescheitert')); }, UPDATE_PAUSE_TAKT_MS);
+      pauseTimer.unref?.();
+    };
     folgeNachruecken = async () => {
       if (rueckt) return;
       rueckt = true;
@@ -19993,11 +20002,18 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
           const e = folge.reihe(v.geraetId, v.projekt)[0];
           if (!e) continue;
           const g = gw.geraetNachName(e.geraetId);
-          if (!g) continue;
+          if (!g) { if (updatePause.wartet(e.geraetId)) nachPauseWeiter(); continue; } // v2057 — startet gerade neu
           const vorher = projekte.letzterImVerzeichnis(e.geraetId, e.projekt);
           const regulaer = !vorher || vorher.status === 'fertig';
           const akteId = e.akteId ?? vorher?.akteId;
           const auto = regulaer && akteId ? await this.folgeAutoAn(akteId) : false;
+          if (auto) {
+            const version = gw.satellitVersion(g.id);
+            const pause = updatePause.pruefe({ id: g.id, version, beschaeftigt: projekte.laeuftAufGeraet(g.id) });
+            if (pause === 'anstossen') { gw.updateAnstossen(g.id); this.logger.info({ geraet: g.name, version, folge: e.id }, 'v2057 Folgeauftrag wartet auf das Update des Geräts'); }
+            if (pause === 'aufgegeben') this.logger.warn({ geraet: g.name, version, folge: e.id }, 'v2057 Gerät hat sich in der Pause nicht aktualisiert — Folgeauftrag startet trotzdem');
+            if (pause === 'anstossen' || pause === 'warten') { nachPauseWeiter(); continue; }
+          }
           const hinweis = regulaer ? `🧭 Folgeauftrag (eingereiht ${new Date(e.eingereiht).toLocaleString('de-AT', { timeZone: 'Europe/Vienna', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}) — der vorige Lauf ist fertig.`
             : `⚠ Folgeauftrag: Der vorige Lauf (${vorher!.id}) endete „${vorher!.status === 'angehalten' ? 'angehalten' : 'abgebrochen'}${vorher!.grund ? `: ${vorher!.grund}` : ''}“. Folgeauftrag trotzdem starten?`;
           const o = owner();

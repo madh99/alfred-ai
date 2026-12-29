@@ -315,10 +315,25 @@ export class GeraeteGateway {
     this.ohneVerbindung.delete(eintrag.id); // v1520
     await this.deps.repo.setzeZuletztGesehen(eintrag.id, gepr.manifest).catch(() => undefined);
     this.registriereSkill(verbindung);
-    this.sende(ws, { typ: 'willkommen', geraetId: eintrag.id, name: eintrag.name, serverVersion: this.deps.serverVersion, skillName, releaseKey: this.deps.releaseKey?.(), befehlsKey: this.deps.befehlsSchluessel?.oeffentlichPem, streng: this.deps.streng?.() === true }); // v1258, v1531
+    this.sendeWillkommen(verbindung);
     try { this.deps.beiVerbindung?.(eintrag.id); } catch { /* Folgearbeit darf die Verbindung nicht stören */ } // v1415
     this.deps.logger.info({ geraetId: eintrag.id, name: eintrag.name, plattform: gepr.manifest.plattform, aktionen: gepr.manifest.aktionen.map(a => a.name), skillName, remote }, 'v1224 Gerät verbunden');
     return verbindung;
+  }
+
+  private sendeWillkommen(v: Verbindung): void {
+    this.sende(v.ws, { typ: 'willkommen', geraetId: v.eintrag.id, name: v.eintrag.name, serverVersion: this.deps.serverVersion, skillName: v.skillName, releaseKey: this.deps.releaseKey?.(), befehlsKey: this.deps.befehlsSchluessel?.oeffentlichPem, streng: this.deps.streng?.() === true }); // v1258, v1531
+  }
+
+  /** v2057 — gemeldete Version des verbundenen Geräts. */
+  satellitVersion(geraetId: string): string | undefined { return this.verbindungen.get(geraetId)?.eintrag.manifest.satellitVersion || undefined; }
+
+  /** v2057 — Willkommen erneut senden: der Satellit prüft daraufhin sein Update, auch wenn er das Warten schon aufgegeben hatte (wirkt auch bei älteren Satelliten). */
+  updateAnstossen(geraetId: string): boolean {
+    const v = this.verbindungen.get(geraetId);
+    if (!v) return false;
+    this.sendeWillkommen(v);
+    return true;
   }
 
   private registriereSkill(v: Verbindung): void {
