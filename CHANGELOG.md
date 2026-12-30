@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Textvorschläge für die Homepage (v2063)
+- **Alfred schlägt Projektbeschreibungen vor**: Auf Wunsch liest Alfred die Projekte der Homepage, vergleicht sie mit README und letzten Änderungen im eigenen GitLab und reicht einen Textvorschlag in der Redaktion ein. Übernehmen und veröffentlichen kann nur ein angemeldetes Konto.
+- **Abschaltbar und änderbar**: Die Anbindung ist ab Werk aus. Ein- und Ausschalten, eine neue Adresse nach einem Umzug und die Zuordnung zu den GitLab-Projekten gehen im Chat; beim Ausschalten bleiben die Einstellungen erhalten.
+- **Zugangsschlüssel geschützt**: Er liegt nur im Tresor und wird ausschließlich verschlüsselt an Adressen im Heimnetz gesendet. Das wird vor jedem Senden neu geprüft.
+
 ### Fixed — Plan-Prüfung erkennt Kontrollen in temporären Ordnern (v2062)
 - **Kontrollen in `/tmp` und `/var/tmp` fallen schon beim Planen auf**: Prüfbefehle laufen auf dem Zielserver abgeschottet und sehen dort eigene, leere temporäre Ordner. Eine Merkdatei wird so nie gefunden, und eine Kontrolle wie „ist weggeräumt“ mit angehängter Erfolgsmeldung ist immer erfüllt. Alfred lehnt solche Pläne jetzt ab und nennt passende Alternativen. Realfall 30.12.: Der Change für die Alpbyte-Redaktion hielt an, obwohl der Schritt erfolgreich war.
 - **Weiter erlaubt**: reine Abfragen, ob es eine Datei gibt, denn sie laufen außerhalb der Abschottung.

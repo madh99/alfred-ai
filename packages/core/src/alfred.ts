@@ -7757,6 +7757,31 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
         }));
         this.logger.info('v1658 GitLab-Skill registriert');
       }
+      // v2063 — Homepage-Redaktion: Projekte lesen und Textvorschläge einreichen; ab Werk aus, Einstellungen per Chat (Owner 30.12.)
+      if (!skillRegistry.has('homepage_redaktion')) {
+        const { HomepageRedaktion, heimnetzAbruf, loeseAuf } = await import('./homepage/redaktion.js');
+        const { HomepageRedaktionSkill } = await import('./homepage/homepage-redaktion-skill.js');
+        const tresorOwner = () => this.ownerMasterUserId ?? this.tryOwner();
+        const gitlabApi = gl?.token && gl.baseUrl ? `${gl.baseUrl.replace(/\/+$/, '')}/api/v4` : undefined;
+        const redaktion = new HomepageRedaktion({
+          datei: path.resolve(process.cwd(), 'data', 'homepage-redaktion.json'),
+          token: async (name) => { const o = tresorOwner(); if (!o || !this.tresor) throw new Error('Tresor nicht verfügbar'); return this.tresor.lies(o, name, 'Homepage-Redaktion'); },
+          tokenVorhanden: async (name) => { const o = tresorOwner(); return !!o && !!this.tresor && (await this.tresor.namen(o)).has(name); },
+          aufloesen: loeseAuf,
+          abruf: (url, init) => heimnetzAbruf(url, init),
+          ...(gitlabApi && gl ? { gitlab: async (pfad: string) => {
+            const r = await fetch(`${gitlabApi}${pfad}`, { headers: { 'PRIVATE-TOKEN': gl.token }, signal: AbortSignal.timeout(20_000) });
+            if (!r.ok) throw new Error(`GitLab ${r.status} für ${pfad.split('?')[0]}`);
+            return r.json() as Promise<unknown>;
+          } } : {}),
+          protokoll: (msg, daten) => this.logger.info(daten, msg),
+        });
+        skillRegistry.register(new HomepageRedaktionSkill(redaktion, (ctx) => {
+          const owner = new Set([this.ownerMasterUserId, this.tryOwner(), this.config.security?.ownerUserId].filter((x): x is string => !!x));
+          return [ctx.masterUserId, ctx.userId, ...(ctx.linkedPlatformUserIds ?? [])].some(id => !!id && owner.has(id));
+        }));
+        this.logger.info('v2063 Homepage-Redaktion-Skill registriert');
+      }
       // I5 — Vorlagen-Fabrik: der Proxmox-Skill bekommt Host-Schlüssel, Snippets am Knoten (über dessen Fernzugang), Fernzugang und CMDB
       {
         const { hostSchluesselErzeugen } = await import('./fernzugriff/ssh.js');

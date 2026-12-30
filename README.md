@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2062-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2063-blue" alt="Version">
   <img src="https://img.shields.io/badge/node-%3E%3D20-green" alt="Node">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/typescript-5.7+-blue" alt="TypeScript">
@@ -575,6 +575,17 @@ Parallel morning briefing that gathers data from all available skills in a singl
 You: "Morgenbriefing"
 You: "Erstelle ein tägliches Briefing um 7 Uhr"
 You: "Briefing nur mit Kalender, Wetter und Todos"
+```
+
+#### Homepage Editorial Drafts (optional)
+Connects to a self-hosted homepage editor that offers a proposal API. Alfred reads the published projects, compares them with README and recent commits in your GitLab, and submits text proposals. A person reviews and publishes them in the editor; Alfred cannot publish.
+
+- **Off by default**; switch it on or off, change the address after a move, and map projects to repositories in chat
+- **Access key only from the vault**, sent only over HTTPS to addresses in your own network
+
+```
+You: "Update the description of FamHub on the homepage"
+You: "Switch off the homepage connection"
 ```
 
 ### Autonomous Automation
