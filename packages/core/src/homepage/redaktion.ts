@@ -15,7 +15,7 @@ export interface RedaktionEinstellungen {
   adresse: string;
   /** Tresor-Eintrag mit dem Zugangsschlüssel */
   tokenName: string;
-  /** Projektkennung der Homepage → GitLab-Pfad */
+  /** Projektkennung der Homepage → GitLab-Pfad, mit @zweig, wenn nicht der Hauptzweig gelesen werden soll (v2064) */
   projekte: Record<string, string>;
 }
 export const STANDARD: RedaktionEinstellungen = { aktiv: false, adresse: '', tokenName: 'homepage-redaktion', projekte: {} };
@@ -23,9 +23,18 @@ export const STANDARD: RedaktionEinstellungen = { aktiv: false, adresse: '', tok
 export const TEXTFELDER = ['titel', 'kategorie', 'kurztext', 'beschreibung', 'einstieg'] as const;
 const STATUSARTEN = ['aktiv', 'test', 'rueckblick'];
 const KENNUNG = /^[a-z0-9][a-z0-9-]{0,60}$/;
+const ZWEIG = /^[A-Za-z0-9][\w./-]{0,99}$/;
 const REPO = /^[A-Za-z0-9_][\w.-]*(\/[A-Za-z0-9_][\w.-]*)+$/;
 /** Nur eigene Einträge: Sonst ließe sich jedes andere Geheimnis aus dem Tresor an die eingestellte Adresse senden */
 const TOKENNAME = /^homepage-redaktion(-[a-z0-9-]{1,40})?$/;
+
+/** „gruppe/projekt“ oder „gruppe/projekt@zweig“ */
+export function teileRepo(wert: string): { repo: string; zweig?: string } | undefined {
+  const i = wert.indexOf('@');
+  const repo = i < 0 ? wert : wert.slice(0, i), zweig = i < 0 ? undefined : wert.slice(i + 1);
+  if (!REPO.test(repo) || (zweig !== undefined && (!ZWEIG.test(zweig) || zweig.includes('..')))) return undefined;
+  return { repo, ...(zweig ? { zweig } : {}) };
+}
 
 /** Nur das Heimnetz: Der Zugangsschlüssel darf nie an einen fremden Server gehen, auch nicht über eine falsch eingestellte Adresse. */
 export function istHeimnetz(ip: string): boolean {
@@ -81,7 +90,7 @@ export function aendere(alt: RedaktionEinstellungen, e: Record<string, unknown>)
     for (const [k, v] of Object.entries(e.projekte)) {
       if (!KENNUNG.test(k)) return { fehler: `projekte: „${k.slice(0, 40)}“ ist keine Projektkennung` };
       if (v === '' || v === null) { delete neu.projekte[k]; continue; }
-      if (typeof v !== 'string' || !REPO.test(v)) return { fehler: `projekte: „${k}“ braucht einen Pfad wie gruppe/projekt` };
+      if (typeof v !== 'string' || !teileRepo(v)) return { fehler: `projekte: „${k}“ braucht einen Pfad wie gruppe/projekt oder gruppe/projekt@zweig` };
       neu.projekte[k] = v;
     }
   }
@@ -173,29 +182,31 @@ export class HomepageRedaktion {
     return { fassung: Number(r.fassung), projekte: r.projekte as Array<Record<string, unknown>> };
   }
 
-  private async repoFuer(projekt: string, repo?: string): Promise<string> {
+  private async repoFuer(projekt: string, repo?: string): Promise<{ repo: string; zweig?: string }> {
     if (!KENNUNG.test(projekt)) throw new Error('projekt: Kennung aus „projekte“, z. B. famhub');
     const pfad = repo ?? (await this.einstellungen()).projekte[projekt];
     if (!pfad) throw new Error(`Für „${projekt}“ ist kein GitLab-Projekt zugeordnet — repo angeben oder mit einstellen (projekt, repo) hinterlegen`);
-    if (!REPO.test(pfad)) throw new Error('repo: Pfad wie gruppe/projekt, keine Adresse');
-    return pfad;
+    const r = teileRepo(pfad);
+    if (!r) throw new Error('repo: Pfad wie gruppe/projekt oder gruppe/projekt@zweig, keine Adresse');
+    return r;
   }
 
   /** Stand aus GitLab: der Commit kommt immer von hier, nie vom Modell */
-  private async stand(repo: string): Promise<{ id: string; branch: string; commit: string }> {
+  private async stand({ repo, zweig }: { repo: string; zweig?: string }): Promise<{ id: string; branch: string; commit: string }> {
     if (!this.d.gitlab) throw new Error('GitLab ist nicht eingerichtet');
     const id = encodeURIComponent(repo);
     const p = await this.d.gitlab(`/projects/${id}`) as { default_branch?: string };
-    if (!p.default_branch) throw new Error(`${repo} hat noch keinen Stand`);
-    const c = await this.d.gitlab(`/projects/${id}/repository/commits/${encodeURIComponent(p.default_branch)}`) as { id?: string };
+    const branch = zweig ?? p.default_branch;
+    if (!branch) throw new Error(`${repo} hat noch keinen Stand`);
+    const c = await this.d.gitlab(`/projects/${id}/repository/commits/${encodeURIComponent(branch)}`) as { id?: string };
     if (!/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(String(c.id))) throw new Error(`Commit von ${repo} nicht lesbar`);
-    return { id, branch: p.default_branch, commit: c.id! };
+    return { id, branch, commit: c.id! };
   }
 
   /** README und letzte Änderungen als Grundlage für einen Text */
   async quelle(projekt: string, repo?: string): Promise<{ repo: string; branch: string; commit: string; readme?: string; aenderungen: string[] }> {
-    const pfad = await this.repoFuer(projekt, repo);
-    const s = await this.stand(pfad);
+    const ziel = await this.repoFuer(projekt, repo);
+    const s = await this.stand(ziel), pfad = ziel.repo;
     const baum = await this.d.gitlab!(`/projects/${s.id}/repository/tree?ref=${s.commit}&per_page=100`) as Array<{ name: string; type: string }>;
     const name = baum.find(x => x.type === 'blob' && /^readme(\.(md|txt|rst))?$/i.test(x.name))?.name;
     let readme: string | undefined;
@@ -209,8 +220,8 @@ export class HomepageRedaktion {
 
   async vorschlagen(projekt: string, felder: unknown, repo?: string): Promise<{ einreichung: number; unterschiede: unknown; repo: string; commit: string }> {
     const f = pruefeFelder(felder); if ('fehler' in f) throw new Error(f.fehler);
-    const pfad = await this.repoFuer(projekt, repo);
-    const s = await this.stand(pfad);
+    const ziel = await this.repoFuer(projekt, repo);
+    const s = await this.stand(ziel), pfad = ziel.repo;
     const r = await this.rufe('POST', '/alfred/entwuerfe', { projekt, quelle: { repo: pfad, commit: s.commit }, felder: f.felder }) as { einreichung?: unknown; unterschiede?: unknown };
     this.d.protokoll?.('v2063 Homepage-Vorschlag eingereicht', { projekt, repo: pfad, commit: s.commit.slice(0, 12), felder: Object.keys(f.felder), einreichung: r.einreichung });
     return { einreichung: Number(r.einreichung), unterschiede: r.unterschiede, repo: pfad, commit: s.commit };

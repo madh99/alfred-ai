@@ -150,6 +150,27 @@ function totText(l: ReturnType<typeof totGesperrte>): string {
     ...l.map(x => `• „Change ${x.c.id.slice(0, 8)} ohne die Abhängigkeit von ${x.vorgaenger.id.slice(0, 8)} neu planen“ (z. B. ein Abbau; braucht eine neue Freigabe) oder „Change ${x.c.id.slice(0, 8)} abbrechen“`)].join('\n');
 }
 
+/**
+ * v2064 — Realfall 30.12. (34783317): Termin 22:00, der Vorgänger lief erst um 00:35 — der Change wartete ohne jede Meldung.
+ * Offene Vorgänger, wegen denen ein Change seinen Termin nicht halten kann; gerade laufende zählen nicht (gleich fertig).
+ */
+export function terminSperre(c: CmdbChangeRequest, alle: CmdbChangeRequest[], jetzt: number): CmdbChangeRequest[] {
+  const termin = c.scheduledAt ? Date.parse(c.scheduledAt) : NaN;
+  if (c.status !== 'approved' || Number.isNaN(termin)) return [];
+  return (c.abhaengigVon ?? []).flatMap(id => alle.find(x => x.id === id) ?? []).filter(v => {
+    if (v.status === 'completed' || NIE_FERTIG[v.status]) return false; // nie fertig: meldet totGesperrte
+    if (v.status === 'in_progress' && ['laeuft', 'rueckweg'].includes(String((v.lauf as ChangeLauf | undefined)?.phase))) return false;
+    return termin <= jetzt || (!!v.scheduledAt && Date.parse(v.scheduledAt) > termin);
+  });
+}
+
+function terminText(c: CmdbChangeRequest, vor: CmdbChangeRequest[]): string {
+  const zeit = (t: string) => `${new Date(t).toLocaleString('de-AT', { timeZone: 'Europe/Vienna', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} Uhr`;
+  return [`🕒 ${c.title} (${c.id.slice(0, 8)}) startet nicht zum Termin ${zeit(c.scheduledAt!)}, sondern erst nach:`,
+    ...vor.map(v => `• ${v.title} (${v.id.slice(0, 8)}) — ${(v.lauf as ChangeLauf | undefined)?.phase === 'wartet_owner' ? 'wartet auf dich' : v.status === 'in_progress' || v.status === 'approved' ? 'noch nicht abgeschlossen' : 'noch nicht freigegeben'}${v.scheduledAt ? `, geplant ${zeit(v.scheduledAt)}` : ''}`),
+    'Danach startet er von selbst.'].join('\n');
+}
+
 function wartenText(c: CmdbChangeRequest, s: VorgaengerSperre): string {
   const k = c.id.slice(0, 8); const v = s.id.slice(0, 8);
   const kopf = `⏸️ Change ${k} („${c.title}“)`;
@@ -332,6 +353,13 @@ export class ChangeMotor {
         continue;
       }
       if (c.status !== 'approved') continue;
+      const spaeter = terminSperre(c, alle, this.jetzt());
+      const kt = `${c.id}:${c.fingerabdruck ?? ''}:termin:${c.scheduledAt}`;
+      if (spaeter.length && !this.wartenGemeldet.has(kt)) {
+        this.wartenGemeldet.add(kt);
+        this.log('v2064 Change wartet über seinen Termin hinaus (Vorgänger offen)', { id: c.id, termin: c.scheduledAt, vorgaenger: spaeter.map(v => v.id) });
+        await this.d.melde?.(terminText(c, spaeter), false);
+      }
       if (c.scheduledAt && Date.parse(c.scheduledAt) > this.jetzt()) continue;
       const abh = (c.abhaengigVon ?? []).map(id => alle.find(x => x.id === id));
       if (abh.some(x => !x || x.status !== 'completed')) continue;

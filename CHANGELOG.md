@@ -5,6 +5,10 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Homepage-Texte aus dem aktuellen Zweig, Warten auf Vorgänger wird gemeldet (v2064)
+- **Zweig je Projekt**: Für Homepage-Vorschläge lässt sich ein anderer als der Hauptzweig hinterlegen, zum Beispiel `gruppe/projekt@entwicklung`. Realfall 30.12.: Ein Vorschlag beruhte auf einem neun Monate alten Hauptzweig.
+- **Changes warten nicht mehr still**: Kann ein freigegebener Change seinen Termin nicht halten, weil ein Vorgänger erst später läuft oder noch offen ist, meldet Alfred das sofort nach der Freigabe. Realfall 30.12.: Ein Update war für 22:00 Uhr geplant, sein Vorgänger erst für 0:35 Uhr.
+
 ### Added — Textvorschläge für die Homepage (v2063)
 - **Alfred schlägt Projektbeschreibungen vor**: Auf Wunsch liest Alfred die Projekte der Homepage, vergleicht sie mit README und letzten Änderungen im eigenen GitLab und reicht einen Textvorschlag in der Redaktion ein. Übernehmen und veröffentlichen kann nur ein angemeldetes Konto.
 - **Abschaltbar und änderbar**: Die Anbindung ist ab Werk aus. Ein- und Ausschalten, eine neue Adresse nach einem Umzug und die Zuordnung zu den GitLab-Projekten gehen im Chat; beim Ausschalten bleiben die Einstellungen erhalten.

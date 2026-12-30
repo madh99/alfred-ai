@@ -68,6 +68,19 @@ describe('v2063 Homepage-Redaktion', () => {
     expect((await r.einstellungen()).projekte).toEqual({ erolla: 'madh/eRolla' });
   });
 
+  it('anderer Zweig: Commit und README kommen von dort, als Quelle bleibt der reine Pfad', async () => {
+    const pfade: string[] = [];
+    const { s } = bau({ gitlab: async (p) => { pfade.push(p); return p.includes('/tree') || p.includes('/commits?') ? [] : p.includes('/commits/') ? { id: COMMIT } : { default_branch: 'main' }; } });
+    await s.execute(ein, owner);
+    expect((await s.execute({ action: 'einstellen', projekt: 'alfred', repo: 'madh/alfred-ai@feature/jarvis' }, owner)).display).toContain('alfred → madh/alfred-ai@feature/jarvis');
+    expect((await s.execute({ action: 'quelle', projekt: 'alfred' }, owner)).display).toContain('madh/alfred-ai (feature/jarvis,');
+    expect(pfade).toContain('/projects/madh%2Falfred-ai/repository/commits/feature%2Fjarvis');
+    antwort = { status: 201, text: '{"einreichung":11,"unterschiede":[]}' }; rufe = [];
+    await s.execute({ action: 'vorschlagen', projekt: 'alfred', felder: { kurztext: 'x' } }, owner);
+    expect(JSON.parse(rufe[0].body!).quelle).toEqual({ repo: 'madh/alfred-ai', commit: COMMIT });
+    for (const r of ['madh/a@', 'madh/a@../x', 'madh/a@x y', 'madh/a@x@y', 'a@b']) expect((await s.execute({ action: 'einstellen', projekt: 'alfred', repo: r }, owner)).success).toBe(false);
+  });
+
   it('gleichzeitige Änderungen überschreiben einander nicht', async () => {
     const { r } = bau();
     await Promise.all([r.stelleEin({ projekte: { a: 'g/a' } }), r.stelleEin({ projekte: { b: 'g/b' } }), r.stelleEin({ adresse: ADRESSE })]);

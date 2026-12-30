@@ -22,7 +22,7 @@ export class HomepageRedaktionSkill extends Skill {
       properties: {
         action: { type: 'string', enum: ['status', 'projekte', 'quelle', 'vorschlagen', 'einstellen'] },
         projekt: { type: 'string', description: 'quelle/vorschlagen/einstellen: Kennung aus „projekte“, z. B. famhub' },
-        repo: { type: 'string', description: 'quelle/vorschlagen: GitLab-Pfad wie gruppe/projekt; ohne Angabe gilt die hinterlegte Zuordnung' },
+        repo: { type: 'string', description: 'quelle/vorschlagen: GitLab-Pfad wie gruppe/projekt; ohne Angabe gilt die hinterlegte Zuordnung. Mit @zweig (gruppe/projekt@entwicklung), wenn der Hauptzweig nicht der aktuelle Stand ist' },
         felder: {
           type: 'object', description: 'vorschlagen: nur geänderte Felder',
           properties: {

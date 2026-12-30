@@ -1115,6 +1115,34 @@ describe('Folge-Change', () => {
   });
 });
 
+describe('v2064 Termin vor dem Vorgänger', () => {
+  const plan = (vor: Partial<CmdbChangeRequest>, termin: string | undefined, jetzt: string) => {
+    const w = welt([S({ nr: 1, art: 'pruefung', pruefung: { typ: 'ping', ziel: 'x' } })]);
+    const v = { ...w.c, title: 'Vaultwarden', scheduledAt: '2026-12-30T23:35:00.000Z', ...vor } as CmdbChangeRequest;
+    const b = { ...w.c, id: 'chg-2', title: 'unbound', status: 'approved', abhaengigVon: [v.id], lauf: undefined, scheduledAt: termin } as CmdbChangeRequest;
+    w.deps.itsm.liste = async () => [v, b];
+    w.deps.jetzt = () => Date.parse(jetzt);
+    return { w, m: new ChangeMotor(w.deps) };
+  };
+  it('meldet es schon vor dem Termin, genau einmal, und startet nicht', async () => {
+    const { w, m } = plan({ status: 'approved' }, '2026-12-30T21:00:00.000Z', '2026-12-30T12:00:00.000Z');
+    expect(await m.anstossen()).toEqual([]); await m.anstossen();
+    const t = w.meldungen.filter(x => x.includes('startet nicht zum Termin'));
+    expect(t).toHaveLength(1);
+    expect(t[0]).toContain('unbound (chg-2)'); expect(t[0]).toContain('Vaultwarden (chg-1) — noch nicht abgeschlossen, geplant 31.12., 00:35 Uhr'); expect(t[0]).toContain('22:00');
+  });
+  it('angehaltener Vorgänger zählt; laufender, fertiger, gescheiterter und Changes ohne Termin nicht', async () => {
+    const n = async (vor: Partial<CmdbChangeRequest>, termin: string | undefined = '2026-12-30T21:00:00.000Z') => { const { w, m } = plan(vor, termin, '2026-12-30T21:00:01.000Z'); const { terminSperre } = await import('./change-motor.js'); void m; const l = await w.deps.itsm.liste('o'); return terminSperre(l[1], l, w.deps.jetzt!()).length; };
+    expect(await n({ status: 'in_progress', lauf: { phase: 'angehalten', schritt: 1, ergebnisse: [] } as never })).toBe(1);
+    expect(await n({ status: 'submitted' })).toBe(1);
+    expect(await n({ status: 'in_progress', lauf: { phase: 'laeuft', schritt: 1, ergebnisse: [] } as never })).toBe(0);
+    expect(await n({ status: 'completed' })).toBe(0);
+    expect(await n({ status: 'failed' })).toBe(0);
+    const { w } = plan({ status: 'approved' }, undefined, '2026-12-30T21:00:01.000Z'); const { terminSperre } = await import('./change-motor.js'); const l = await w.deps.itsm.liste('o');
+    expect(terminSperre(l[1], l, Date.now())).toEqual([]);
+  });
+});
+
 // v2054 — Realfall 28.12. (a248eb51): fällig 00:35, gestartet 00:42
 describe('v2054 pünktlicher Start', () => {
   it('ein Termin zwischen zwei Takten startet von selbst; später als der Horizont nicht', async () => {
