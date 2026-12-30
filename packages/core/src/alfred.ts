@@ -9092,7 +9092,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 ],
                 microsoft: [...microsoft, ...(vz?.microsoft ?? [])], msSpeicher: msSpeicher(path.resolve(datenOrdner, 'msrc')), geraete: [...geraete, ...gitlab], eigene,
                 amHostScan: sbom,
-                hosts: e.r.hosts.map(h => ({ host: h.host, ...(h.os ? { os: h.os } : {}), ...(h.fehler === 'kein apt-System' ? { ohneApt: true } : h.fehler?.startsWith('Container: ') ? { hinweis: `Container nicht lesbar — ${h.fehler.slice(11, 160)}` } : h.fehler ? { fehler: vmAus(h.host) ? 'VM ist ausgeschaltet' : h.fehler } : {}), sicherheit: h.apt.filter(a => a.sicherheit).map(a => ({ paket: a.paket, alt: a.alt, neu: a.neu })) })),
+                hosts: e.r.hosts.map(h => ({ host: h.host, ...(h.os ? { os: h.os } : {}), ...(h.fehler === 'kein apt-System' ? { ohneApt: true } : h.fehler?.startsWith('Container: ') ? { hinweis: [`Container nicht lesbar — ${h.fehler.slice(11, 160)}`, ...(h.hinweise ?? [])].join('; ') } : h.fehler ? { fehler: vmAus(h.host) ? 'VM ist ausgeschaltet' : h.fehler } : h.hinweise?.length ? { hinweis: h.hinweise.join('; ') } : {}), sicherheit: h.apt.filter(a => a.sicherheit).map(a => ({ paket: a.paket, alt: a.alt, neu: a.neu })) })),
                 abruf: async (url, init) => { const x = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(60_000) }); return { ok: x.ok, status: x.status, json: () => x.json() }; },
                 trivy: (ref) => new Promise<string>((ok, nein) => execFile('docker', trivyArgumente(ref), { timeout: 20 * 60_000, maxBuffer: 256 * 1024 * 1024 },
                   (err, out, fehl) => (err ? nein(new Error(letzteZeile(String(fehl || err.message)))) : ok(out)))),

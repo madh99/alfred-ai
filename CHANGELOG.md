@@ -5,6 +5,12 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Lesen auf Servern verfälscht keine Befehle mehr, Warnung bei abgelaufenen Paketschlüsseln (v2060)
+- **Variablen bleiben beim Lesen erhalten**: Lesebefehle laufen auf dem Zielserver in einer abgeschotteten Umgebung. Dabei wurden Ausdrücke der Form `${name}` durch Leeres ersetzt, ohne Fehlermeldung. Realfall 30.12.: Ein Change hielt an einer Prüfung an, obwohl auf dem GitLab-Server alles stimmte.
+- **Abgelaufene Schlüssel von Paketquellen fallen auf**: Der tägliche Lauf liest das Ablaufdatum der Schlüssel aller aktiven Paketquellen und warnt 30 Tage vorher. Realfall 30.12.: Der Schlüssel der GitLab-Quelle war seit Februar abgelaufen. Seitdem waren neue Versionen auf dem Server unsichtbar, und die Update-Übersicht sah unauffällig aus.
+- **Fehler ohne Inhalt nennen eine Ursache**: Endet ein Schritt ohne Fehlermeldung, zeigt Alfred die letzte Ausgabe oder sagt, dass vermutlich eine Bedingung im Befehl nicht erfüllt war. Bisher stand dort nur „Exit 1“.
+- **`apt-config` und `apt-cache` gelten als Lesebefehle**: Die Plan-Prüfung wies sie in manchen Schreibweisen als ändernd ab. Installieren, Aktualisieren und Schlüsseländerungen bleiben gesperrt.
+
 ### Added — Zertifikate für interne Dienste, GitLab in der Lückenprüfung, frühere Plan-Prüfung (v2059)
 - **HTTPS ohne Zugang von außen**: Dienste, die nur im Heimnetz erreichbar sind, bekommen ein öffentlich gültiges Zertifikat von Let's Encrypt. Der Nachweis läuft über einen kurzlebigen DNS-Eintrag bei Cloudflare, das DNS-Token bleibt auf dem Alfred-Server. Alfred legt Zertifikat und Schlüssel am Ziel ab, prüft beide dort nach und lädt den Dienst neu. Einrichten geht nur in einem freigegebenen Change.
 - **Erneuerung von selbst**: Täglich um 05:40 erneuert Alfred Zertifikate, sobald 40 % der Laufzeit übrig sind. Das passt auch zu den kürzeren Laufzeiten, die Let's Encrypt für 2027 und 2028 angekündigt hat. Schlägt etwas fehl oder liefert der Dienst noch das alte Zertifikat aus, kommt eine Meldung.

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2059-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2060-blue" alt="Version">
   <img src="https://img.shields.io/badge/node-%3E%3D20-green" alt="Node">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/typescript-5.7+-blue" alt="TypeScript">
@@ -332,6 +332,7 @@ Fixed, tested PowerShell/Bash building blocks over SSH (secrets via stdin only, 
 - A `mail` task with `"aktion":"schwachstellen"` starts a scan as soon as a vendor's security mail arrives, without an LLM.
 - VM templates get their own rows: Debian and Ubuntu images by the publisher's package list, Windows templates by build number.
 - Software outside the package manager (`/opt`, `/usr/local`, `/srv`) and self-built images are covered through a software bill of materials that is created on the host and evaluated centrally.
+- Warns when the signing key of an active apt repository has expired or is about to, because pending updates from that source stay invisible.
 - Anything that could not be checked is listed with a reason: VMs without remote access, hosts that are switched off, results that are out of date.
 - From severity *high* upward Alfred plans one change per component — critical and actively exploited first. Nothing runs without your approval.
 - Read-only update report for apt packages, major versions and container images.

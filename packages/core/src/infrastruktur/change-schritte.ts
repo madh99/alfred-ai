@@ -473,7 +473,7 @@ export const DIENST_START = /\b(docker(\s+compose)?(\s+-\S+(\s+\S+)?)*\s+(start|
  * zur Laufzeit: nie-Befehle, mehrzeilige Befehle und Geheimnis-Pfade (außer reinen Metadaten) bleiben abgewiesen.
  */
 // Am Anfang eines Befehls (auch nach ;, &&, ||, |, sudo): Werkzeuge, die schreiben, löschen, Dienste steuern oder Pakete ändern; dazu Umleitungen
-const VERAENDERND = /(^|[;&|]\s*|\bsudo\s+(-\S+\s+)*)(rm|rmdir|mv|cp|tee|touch|truncate|mkdir|ln|install|chmod|chown|chgrp|dd|kill|pkill|killall|reboot|shutdown|halt|poweroff|useradd|userdel|usermod|passwd|apt|apt-get|dnf|yum|pip|npm|systemctl\s+(?!(status|is-active|is-enabled|is-failed|show|cat|list-\S+)\b)\S+|service|docker\s+(?!(ps|logs|inspect|images|image\s+(ls|inspect)|network\s+(ls|inspect)|volume\s+(ls|inspect)|version|info|stats|top|port|compose\s+(ls|ps|version|images))\b)\S+|sed\s+(-\S+\s+)*-i|crontab|mount|umount|psql|mysql|redis-cli)\b/;
+const VERAENDERND = /(^|[;&|]\s*|\bsudo\s+(-\S+\s+)*)(rm|rmdir|mv|cp|tee|touch|truncate|mkdir|ln|install|chmod|chown|chgrp|dd|kill|pkill|killall|reboot|shutdown|halt|poweroff|useradd|userdel|usermod|passwd|apt(?!-(config|cache)\b)|dnf|yum|pip|npm|systemctl\s+(?!(status|is-active|is-enabled|is-failed|show|cat|list-\S+)\b)\S+|service|docker\s+(?!(ps|logs|inspect|images|image\s+(ls|inspect)|network\s+(ls|inspect)|volume\s+(ls|inspect)|version|info|stats|top|port|compose\s+(ls|ps|version|images))\b)\S+|sed\s+(-\S+\s+)*-i|crontab|mount|umount|psql|mysql|redis-cli)\b/;
 /**
  * v2012 — Realfall 23.12. (e22ddf28, Portainer): die Platzprüfung „python3 -c '… sys.exit(0 if frei >= bedarf else 1)'“ wurde dreimal als
  * „verändert etwas“ abgewiesen, weil jedes „>“ als Umleitung galt — auch der Vergleich in Anführungszeichen. Eine Umleitung ist nur ein

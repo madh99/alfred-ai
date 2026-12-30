@@ -7,6 +7,8 @@
  * Je Eintrag eine Art: datenbank (nie Standard), mit_daten (eigener Change mit Sicherung), zustandslos (Vorlage d möglich).
  */
 
+import { APT_SCHLUESSEL_BEFEHL, aptSchluesselHinweise } from './apt-schluessel.js';
+
 export type UpdateArt = 'datenbank' | 'mit_daten' | 'zustandslos' | 'system';
 export const DATENBANK = /(postgres|mariadb|mysql|mongo|redis|valkey|influx|timescale|clickhouse|elasticsearch|opensearch|cassandra|home-?assistant|zigbee2mqtt|mosquitto)/i;
 /** Anwendungen mit eigener Datenbank oder Schema-Migrationen (ein Update ist ohne Wiederherstellung nicht umkehrbar) */
@@ -181,7 +183,9 @@ export interface ContainerStand { host: string; name: string; image: string; art
 export interface Herkunft { quelleHost: string; image?: string; ordner?: string; change: string }
 export interface HostStand { host: string; apt: AptUpdate[]; hauptversionen: Array<{ familie: string; installiert: string; verfuegbar: string }>; updatesSchalter: boolean; fehler?: string;
   /** Schwachstellen-Überwachung — System aus /etc/os-release (OSV-Ökosystem) */
-  os?: { id: string; version: string } }
+  os?: { id: string; version: string };
+  /** v2060 — z. B. abgelaufener Schlüssel einer Paketquelle: die Zahl der Updates ist dann nicht belastbar */
+  hinweise?: string[] }
 
 const ART_TEXT: Record<UpdateArt, string> = { datenbank: 'Datenbank — nie Standard, eigener Change', mit_daten: 'mit Daten/Schema — eigener Change mit Sicherung', zustandslos: 'zustandslos — Vorlage (d) möglich', system: 'System' };
 
@@ -203,6 +207,7 @@ export function berichtText(hosts: HostStand[], container: ContainerStand[], jet
     const sys = h.apt.filter(a => aptArt(a.paket) === 'system');
     const sich = h.apt.filter(a => a.sicherheit).length;
     z.push(`- **${h.host}**${h.updatesSchalter ? ' (wöchentliche OS-Updates an)' : ''}: ${h.apt.length} Pakete${sich ? `, davon ${sich} Sicherheit` : ''}${sys.length && !app.length ? ' — nur System' : ''}`);
+    for (const x of h.hinweise ?? []) z.push(`  - ⚠️ ${x}`);
     for (const a of app) z.push(`  - ${a.paket} ${a.alt} → ${a.neu}${a.sicherheit ? ' **Sicherheit**' : ''} · ${ART_TEXT[aptArt(a.paket)]}`);
     for (const hv of h.hauptversionen) z.push(`  - Neue Hauptversion verfügbar: ${hv.familie} ${hv.installiert} → ${hv.verfuegbar} (nie automatisch; Upgrade nur als geplanter Change)`);
   }
@@ -261,6 +266,7 @@ export interface SammelDeps {
   hosts: Array<{ name: string; updatesSchalter: boolean }>;
   lesen: (zugang: string, befehl: string) => Promise<string>;
   abruf: Abruf;
+  jetzt?: Date;
   /** v1730 — Herkunft eines per eigener Registry übertragenen Images (Digest aus dem Change-Verlauf) */
   herkunft?: (container: string, digests: string[]) => Promise<Herkunft | undefined>;
 }
@@ -277,6 +283,8 @@ export async function sammleAnwendungsUpdates(d: SammelDeps): Promise<{ hosts: H
       const osId = /^ID="?([\w-]+)"?$/m.exec(os)?.[1]; const osVer = /^VERSION_ID="?([\d.]+)"?$/m.exec(os)?.[1];
       if (osId && osVer) stand.os = { id: osId, version: osVer };
       stand.apt = leseAptListe(await d.lesen(h.name, UPDATE_BEFEHLE.apt));
+      const hinweise = aptSchluesselHinweise(await d.lesen(h.name, APT_SCHLUESSEL_BEFEHL).catch(() => ''), d.jetzt ?? new Date());
+      if (hinweise.length) stand.hinweise = hinweise;
       const inst = (await d.lesen(h.name, UPDATE_BEFEHLE.pakete)).split(/\r?\n/).filter(z => /^ii\s/.test(z)).map(z => z.trim().split(/\s+/)[1]!.split(':')[0]!);
       const familien = [...new Set(inst.map(familieAus).filter((f): f is { familie: string; version: string } => !!f).map(f => f.familie))];
       for (const f of familien) {

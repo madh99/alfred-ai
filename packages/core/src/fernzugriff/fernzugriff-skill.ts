@@ -6,7 +6,7 @@ import { befehlsklasse, windowsBefehlsklasse, windowsKaefigBefehl, kuerzeMitte, 
 import type { SshErgebnis, SshZiel } from './ssh.js';
 import { betroffeneVmids } from './wiederherstellbarkeit.js';
 import { leseSbomAusgabe, sbomAblegeBefehl, sbomAufraeumBefehl, sbomSkript, type SbomAuftrag, type SbomErgebnis } from '../infrastruktur/schwachstellen/sbom.js';
-import { geheimnisGrund, nurMetadaten, kaefigBefehl, KAEFIG_SELBSTTEST, KAEFIG_STUFEN, werteSelbsttest, kaefigGrenze, schwaerze, type KaefigModus } from './kaefig.js';
+import { exitGrund, geheimnisGrund, nurMetadaten, kaefigBefehl, KAEFIG_SELBSTTEST, KAEFIG_STUFEN, werteSelbsttest, kaefigGrenze, schwaerze, type KaefigModus } from './kaefig.js';
 import { randomBytes } from 'node:crypto';
 import { ausKodiertemBefehl, skriptDatei, EINGABE_DATEI_AB } from './windows-skriptdatei.js';
 import { linuxBausteinSkript } from './linux-bausteine.js';
@@ -380,7 +380,7 @@ export class FernzugriffSkill extends Skill {
     return {
       success: !nurFehler, display,
       data: { name: z.name, befehl, code: r.code, stdout: r.stdout.slice(0, 200_000), stderr: r.stderr.slice(0, 20_000) },
-      ...(nurFehler ? { error: r.hostSchluesselGeaendert ? 'Host-Schlüssel geändert — Zugang gesperrt' : `Exit ${r.code}: ${r.stderr.trim().slice(-1500)}` } : {}),
+      ...(nurFehler ? { error: r.hostSchluesselGeaendert ? 'Host-Schlüssel geändert — Zugang gesperrt' : `Exit ${r.code}: ${exitGrund(r.stdout, r.stderr, 1500)}` } : {}),
     };
   }
 
@@ -558,7 +558,7 @@ export class FernzugriffSkill extends Skill {
       if (!k.ok) throw new Error(`nicht auf der Leseliste, Lese-Käfig nicht verfügbar (${k.grund})`);
       r = await this.lauf(owner, z, kaefigBefehl(kaefigText(befehl, b), z.benutzer, timeoutMs / 1000, this.kaefigStufe.get(z.id)), timeoutMs + 15_000); // v1722
     }
-    if (r.code !== 0 && !r.stdout.trim()) throw new Error(`Exit ${r.code}: ${schwaerze(r.stderr).text.trim().slice(-200)}`);
+    if (r.code !== 0 && !r.stdout.trim()) throw new Error(`Exit ${r.code}: ${exitGrund('', schwaerze(r.stderr).text, 200)}`);
     // v1723 — streng (Change-Aktionen): Exit ≠ 0 ist ein Fehler, auch wenn Ausgabe kam (der Käfig mischt stderr in die Ausgabe)
     if (streng && r.code !== 0) throw new Error(`Exit ${r.code}: ${schwaerze(`${r.stdout}\n${r.stderr}`).text.trim().slice(-300)}`);
     return schwaerze(r.stdout).text;

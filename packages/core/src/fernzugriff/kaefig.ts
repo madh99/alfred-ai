@@ -208,14 +208,31 @@ export function schwaerze(text: string): { text: string; anzahl: number } {
   return { text: t, anzahl };
 }
 
+/**
+ * v2060 — Realfälle 30.12. (29704f57 Schritt 12, 0a8938c8 Schritt 2): ein Schritt endete nur mit „Exit 1: “. Ohne stderr steht der Grund oft
+ * am Ende der normalen Ausgabe; fehlt auch die, ist eine Prüfung im Befehl still gescheitert (test, grep -q, awk … exit 1 unter set -e).
+ */
+export function exitGrund(stdout: string, stderr: string, max = 300): string {
+  const e = stderr.trim(); if (e) return e.slice(-max);
+  const o = stdout.trim(); if (o) return `keine Fehlermeldung, letzte Ausgabe: ${o.slice(-max)}`;
+  return 'keine Ausgabe — vermutlich ist eine Bedingung im Befehl nicht erfüllt (test, grep, awk …)';
+}
+
 const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/**
+ * v2060 — Realfall 30.12. (0a8938c8 Schritt 2): systemd ersetzt in den Argumenten einer Einheit ${name} durch seine eigene Umgebung (meist
+ * leer) und $$ durch $, BEVOR sh den Befehl sieht. Ein Vergleich mit '${distro_id}' oder eine Shell-Variable ${x} war im Käfig damit still
+ * leer. Jedes $ wird deshalb verdoppelt (gilt für alle systemd-Versionen; --expand-environment gibt es erst ab 254).
+ */
+const fuerSystemd = (befehl: string): string => shQuote(befehl.replace(/\$/g, () => '$$'));
 
 /** Kompletter Befehl für ssh: als root (sudo -n) eine Käfig-Einheit starten, die den Befehl in sh -c ausführt. */
 export function kaefigBefehl(befehl: string, benutzer: string, sekunden: number, modus: KaefigModus = KAEFIG_STUFEN[0]!): string {
   const props = kaefigEigenschaften(benutzer, sekunden, modus).map(p => `-p ${shQuote(p)}`).join(' ');
-  if (modus.ausgabe === 'pipe') return `sudo -n systemd-run --quiet --pipe --wait --collect --service-type=exec ${props} -- /bin/sh -c ${shQuote(befehl)}`;
+  if (modus.ausgabe === 'pipe') return `sudo -n systemd-run --quiet --pipe --wait --collect --service-type=exec ${props} -- /bin/sh -c ${fuerSystemd(befehl)}`;
   // Ausgabe über eine root-eigene Datei (mktemp: 0600); systemd öffnet sie außerhalb des Käfigs. Exit-Code der Einheit bleibt erhalten.
-  return `f=$(sudo -n mktemp -p /run alfred-kaefig.XXXXXXXX) || exit 125; sudo -n systemd-run --quiet --wait --collect --service-type=exec -p "StandardOutput=truncate:$f" -p "StandardError=append:$f" ${props} -- /bin/sh -c ${shQuote(befehl)}; rc=$?; sudo -n cat -- "$f"; sudo -n rm -f -- "$f"; exit $rc`;
+  return `f=$(sudo -n mktemp -p /run alfred-kaefig.XXXXXXXX) || exit 125; sudo -n systemd-run --quiet --wait --collect --service-type=exec -p "StandardOutput=truncate:$f" -p "StandardError=append:$f" ${props} -- /bin/sh -c ${fuerSystemd(befehl)}; rc=$?; sudo -n cat -- "$f"; sudo -n rm -f -- "$f"; exit $rc`;
 }
 
 /**
