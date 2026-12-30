@@ -44,6 +44,33 @@ export async function microsoftBestand(d: { windows: string[]; linux: string[]; 
   return aus;
 }
 
+export const GITLAB_BEFEHL = "dpkg-query -W -f='${Package}|${Status}|${Version};' gitlab-ce gitlab-ee 2>/dev/null || true";
+/** „gitlab-ce|install ok installed|18.5.0-ce.0;“ → Version und Ausgabe; nicht installiert → undefined */
+export function leseGitlab(t: string): { version: string; ausgabe: 'ce' | 'ee' } | undefined {
+  for (const zeile of t.split(';')) {
+    const m = /^\s*gitlab-(ce|ee)\|\S+ \S+ installed\|(.*)$/.exec(zeile); if (!m) continue;
+    const version = /^\d+\.\d+\.\d+/.exec(m[2]!)?.[0]; if (!version) throw new Error('GitLab-Paketversion nicht lesbar');
+    return { version, ausgabe: m[1] as 'ce' | 'ee' };
+  }
+  return undefined;
+}
+
+/**
+ * v2059 — Realfall 30.12.: GitLab CE 18.5.0 (Omnibus-Paket aus fremder Quelle) fehlte in der Prüfung; gemeldet wurden nur die Pakete der
+ * Distribution. Community Edition: Lücken, die NVD nur für die Enterprise-Ausgabe nennt, gelten nicht. `bekannt`: wie `bekannteSql`.
+ */
+export async function gitlabBestand(d: { linux: string[]; ausfuehren: Ausfuehren; bekannt: string[]; erreichbar: (host: string) => boolean }): Promise<NonNullable<LaufDeps['geraete']>> {
+  const aus: NonNullable<LaufDeps['geraete']> = [];
+  for (const host of d.linux) {
+    const kopf = { host, name: 'gitlab', cpe: ['a:gitlab:gitlab'], erreichbar: d.erreichbar(host) };
+    try {
+      const r = await d.ausfuehren(host, GITLAB_BEFEHL); if (r.code !== 0) throw new Error(letzte(r.stderr || r.stdout) || `Exit ${r.code}`);
+      const g = leseGitlab(r.stdout); if (g) aus.push({ ...kopf, anwendung: g.ausgabe === 'ce' ? 'GitLab CE' : 'GitLab EE', version: g.version, ...(g.ausgabe === 'ce' ? { ohneAusgabe: 'enterprise' } : {}) });
+    } catch (e) { if (d.bekannt.includes(host)) aus.push({ ...kopf, anwendung: 'GitLab', fehler: letzte((e as Error).message) }); }
+  }
+  return aus;
+}
+
 interface GeraetAsset { name: string; status: string; sourceSkill?: string; attributes: Record<string, unknown> }
 /** UniFi-Konsolen, die NVD als eigenes Produkt führt (Modellkürzel des Controllers) */
 const UNIFI_KONSOLEN: Readonly<Record<string, string>> = { UDMPRO: 'o:ui:unifi_dream_machine_pro_firmware' };

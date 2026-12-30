@@ -732,7 +732,7 @@ describe('v1767 — erwartet bei Status-Abfragen mit festem Wortlaut', () => {
   it('weist „SSH“ ab (Realfall 6f7b0b99 Schritt 3), lässt Wortlaut-Stücke, Namen, IPs und Platzhalter durch', async () => {
     const { FESTE_AUSGABEN } = await import('./change-schritte.js');
     expect(Object.keys(FESTE_AUSGABEN)).toEqual(['portainer.list_stacks', 'portainer.image_setzen', 'portainer.stack_zuruecksetzen', 'proxmox.agent_status', 'fernzugriff.pruefen', 'linux_sql.status', 'linux_sql.sicherungen', 'linux_sql.hadr_fortsetzen', 'linux_sql.aktualisieren', 'linux_ha.status',
-      'windows_ad.sql_anmeldung_pruefen', 'windows_ad.spn_lesen', 'proxmox.windows_lizenz', 'windows_pki.fremd_csr_ausstellen']);
+      'windows_ad.sql_anmeldung_pruefen', 'windows_ad.spn_lesen', 'tls_zertifikate.status', 'proxmox.windows_lizenz', 'windows_pki.fremd_csr_ausstellen']);
     const plan = (pruefung: Record<string, unknown>) => ({ titel: 'Probe prüfen', begruendung: 'Realfall 6f7b0b99', typ: 'normal', risiko: 'niedrig', ausfallMinuten: 0, betroffen: ['probe-win25b'],
       schritte: [{ titel: 'Prüfen', art: 'pruefung', pruefung }] });
     const fz = (erwartet?: string) => pruefeChangePlan(plan({ typ: 'skill', skill: 'fernzugriff', aktion: 'pruefen', parameter: { name: 'probe-win25b' }, ...(erwartet ? { erwartet } : {}) }), ctx());
@@ -1133,5 +1133,27 @@ describe('v2020 VM-Steuerung im eigenen Befehl', () => {
   it('lässt Lesen, Starten, Gast-Befehle und Dienste zu', () => {
     for (const b of ['qm status 122', 'qm config 122', 'qm start 122', 'qm guest exec 122 -- systemctl stop docker', 'ha-manager status', 'docker stop app', 'zfs rollback tank/daten@vor', "journalctl | grep 'qm shutdown'", 'pvesh get /nodes/pve1/qemu/122/status/current', 'systemctl stop qmeventd'])
       expect(vmSteuerungRoh(b), b).toBeUndefined();
+  });
+});
+
+describe('v2059 — Pflichtangaben und Zertifikate schon beim Planen', () => {
+  const mit = (s: Record<string, unknown>, geplantAb = '2026-12-30T08:00:00Z') => {
+    const k = ctx(); const sk = k.skill;
+    k.skill = n => (n === 'scheduled_task' ? skill('scheduled_task', ['create'], {}, i => (i.description ? undefined : 'Missing required field "description"'))
+      : n === 'tls_zertifikate' ? skill('tls_zertifikate', ['status', 'probe', 'einrichten', 'erneuern', 'entfernen']) : sk(n)) as never;
+    return pruefeChangePlan({ titel: 'Zertifikat für Dienst', begruendung: 'Dienst nur im Heimnetz', typ: 'normal', risiko: 'niedrig', ausfallMinuten: 0, geplantAb, betroffen: ['test-vm'], ohneSicherungGrund: 'nur neue Dateien', schritte: [{ titel: 'Schritt', art: 'aktion', ...s }] }, k).fehler.join(' | ');
+  };
+  const task = (p: Record<string, unknown>) => ({ skill: 'scheduled_task', aktion: 'create', parameter: { schedule_type: 'once', name: 'x', ...p } });
+  it('Realfälle 35d571ed und 21b635e8: fehlende description, Termin vor dem Beginn', () => {
+    expect(mit(task({ schedule_value: '2026-12-30T09:10:00Z' }))).toContain('Missing required field "description"');
+    expect(mit(task({ description: 'y', schedule_value: '2026-12-30T07:00:00Z' }))).toContain('liegt nicht nach dem Beginn');
+    expect(mit(task({ description: 'y', schedule_value: '2026-12-30T09:10:00Z' }))).not.toMatch(/Beginn|description/);
+  });
+  it('tls_zertifikate: einrichten nur mit entfernen als Rückweg, probe ohne', () => {
+    const t = (aktion: string, rueckweg: Record<string, unknown>) => mit({ skill: 'tls_zertifikate', aktion, parameter: { name: 'd' }, rueckweg });
+    expect(t('probe', { keiner: 'legt nichts ab' })).toBe('');
+    expect(t('einrichten', { keiner: 'x' })).toContain('braucht immer einen Rückweg');
+    expect(t('einrichten', { skill: 'tls_zertifikate', aktion: 'entfernen', parameter: { name: 'anders' } })).toContain('name = d wie einrichten');
+    expect(t('einrichten', { skill: 'tls_zertifikate', aktion: 'entfernen', parameter: { name: 'd' } })).toBe('');
   });
 });

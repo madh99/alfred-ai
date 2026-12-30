@@ -44,6 +44,13 @@ export class CloudflareDnsSkill extends Skill {
     this.apiToken = config.apiToken;
   }
 
+  /** v2059 — Pflichtangaben je Aktion schon bei der Planung prüfen */
+  pruefeEingabe(input: Record<string, unknown>): string | undefined {
+    const PFLICHT: Record<string, string[]> = { list_records: ['domain'], create_record: ['domain', 'type', 'name', 'content'], update_record: ['record_id', 'domain'], delete_record: ['record_id', 'domain'] };
+    const fehlt = (PFLICHT[String(input.action)] ?? []).filter(k => !input[k]);
+    return fehlt.length ? `${String(input.action)}: ${fehlt.join(', ')} erforderlich` : undefined;
+  }
+
   async execute(input: Record<string, unknown>, _context: SkillContext): Promise<SkillResult> {
     const action = input.action as Action;
     switch (action) {

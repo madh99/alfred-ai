@@ -3,9 +3,9 @@ import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { leseMsStand, msrc, msrcKurz, msrcLage, MS_STAND_SKRIPT } from './microsoft.js';
-import { eigenerBestand, geraeteBestand, leseLinuxSql, microsoftBestand, msSpeicher } from './bestand-d.js';
+import { eigenerBestand, geraeteBestand, gitlabBestand, leseGitlab, leseLinuxSql, microsoftBestand, msSpeicher } from './bestand-d.js';
 import { leseAppBestand, leseNpmBestand, osvPakete } from './eigene-software.js';
-import { osv } from './quellen.js';
+import { nvdCpe, osv } from './quellen.js';
 import { schwachstellenLauf, type LaufDeps } from './lauf.js';
 import { befunde } from './bewertung.js';
 import { parseMailRegel } from '../../ereignisse/mail-ereignisse.js';
@@ -123,5 +123,26 @@ describe('v2043 im Lauf', () => {
   it('MSRC nicht erreichbar → nicht geprüft und quellenFehler, nie „sicher“', async () => {
     const r = await schwachstellenLauf(deps({ microsoft }, true));
     expect(r.komponenten[0]).toMatchObject({ geprueft: [], quellenFehler: true }); expect(r.komponenten[0]!.nichtGeprueft[0]).toContain('503');
+  });
+});
+
+describe('v2059 GitLab', () => {
+  it('Paketstand: Community und Enterprise, entfernt, unlesbar', () => {
+    expect(leseGitlab('gitlab-ce|install ok installed|18.5.0-ce.0;')).toEqual({ version: '18.5.0', ausgabe: 'ce' });
+    expect(leseGitlab('gitlab-ce|deinstall ok config-files|17.0.0-ce.0;gitlab-ee|hold ok installed|18.5.1-ee.0;')).toEqual({ version: '18.5.1', ausgabe: 'ee' });
+    expect(leseGitlab('')).toBeUndefined(); expect(() => leseGitlab('gitlab-ce|install ok installed|kaputt;')).toThrow('nicht lesbar');
+  });
+  it('nur Hosts mit GitLab; bekannter Host bleibt bei Lesefehler mit Grund stehen', async () => {
+    const r = await gitlabBestand({ linux: ['git', 'web', 'altgit'], bekannt: ['altgit'], erreichbar: h => h === 'git', ausfuehren: async h => (h === 'altgit' ? { code: 255, stdout: '', stderr: 'No route to host' } : { code: 0, stdout: h === 'git' ? 'gitlab-ce|install ok installed|18.5.0-ce.0;' : '', stderr: '' }) });
+    expect(r.map(x => [x.host, x.anwendung, x.version, x.ohneAusgabe, x.erreichbar, x.fehler])).toEqual([['git', 'GitLab CE', '18.5.0', 'enterprise', true, undefined], ['altgit', 'GitLab', undefined, undefined, false, 'No route to host']]);
+  });
+  it('Community Edition: nur für Enterprise genannte Lücken entfallen, gemeinsame und unklare bleiben', async () => {
+    const m = (ausgabe: string, bis: string) => ({ vulnerable: true, criteria: `cpe:2.3:a:gitlab:gitlab:*:*:*:*:${ausgabe}:*:*:*`, versionStartIncluding: '17.8.0', versionEndExcluding: bis });
+    const cve = (id: string, ...cpeMatch: unknown[]) => ({ cve: { id, published: '2026-12-01T00:00:00', configurations: cpeMatch.length ? [{ nodes: [{ cpeMatch }] }] : undefined } });
+    const liste = [cve('CVE-1', m('enterprise', '19.3.6')), cve('CVE-2', m('enterprise', '19.3.6'), m('community', '18.11.9')), cve('CVE-3', m('*', '19.3.6')), cve('CVE-4'), cve('CVE-5', m('community', '18.2.0'))];
+    const abruf = (async () => ({ ok: true, status: 200, json: async () => ({ totalResults: liste.length, vulnerabilities: liste }) })) as never;
+    const lies = async (ohneAusgabe?: string) => (await nvdCpe(abruf, 'a:gitlab:gitlab', '18.5.0', undefined, ohneAusgabe ? { ohneAusgabe } : {})).map(a => [a.id, a.behoben]);
+    expect(await lies('enterprise')).toEqual([['CVE-2', '18.11.9'], ['CVE-3', '19.3.6'], ['CVE-4', undefined]]);
+    expect((await lies()).map(x => x[0])).toEqual(['CVE-1', 'CVE-2', 'CVE-3', 'CVE-4']);
   });
 });

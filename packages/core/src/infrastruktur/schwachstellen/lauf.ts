@@ -29,7 +29,7 @@ export interface LaufDeps {
   microsoft?: Array<{ host: string; name: string; anwendung: string; stand?: MsKomponente; fehler?: string }>;
   msSpeicher?: MsSpeicher;
   /** v2043 — Netzwerkgeräte über NVD (Kennungen mit Teil, z. B. o:mikrotik:routeros); ohne Version „nicht geprüft“ mit Grund */
-  geraete?: Array<{ host: string; name: string; anwendung: string; version?: string; cpe: string[]; fehler?: string }>;
+  geraete?: Array<{ host: string; name: string; anwendung: string; version?: string; cpe: string[]; fehler?: string; /** v2059 — Produktausgabe, deren Angaben nicht gelten (sw_edition) */ ohneAusgabe?: string; erreichbar?: boolean }>;
   /** v2043 — Alfred selbst: installierte Pakete */
   eigene?: Array<{ host: string; name: string; anwendung: string; version?: string; pakete?: EigenesPaket[]; fehler?: string }>;
   /**
@@ -71,7 +71,7 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
   let nvdZuletzt = 0;
 
   // NVD ohne Schlüssel: höchstens 5 Abfragen je 30 s
-  const nvdLesen = (cpe: string | string[], version: string, hinweise: string[]) => nvdCpe(d.abruf, cpe, version, d.nvdKey, { hinweise, warten: async () => {
+  const nvdLesen = (cpe: string | string[], version: string, hinweise: string[], ohneAusgabe?: string) => nvdCpe(d.abruf, cpe, version, d.nvdKey, { hinweise, ...(ohneAusgabe ? { ohneAusgabe } : {}), warten: async () => {
     const warten = (d.nvdKey ? 700 : 6500) - (Date.now() - nvdZuletzt); if (warten > 0) await pause(warten);
     abfragen.nvd++; nvdZuletzt = Date.now();
   } });
@@ -214,9 +214,9 @@ export async function schwachstellenLauf(d: LaufDeps): Promise<LaufErgebnis> {
   } catch (e) { for (const { k } of lesbar) ausfall(k, (e as Error).message); }
   for (const { m, k } of ms) { if (!m.stand) ausfall(k, `Stand nicht lesbar: ${m.fehler ?? 'ohne Grund'}`); komponenten.push(k); }
   for (const g of d.geraete ?? []) {
-    const k = zeile(g, g.version); komponenten.push(k);
+    const k = zeile(g, g.version); if (g.erreichbar) k.erreichbar = true; komponenten.push(k);
     if (!g.version || !g.cpe.length) { if (g.fehler && g.cpe.length) ausfall(k, g.fehler); else k.nichtGeprueft.push(g.fehler ?? 'keine Version bekannt'); continue; }
-    try { for (const a of await nvdLesen(g.cpe, g.version, k.nichtGeprueft)) k.treffer.push({ ...a, paket: g.anwendung, installiert: g.version, stufe: 'niedrig' }); k.geprueft.push('nvd'); } catch (e) { ausfall(k, (e as Error).message); }
+    try { for (const a of await nvdLesen(g.cpe, g.version, k.nichtGeprueft, g.ohneAusgabe)) k.treffer.push({ ...a, paket: g.anwendung, installiert: g.version, stufe: 'niedrig' }); k.geprueft.push('nvd'); } catch (e) { ausfall(k, (e as Error).message); }
   }
   for (const x of d.eigene ?? []) {
     const k = zeile(x, x.version); komponenten.push(k);

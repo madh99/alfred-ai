@@ -149,14 +149,28 @@ function verstummterZweig(meldungen: Array<{ zeit: number; angaben: ReturnType<t
 }
 
 /** NVD über die CPE (vendor:product, bei Geräten mit Teil: o:mikrotik:routeros) und die laufende Version. Mehrere Kennungen (umbenanntes Produkt) werden gemeinsam ausgewertet. */
-export async function nvdCpe(abruf: Abruf, kennungen: string | string[], version: string, apiKey?: string, opt: { warten?: () => Promise<void>; hinweise?: string[] } = {}): Promise<Advisory[]> {
+export async function nvdCpe(abruf: Abruf, kennungen: string | string[], version: string, apiKey?: string, opt: { warten?: () => Promise<void>; hinweise?: string[]; ohneAusgabe?: string } = {}): Promise<Advisory[]> {
   const cpes: string[] = []; const liste = new Map<string, NvdEintrag>();
   for (const kennung of [kennungen].flat()) {
     await opt.warten?.();
     const { cpe, eintraege } = await nvdListe(abruf, kennung, apiKey);
     cpes.push(cpe); for (const e of eintraege) liste.set(e.cve.id, e);
   }
-  return nvdAuswerten([...liste.values()], cpes, version, opt.hinweise);
+  const eintraege = opt.ohneAusgabe ? ohneFremdeAusgabe([...liste.values()], cpes, opt.ohneAusgabe) : [...liste.values()];
+  return nvdAuswerten(eintraege, cpes, version, opt.hinweise);
+}
+
+/**
+ * v2059 — Angaben zu einer anderen Ausgabe des Produkts (Feld sw_edition, z. B. „enterprise“) weglassen. Nennt eine Meldung das Produkt
+ * nur in dieser Ausgabe, entfällt sie ganz; ohne Angaben zum Produkt bleibt sie stehen (gleiche Vorsicht wie nvdLage).
+ */
+function ohneFremdeAusgabe(eintraege: NvdEintrag[], cpe: string[], ausgabe: string): NvdEintrag[] {
+  const fremd = (criteria: string) => { const f = criteria.toLowerCase().split(/(?<!\\):/); return cpe.includes(`${f[3]}:${f[4]}`) && f[9] === ausgabe; };
+  return eintraege.flatMap(e => {
+    const configurations = (e.cve.configurations ?? []).map(k => ({ ...k, nodes: (k.nodes ?? []).map(n => ({ ...n, cpeMatch: (n.cpeMatch ?? []).filter(m => !fremd(m.criteria)) })) }));
+    if (eigeneAngaben(e.cve.configurations, cpe).length && !eigeneAngaben(configurations, cpe).length) return [];
+    return [{ ...e, cve: { ...e.cve, configurations } }];
+  });
 }
 
 interface NvdEintrag { cve: { id: string; published?: string; configurations?: NvdKonfiguration[]; descriptions?: Array<{ lang: string; value: string }>; metrics?: Record<string, Array<{ cvssData: { baseScore: number; vectorString: string } }>> } }

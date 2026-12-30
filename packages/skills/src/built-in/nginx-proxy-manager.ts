@@ -28,11 +28,17 @@ export function hostSchalter(input: Record<string, unknown>): { http2?: boolean;
   return aus;
 }
 
+/** v2059 — vorübergehende Störung bei Let's Encrypt (Wiederholen hilft), nie Mengenbegrenzung oder abgelehnte Prüfung */
+export function leStoerung(meldung: string): boolean {
+  if (/rate.?limit|too many|challenges have failed|unauthorized|CAA/i.test(meldung)) return false;
+  return /no such (authorization|order|challenge)|certificate not found|order was already processing|server experienced an internal error|service busy|temporarily unavailable/i.test(meldung);
+}
+
 export class NginxProxyManagerSkill extends Skill {
   readonly metadata: SkillMetadata = {
     name: 'nginx_proxy_manager',
     category: 'infrastructure',
-    timeoutMs: 240_000, // v1687 — Let's-Encrypt-Ausstellung beim Anlegen dauert länger als die Standard-30 s
+    timeoutMs: 900_000, // v1687/v2059 — Let's-Encrypt-Ausstellung dauert länger als die Standard-30 s, dazu Wiederholungen
     description:
       'Nginx Proxy Manager — Reverse-Proxy-Verwaltung mit automatischem SSL. ' +
       '"list_hosts" zeigt alle Proxy-Hosts. ' +
@@ -76,15 +82,44 @@ export class NginxProxyManagerSkill extends Skill {
     this.password = config.password;
   }
 
+  /** v2059 — Pflichtangaben je Aktion schon bei der Planung prüfen */
+  pruefeEingabe(input: Record<string, unknown>): string | undefined {
+    const PFLICHT: Record<string, string[]> = { create_host: ['domain', 'target_host', 'target_port'], update_host: ['host_id'], delete_host: ['host_id'], renew_certificate: ['certificate_id'] };
+    const fehlt = (PFLICHT[String(input.action)] ?? []).filter(k => !input[k]);
+    return fehlt.length ? `${String(input.action)}: ${fehlt.join(', ')} erforderlich` : undefined;
+  }
+
+  /** Wartezeiten vor den Wiederholungen (für Tests verkürzbar) */
+  protected wartezeitenMs = [60_000, 150_000];
+
+  /**
+   * v2059 — Realfall 30.12. (07ca156e Schritt 27): Let's Encrypt antwortete zeitweise mit „No such authorization“, „Order was already
+   * processing“ und „Certificate not found“; der Change hielt fünfmal, dann gelang derselbe Schritt. Nur diese Störungen werden bis zu
+   * zweimal wiederholt: createHost übernimmt dabei den schon angelegten Host. Mehr nicht, denn jede Ausstellung zählt auf die Grenze von
+   * fünf gleichen Zertifikaten je Woche; abgelehnte Namen und Mengenbegrenzungen werden nie wiederholt.
+   */
+  private async mitWiederholung(f: () => Promise<SkillResult>): Promise<SkillResult> {
+    for (let i = 0; ; i++) {
+      try {
+        const r = await f();
+        return i && r.success && r.display ? { ...r, display: `${r.display} (nach ${i + 1} Versuchen, Störung bei Let's Encrypt)` } : r;
+      } catch (err) {
+        const warten = this.wartezeitenMs[i];
+        if (warten === undefined || !leStoerung((err as Error).message)) throw err;
+        await new Promise(r => setTimeout(r, warten));
+      }
+    }
+  }
+
   async execute(input: Record<string, unknown>, _context: SkillContext): Promise<SkillResult> {
     const action = input.action as Action;
     switch (action) {
       case 'list_hosts': return this.listHosts();
-      case 'create_host': return this.createHost(input);
+      case 'create_host': return this.mitWiederholung(() => this.createHost(input));
       case 'update_host': return this.updateHost(input);
       case 'delete_host': return this.deleteHost(input);
       case 'list_certificates': return this.listCertificates();
-      case 'renew_certificate': return this.renewCertificate(input);
+      case 'renew_certificate': return this.mitWiederholung(() => this.renewCertificate(input));
       default: return { success: false, error: `Unknown action: ${String(action)}` };
     }
   }

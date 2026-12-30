@@ -350,3 +350,15 @@ describe('v1451 Stand-Gruppe', () => {
     expect(repo.setzeStandGruppe).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('v2059 — Eingaben schon bei der Planung prüfen', () => {
+  const s = new ScheduledTaskSkill(createMockRepo());
+  const g = { action: 'create', name: 'n', description: 'd', schedule_type: 'once', schedule_value: new Date(Date.now() + 3_600_000).toISOString(), prompt_template: 'p' };
+  it('fehlende Angaben, vergangener Termin, unbekannte ID', () => {
+    expect(s.pruefeEingabe(g)).toBeUndefined();
+    expect(s.pruefeEingabe({ ...g, description: undefined })).toContain('"description"');
+    expect(s.pruefeEingabe({ ...g, schedule_value: '2020-01-01T00:00:00Z' })).toContain('in the past');
+    expect(s.pruefeEingabe({ ...g, schedule_type: 'cron', schedule_value: '0 9 * *' })).toContain('5 fields');
+    expect(s.pruefeEingabe({ action: 'delete' })).toContain('"action_id"'); expect(s.pruefeEingabe({ action: 'list' })).toBeUndefined();
+  });
+});

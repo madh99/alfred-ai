@@ -5,6 +5,13 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Zertifikate für interne Dienste, GitLab in der Lückenprüfung, frühere Plan-Prüfung (v2059)
+- **HTTPS ohne Zugang von außen**: Dienste, die nur im Heimnetz erreichbar sind, bekommen ein öffentlich gültiges Zertifikat von Let's Encrypt. Der Nachweis läuft über einen kurzlebigen DNS-Eintrag bei Cloudflare, das DNS-Token bleibt auf dem Alfred-Server. Alfred legt Zertifikat und Schlüssel am Ziel ab, prüft beide dort nach und lädt den Dienst neu. Einrichten geht nur in einem freigegebenen Change.
+- **Erneuerung von selbst**: Täglich um 05:40 erneuert Alfred Zertifikate, sobald 40 % der Laufzeit übrig sind. Das passt auch zu den kürzeren Laufzeiten, die Let's Encrypt für 2027 und 2028 angekündigt hat. Schlägt etwas fehl oder liefert der Dienst noch das alte Zertifikat aus, kommt eine Meldung.
+- **GitLab in der Lückenprüfung**: Selbst installiertes GitLab wird als eigenes Produkt geprüft, bei der Community Edition ohne Lücken, die nur die Enterprise Edition betreffen. Realfall 30.12.: Für den GitLab-Server erschienen bisher nur Meldungen zu Systempaketen.
+- **Fehlende Angaben fallen beim Planen auf**: Geplante Aufgaben, DNS-Einträge und Proxy-Hosts werden schon vor der Freigabe auf Pflichtangaben geprüft, einmalige Termine auch darauf, ob sie nach dem Beginn des Changes liegen. Realfälle 30.12.: Zwei Changes hielten deshalb erst im Lauf an.
+- **Kurze Störungen bei Let's Encrypt halten keinen Change mehr an**: Beim Anlegen eines Proxy-Hosts und beim Erneuern eines Zertifikats wiederholt Alfred bis zu zweimal, wenn Let's Encrypt vorübergehend gestört ist. Mengenbegrenzungen und abgelehnte Prüfungen wiederholt er nie. Realfall 30.12.: Derselbe Schritt hielt fünfmal an und gelang dann unverändert.
+
 ### Fixed — Antworten brechen nicht mehr an halben Emojis ab (v2058)
 - **Werkzeugergebnisse werden bereinigt**: Kürzt ein Werkzeug seinen Text mitten in einem Emoji, bleibt ein halbes Zeichen übrig, und der Modellanbieter weist die ganze Anfrage ab. Der Schutz davor galt bisher nur für einfache Texte, jetzt auch für Werkzeugergebnisse, Werkzeug-Eingaben und gestreamte Antworten. Realfall 30.12.: Zwei Antworten endeten mit „Sorry, I encountered an error“, beide nach einer Suche in der Vorfalls-Historie.
 - **Korrigierte Changes halten ihren neuen Termin ein**: Wurde ein angehaltener Change korrigiert und auf später verschoben, lief er nach der Freigabe sofort weiter. Jetzt wartet er bis zum geplanten Zeitpunkt und meldet ihn. Realfall 30.12.: Vaultwarden-Update, verschoben auf die nächste Nacht.

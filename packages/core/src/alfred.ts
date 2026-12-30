@@ -479,6 +479,8 @@ export class Alfred {
   private fernzugangNamenAuffrischen?: () => Promise<void>;
   /** I1 — Fernzugriff-Skill (Sammler) und letzte Host-Bestände der Discovery */
   private fernzugriffRef?: import('./fernzugriff/fernzugriff-skill.js').FernzugriffSkill;
+  /** v2059 — Let's-Encrypt-Zertifikate per DNS-01 (nur mit Cloudflare-Zugang) */
+  private zertifikate?: import('./infrastruktur/zertifikate/dienst.js').ZertifikatsDienst;
   /** Schwachstellen-Überwachung — Lauf anstoßen (nach der CMDB-Discovery, damit Neues nicht bis 06:00 wartet) */
   private schwachstellenAnstoss?: (grund: string) => boolean;
   /** v1982 — „Change vorschlagen“ für eine Komponente (Web/App): A2-Planung sofort, auch wenn heute schon versucht */
@@ -7506,6 +7508,36 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
           protokoll: (msg, daten) => this.logger.info(daten, msg),
         }));
         this.logger.info('I8c Windows-AD-Skill registriert');
+        // v2059 — Let's-Encrypt-Zertifikate per DNS-01; das Cloudflare-Token bleibt im Skill auf diesem Server
+        const cfDns = skillRegistry.get('cloudflare_dns');
+        if (cfDns) {
+          const { ZertifikatsDienst } = await import('./infrastruktur/zertifikate/dienst.js');
+          const { zielAblage } = await import('./infrastruktur/zertifikate/ablage.js');
+          const { txtSichtbarkeit } = await import('./infrastruktur/zertifikate/dns.js');
+          const { TlsZertifikateSkill } = await import('./infrastruktur/zertifikate/tls-zertifikate-skill.js');
+          const schlafe = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+          const cf = async (input: Record<string, unknown>) => {
+            const r = await skillSandbox.execute(cfDns, input, { userId: ownerAd() ?? '', platform: 'api', chatId: '', conversationId: '' } as never);
+            if (!r.success) throw new Error(`Cloudflare: ${String(r.error ?? 'Fehler').slice(0, 200)}`);
+            return r.data as { id?: string } | undefined;
+          };
+          this.zertifikate = new ZertifikatsDienst({
+            ordner: path.join(datenOrdner, 'zertifikate'),
+            acme: {
+              abruf: async (url, init) => { const x = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(30_000) }); return { status: x.status, kopf: (n) => x.headers.get(n), text: await x.text() }; },
+              txtSetzen: async (domain, name, content) => {
+                const id = (await cf({ action: 'create_record', domain, type: 'TXT', name, content, ttl: 60, proxied: false }))?.id;
+                if (!id) throw new Error('Cloudflare: TXT-Eintrag ohne ID');
+                return async () => { await cf({ action: 'delete_record', domain, record_id: id }); };
+              },
+              txtSichtbar: txtSichtbarkeit(schlafe), schlafe,
+            },
+            ...zielAblage((zugang, skript, eingabe) => { if (!this.fernzugriffRef) throw new Error('Fernzugriff nicht verfügbar'); return this.fernzugriffRef.rootBaustein(zugang, skript, 'zertifikat', eingabe); }, schlafe),
+            protokoll: (msg, daten) => this.logger.info(daten, msg),
+          });
+          skillRegistry.register(new TlsZertifikateSkill(this.zertifikate));
+          this.logger.info('v2059 TLS-Zertifikate-Skill registriert');
+        }
         // I8d — Failover-Cluster und SQL-Vorbereitung über feste Bausteine (nur in Changes außer status/gmsa_pruefen)
         const { WindowsClusterSkill } = await import('./infrastruktur/windows-cluster-skill.js');
         skillRegistry.register(new WindowsClusterSkill({
@@ -8358,6 +8390,20 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             return { ok: true, zaehler: { befunde: r.befunde.length, neu: pr.neu.length, geloest: pr.geloest.length, fehler: r.fehler.length } };
           },
         });
+        // v2059 — Let's-Encrypt-Zertifikate erneuern, bevor sie ablaufen, und am Ziel nachlesen
+        this.registriereJob({
+          key: 'tls-zertifikate', beschreibung: 'Let\'s-Encrypt-Zertifikate per DNS-01: ab 40 % Restlaufzeit erneuern, am Ziel ablegen und nachlesen → Problems + Telegram',
+          takt: { art: 'taeglich', um: '05:40' }, bereich: 'global', slot: true, timeoutMin: 60,
+          run: async () => {
+            if (!this.zertifikate || !ownerFz()) return { ok: true, zaehler: { aktiv: 0, erneuert: 0, befunde: 0, neu: 0 } };
+            const r = await this.zertifikate.pflege();
+            const datum = new Date().toLocaleString('de-AT', { timeZone: 'Europe/Vienna', dateStyle: 'short', timeStyle: 'short' });
+            const pr = r.geprueft.size ? await infraProblems(r.befunde, { docId: 'tägliche Zertifikatsprüfung', datum }, { hosts: r.geprueft, alle: false, kategorien: new Set(['pki']), schluessel: (k) => /^pki:[^:]+:le-/.test(k) }) : undefined;
+            if (pr?.neu.length) await this.meldeOhneModell(`🔐 Zertifikate ${datum}:\n${r.befunde.map(b => `• ${b.schwere === 'hoch' ? '🔴' : '🟠'} ${b.bereich}: ${b.text}`).join('\n')}`).catch(() => undefined);
+            this.logger.info({ aktiv: r.aktiv, erneuert: r.erneuert, befunde: r.befunde.map(b => b.text), neu: pr?.neu.length ?? 0, geloest: pr?.geloest.length ?? 0 }, 'v2059 Zertifikatsprüfung');
+            return { ok: true, zaehler: { aktiv: r.aktiv, erneuert: r.erneuert.length, befunde: r.befunde.length, neu: pr?.neu.length ?? 0 } };
+          },
+        });
         // I8e Etappe 3 Task 9 — Linux-SQL-Server (alle Linux-Zugänge; ohne SQL Server übersprungen): TLS-Zertifikat- und Keytab-Ablauf aus `linux_sql status` → Problems (Kategorie
         // ueberwachung, wiederkehrend). Eigener Job statt Windows-Überwachung: dort ist die Quelle PowerShell, hier der Linux-Skill.
         this.registriereJob({
@@ -9018,10 +9064,13 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                   (err, out, fehl) => (err ? nein(new Error(letzteZeile(String(fehl || err.message)))) : ok(out)))),
               });
               // v2043 (Etappe D) — Windows und SQL Server, Netzwerkgeräte, Alfred selbst
-              const { microsoftBestand, geraeteBestand, eigenerBestand, msSpeicher } = await import('./infrastruktur/schwachstellen/bestand-d.js');
+              const { microsoftBestand, geraeteBestand, gitlabBestand, eigenerBestand, msSpeicher } = await import('./infrastruktur/schwachstellen/bestand-d.js');
               const microsoft = await microsoftBestand({ windows: zugaenge.filter(z => z.system === 'windows').map(z => z.name), linux: e.r.hosts.map(h => h.host),
                 ausfuehren: (host, befehl) => fz.ausfuehrenIntern(host, befehl, false, 120_000), aus: vmAus,
                 bekannteSql: (await repo.komponenten(o)).filter(k => k.name.startsWith('sql-server')).map(k => ({ host: k.host, name: k.name })) });
+              const gitlab = await gitlabBestand({ linux: e.r.hosts.map(h => h.host), ausfuehren: (host, befehl) => fz.ausfuehrenIntern(host, befehl, false, 60_000),
+                bekannt: (await repo.komponenten(o)).filter(k => k.name === 'gitlab' && k.anwendung?.startsWith('GitLab')).map(k => k.host),
+                erreichbar: (host) => { const ip = zugaenge.find(z => z.name === host)?.host; return proxies.some(p => p.forwardHost === host || (!!ip && p.forwardHost === ip)); } });
               const geraete = geraeteBestand((await cmdbFz.listAssets(o, { assetType: 'network_device' } as never).catch(() => [] as Awaited<ReturnType<typeof cmdbFz.listAssets>>)).filter(a => a.assetType === 'network_device') as never);
               const { fileURLToPath } = await import('node:url');
               const eigene = await eigenerBestand(path.dirname(fileURLToPath(import.meta.url)));
@@ -9041,7 +9090,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 luecken: [
                   ...ohneZugang.map(v => ({ host: v.name, name: 'ohne-fernzugang', grund: `kein Fernzugang (${v.typ === 'lxc' ? 'LXC' : 'VM'}${v.vmid ? ` ${v.vmid}` : ''}${v.node ? ` auf ${v.node}` : ''}) — Betriebssystem und Software nicht geprüft` })),
                 ],
-                microsoft: [...microsoft, ...(vz?.microsoft ?? [])], msSpeicher: msSpeicher(path.resolve(datenOrdner, 'msrc')), geraete, eigene,
+                microsoft: [...microsoft, ...(vz?.microsoft ?? [])], msSpeicher: msSpeicher(path.resolve(datenOrdner, 'msrc')), geraete: [...geraete, ...gitlab], eigene,
                 amHostScan: sbom,
                 hosts: e.r.hosts.map(h => ({ host: h.host, ...(h.os ? { os: h.os } : {}), ...(h.fehler === 'kein apt-System' ? { ohneApt: true } : h.fehler?.startsWith('Container: ') ? { hinweis: `Container nicht lesbar — ${h.fehler.slice(11, 160)}` } : h.fehler ? { fehler: vmAus(h.host) ? 'VM ist ausgeschaltet' : h.fehler } : {}), sicherheit: h.apt.filter(a => a.sicherheit).map(a => ({ paket: a.paket, alt: a.alt, neu: a.neu })) })),
                 abruf: async (url, init) => { const x = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(60_000) }); return { ok: x.ok, status: x.status, json: () => x.json() }; },

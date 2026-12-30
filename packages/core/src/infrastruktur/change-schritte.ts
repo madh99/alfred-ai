@@ -113,6 +113,7 @@ export const FESTE_AUSGABEN: Readonly<Record<string, string>> = {
   // Wortlaut aus spnLesenText (windows-ad-linux.ts) — positiv nur „SPN_EINDEUTIG“ und „genau einmal“; „SPN_PROBLEM“, „MEHRFACH“,
   // „an einem anderen Konto“ gehören in nichtEnthalten (spn_lesen meldet auch einen Befund als Erfolg)
   'windows_ad.spn_lesen': 'SPN_EINDEUTIG — {spn}: genau einmal ({dn})',
+  'tls_zertifikate.status': '- {name}: {domains} → {zugang}:{ordner}, gültig bis {datum} ({aussteller}) — ZERTIFIKAT_OK, ausgeliefert | ZERTIFIKAT_OK',
   // Wortlaut aus windows-pki-skill.ts (fremd_csr_ausstellen); „NICHT wie verlangt“/„BEFUNDE“ sind Fehlschläge der Aktion
   // Ruling R44 — Wortlaut aus bewerteLizenz (skills windows-fabrik.ts); „WINDOWS_NICHT_LIZENZIERT“ meldet die Aktion selbst als Fehlschlag
   'proxmox.windows_lizenz': 'WINDOWS_LIZENZIERT {name}: {edition} ({kanal}), gültig bis {datum} ({n} Tage) | WINDOWS_LIZENZIERT {name}: {edition} ({kanal}), unbefristet | (Testversion)',
@@ -308,6 +309,8 @@ const SELBST_GEPRUEFT_JE_SKILL: Readonly<Record<string, ReadonlySet<string>>> = 
     'knoten_standby']),
   // Owner 27.11. — Portainer: image_setzen liest Datei und Container (Config.Image, running) zurück; zurücksetzen prüft Datei-Hash und Container
   portainer: new Set(['image_setzen', 'stack_zuruecksetzen']),
+  // v2059 — Namen, Laufzeit, Kette und Schlüssel vor dem Ablegen geprüft, Hashes am Ziel nachgelesen; Entfernen bestätigt das Ziel
+  tls_zertifikate: new Set(['probe', 'einrichten', 'erneuern', 'entfernen']),
 };
 /**
  * I8e Paket 2 Task 3 — Aktionen, die immer einen echten Rückweg brauchen, auch beim Neuaufbau: cluster_anlegen wirkt auf alle drei
@@ -317,6 +320,9 @@ const RUECKWEG_PFLICHT_JE_SKILL: Readonly<Record<string, ReadonlyMap<string, { s
   // Task 5 — ag_anlegen wirkt auf alle drei Knoten und den Cluster: Rückweg genau linux_ha.ag_entfernen
   // Task 6 — ag_failover: Rückweg genau ag_failover zurück zum bisherigen Primär (zugang und ziel vertauscht)
   // Owner 27.11. — Portainer: image_setzen sichert die bisherige Stack-Datei, Rückweg genau stack_zuruecksetzen auf demselben Zugang und Stack
+  tls_zertifikate: new Map([
+    ['einrichten', { skill: 'tls_zertifikate', aktion: 'entfernen', text: 'tls_zertifikate.entfernen (name wie einrichten)', parameter: (hin, rueck) => (hin.name === rueck.name ? undefined : `entfernen: name = ${String(hin.name)} wie einrichten`) }],
+  ]),
   portainer: new Map([
     ['image_setzen', { skill: 'portainer', aktion: 'stack_zuruecksetzen', text: 'portainer.stack_zuruecksetzen (zugang, stack wie image_setzen)', parameter: gleicherStack }],
   ]),
@@ -439,6 +445,8 @@ const OHNE_RUECKWEG_JE_SKILL: Readonly<Record<string, ReadonlySet<string>>> = {
   linux_sql: new Set(['sicherung_jetzt', 'wiederherstellen_pruefen', 'kettengrenzen_uebernehmen', 'hadr_fortsetzen']),
   // I8e Paket 2 Task 4 — fencing_belegen schreibt nur die Beleg-Datei des Knotens (nichts am Cluster oder an Diensten)
   linux_ha: new Set(['fencing_belegen']),
+  // v2059 — die Probe legt nichts ab, ein erneuertes Zertifikat ersetzt nur das alte derselben Namen
+  tls_zertifikate: new Set(['probe', 'erneuern']),
 };
 
 /** Skills, die Changes nie als Schritt benutzen dürfen (Planung/Freigabe selbst, Gerätesteuerung, eigene Software) */
@@ -794,6 +802,7 @@ export function kaefigGrenze(roh: string): string | undefined {
 export function aktionsArt(skill: string, aktion: string, parameter?: Record<string, unknown>): AktionsArt {
   // v1628 — pruefen (Verbindung, sudo, Käfig-Selbsttest) und liste ändern am Host nichts (Realfall 24.10.: Vorlagen-Beweis)
   if (skill === 'fernzugriff') return aktion === 'lesen' || aktion === 'pruefen' || aktion === 'liste' || aktion === 'datenbank_inventar' || (aktion === 'ausfuehren' && befehlsklasse(String(parameter?.befehl ?? '')) === 'lesen') ? 'lesen' : 'aendern';
+  if (skill === 'tls_zertifikate') return aktion === 'status' ? 'lesen' : 'aendern';
   // v1676 — Realfall 26.10. (Matrix E): der GitLab-Skill liest nur (Projekte, Registry-Tags mit Digest) — „gitlab.registry ist nicht lesend“
   if (skill === 'gitlab') return 'lesen';
   // I8c — windows_ad: nur status liest; alle Bausteine ändern
@@ -839,7 +848,7 @@ export interface PruefKontext {
 
 /** I8e — Betriebssystem, auf dem die Aktionen eines Skills laufen (Schlüssel = Skillname); fernzugriff gehört nicht dazu (läuft auf beiden) */
 export const ZIELSYSTEM: Readonly<Record<string, 'linux' | 'windows'>> = {
-  linux_sql: 'linux', linux_ha: 'linux', portainer: 'linux', // Owner 27.11. — Portainer läuft auf Linux-Docker-Hosts
+  linux_sql: 'linux', linux_ha: 'linux', tls_zertifikate: 'linux', portainer: 'linux', // Owner 27.11. — Portainer läuft auf Linux-Docker-Hosts
   windows_ad: 'windows', windows_pki: 'windows', windows_cluster: 'windows',
   sql_server: 'windows', pki_lab: 'windows',
 };
@@ -1193,6 +1202,8 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
       const minZl = (sk as { mindestZeitlimitS?: (a: string) => number | undefined }).mindestZeitlimitS?.(schritt.aktion);
       if (minZl !== undefined && schritt.zeitlimitS < minZl) f.push(`${wo}: zeitlimitS ${schritt.zeitlimitS} zu klein für ${schritt.skill}.${schritt.aktion} — mindestens ${minZl} s (Baustein-Zeitgrenze + 60 s)`);
       if (fe) f.push(`${wo}: ${fe}`);
+      // v2059 — einmaliger Termin muss nach dem Beginn des Changes liegen, sonst scheitert der Schritt erst im Lauf
+      if (!fe && schritt.skill === 'scheduled_task' && schritt.aktion === 'create' && schritt.parameter.schedule_type === 'once' && plan.geplantAb && Date.parse(String(schritt.parameter.schedule_value)) <= Date.parse(plan.geplantAb)) f.push(`${wo}: schedule_value ${String(schritt.parameter.schedule_value)} liegt nicht nach dem Beginn des Changes (${plan.geplantAb})`);
       zielSystemFehler(schritt.skill, schritt.parameter, wo, f, ctx);
       const einordnung = aktionsArt(schritt.skill, schritt.aktion, schritt.parameter);
       schritt.einordnung = einordnung;

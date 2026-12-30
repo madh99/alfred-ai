@@ -118,6 +118,70 @@ export class ScheduledTaskSkill extends Skill {
     }
   }
 
+  /**
+   * v2059 — Realfälle 30.12. (21b635e8: Termin in der Vergangenheit, 35d571ed: description fehlte): beides fiel erst beim Ausführen auf und
+   * hielt den Change an. Dieselben Prüfungen laufen jetzt schon bei der Planung (eingabeFehler) und unverändert beim Anlegen.
+   */
+  pruefeEingabe(input: Record<string, unknown>): string | undefined {
+    const action = input.action as ScheduledTaskAction;
+    if (action === 'enable' || action === 'disable' || action === 'delete') return typeof input.action_id === 'string' && input.action_id.trim() ? undefined : `Missing required field "action_id" for ${action} action`;
+    if (action !== 'create') return undefined;
+    const name = input.name, description = input.description, skillName = input.skill_name, promptTemplate = input.prompt_template;
+    const scheduleType = input.schedule_type as string | undefined, scheduleValue = input.schedule_value as string | undefined;
+
+    if (!name || typeof name !== 'string') {
+      return 'Missing required field "name" for create action';
+    }
+    if (!description || typeof description !== 'string') {
+      return 'Missing required field "description" for create action';
+    }
+    if (!scheduleType || !['cron', 'interval', 'once', 'mail'].includes(scheduleType)) {
+      return 'Missing or invalid "schedule_type". Must be "cron", "interval", "once", or "mail"';
+    }
+    if (!scheduleValue || typeof scheduleValue !== 'string') {
+      return 'Missing required field "schedule_value" for create action';
+    }
+    if ((!skillName || typeof skillName !== 'string') && !promptTemplate) {
+      return 'Missing required field "skill_name" (or "prompt_template") for create action';
+    }
+
+    // Validate schedule_value based on type
+    if (scheduleType === 'interval') {
+      const minutes = parseInt(scheduleValue, 10);
+      if (isNaN(minutes) || minutes <= 0) {
+        return 'For interval schedule, value must be a positive number of minutes';
+      }
+    }
+    if (scheduleType === 'cron') {
+      const parts = scheduleValue.trim().split(/\s+/);
+      if (parts.length !== 5) {
+        return 'Cron expression must have 5 fields: minute hour dayOfMonth month dayOfWeek';
+      }
+    }
+    if (scheduleType === 'mail') {
+      // v1211 — Mail-Auslöser: JSON mit account/from/subject, mindestens from oder subject
+      let regel: Record<string, unknown> | undefined;
+      try { regel = JSON.parse(scheduleValue); } catch { regel = undefined; }
+      const text = (v: unknown) => typeof v === 'string' && v.trim().length > 0;
+      if (!regel || typeof regel !== 'object' || Array.isArray(regel) || (!text(regel.from) && !text(regel.subject))) {
+        return 'For mail schedule, value must be a JSON string like {"account":"outlook","from":"service@awattar.com","subject":"Rechnung"} with at least "from" or "subject"';
+      }
+      if (!promptTemplate) {
+        return 'For mail schedule, "prompt_template" is required — it runs once per matching new e-mail with the message reference attached';
+      }
+    }
+    if (scheduleType === 'once') {
+      const date = new Date(scheduleValue);
+      if (isNaN(date.getTime())) {
+        return 'For once schedule, value must be a valid ISO date string';
+      }
+      if (date.getTime() <= Date.now()) {
+        return 'The scheduled time is in the past. Please specify a future time.';
+      }
+    }
+    return undefined;
+  }
+
   private async createAction(
     input: Record<string, unknown>,
     context: SkillContext,
@@ -130,21 +194,9 @@ export class ScheduledTaskSkill extends Skill {
     const skillInput = input.skill_input as Record<string, unknown> | undefined;
     const promptTemplate = input.prompt_template as string | undefined;
 
-    if (!name || typeof name !== 'string') {
-      return { success: false, error: 'Missing required field "name" for create action' };
-    }
-    if (!description || typeof description !== 'string') {
-      return { success: false, error: 'Missing required field "description" for create action' };
-    }
-    if (!scheduleType || !['cron', 'interval', 'once', 'mail'].includes(scheduleType)) {
-      return { success: false, error: 'Missing or invalid "schedule_type". Must be "cron", "interval", "once", or "mail"' };
-    }
-    if (!scheduleValue || typeof scheduleValue !== 'string') {
-      return { success: false, error: 'Missing required field "schedule_value" for create action' };
-    }
-    if ((!skillName || typeof skillName !== 'string') && !promptTemplate) {
-      return { success: false, error: 'Missing required field "skill_name" (or "prompt_template") for create action' };
-    }
+    const fehler = this.pruefeEingabe({ ...input, action: 'create' });
+    if (fehler) return { success: false, error: fehler };
+    if (!name || !description || !scheduleType || !scheduleValue) return { success: false, error: 'Missing required field' }; // für die Typen; oben geprüft
 
     // v595: validate skill_input.action against target skill's enum (prevents hallucinated actions)
     if (skillName && skillInput && this.skillRegistry) {
@@ -152,41 +204,6 @@ export class ScheduledTaskSkill extends Skill {
       // v861 — heal:true: eindeutige Synonym-Halluzinationen korrigieren statt ablehnen.
       const check = validateSkillAction(this.skillRegistry, skillName, skillInput, { heal: true });
       if (!check.ok) return { success: false, error: check.error };
-    }
-
-    // Validate schedule_value based on type
-    if (scheduleType === 'interval') {
-      const minutes = parseInt(scheduleValue, 10);
-      if (isNaN(minutes) || minutes <= 0) {
-        return { success: false, error: 'For interval schedule, value must be a positive number of minutes' };
-      }
-    }
-    if (scheduleType === 'cron') {
-      const parts = scheduleValue.trim().split(/\s+/);
-      if (parts.length !== 5) {
-        return { success: false, error: 'Cron expression must have 5 fields: minute hour dayOfMonth month dayOfWeek' };
-      }
-    }
-    if (scheduleType === 'mail') {
-      // v1211 — Mail-Auslöser: JSON mit account/from/subject, mindestens from oder subject
-      let regel: Record<string, unknown> | undefined;
-      try { regel = JSON.parse(scheduleValue); } catch { regel = undefined; }
-      const text = (v: unknown) => typeof v === 'string' && v.trim().length > 0;
-      if (!regel || typeof regel !== 'object' || Array.isArray(regel) || (!text(regel.from) && !text(regel.subject))) {
-        return { success: false, error: 'For mail schedule, value must be a JSON string like {"account":"outlook","from":"service@awattar.com","subject":"Rechnung"} with at least "from" or "subject"' };
-      }
-      if (!promptTemplate) {
-        return { success: false, error: 'For mail schedule, "prompt_template" is required — it runs once per matching new e-mail with the message reference attached' };
-      }
-    }
-    if (scheduleType === 'once') {
-      const date = new Date(scheduleValue);
-      if (isNaN(date.getTime())) {
-        return { success: false, error: 'For once schedule, value must be a valid ISO date string' };
-      }
-      if (date.getTime() <= Date.now()) {
-        return { success: false, error: 'The scheduled time is in the past. Please specify a future time.' };
-      }
     }
 
     // v1147 — L4: Generationen ERSETZEN statt danebenlegen. Umbauten hinterließen

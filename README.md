@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2058-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2059-blue" alt="Version">
   <img src="https://img.shields.io/badge/node-%3E%3D20-green" alt="Node">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/typescript-5.7+-blue" alt="TypeScript">
@@ -294,6 +294,7 @@ Incidents, problems (known errors, linked incidents, pattern detection), change 
 - **Website watchdog** — every published proxy domain is requested through its public address once a minute, independent of any change. Outages are reported within minutes, with reminders and an all-clear including the duration.
 - **Scheduling** — maintenance windows, blackout periods and announcement rules (e.g. 24 h / 1 h before); checked before every start.
 - **Standard changes** — reusable templates with one approval per template (bound to its fingerprint, revocable), entry checks, and series across several hosts. Blueprints bundle several changes under one approval.
+- **Certificates for internal services** — publicly trusted Let's Encrypt certificates for services that are only reachable on the LAN, issued through a DNS challenge (Cloudflare). The DNS token stays on the Alfred server; certificate and key are placed on the target, verified there and renewed automatically.
 - **Vault** — secrets encrypted with AES-256-GCM, never shown to the model or written to logs, released only inside approved changes.
 - **Evidence** — before/after comparison of containers, ports and services, per-asset check profiles, and an acceptance document (PDF/DOCX) at the end of each change.
 
@@ -327,6 +328,7 @@ Fixed, tested PowerShell/Bash building blocks over SSH (secrets via stdin only, 
 
 - Scans containers (GitHub advisories, NVD CPE, OSV, Trivy image scan) and Linux/Proxmox hosts (pending security updates), enriched with EPSS and the CISA KEV list.
 - Covers Windows and SQL Server by build number (Microsoft Security Response Center), network devices (MikroTik RouterOS, UniFi OS consoles, pfSense via NVD) and Alfred itself (installed npm packages and the app's Dart packages via OSV).
+- Covers self-managed GitLab as a product of its own, separating Community and Enterprise Edition.
 - A `mail` task with `"aktion":"schwachstellen"` starts a scan as soon as a vendor's security mail arrives, without an LLM.
 - VM templates get their own rows: Debian and Ubuntu images by the publisher's package list, Windows templates by build number.
 - Software outside the package manager (`/opt`, `/usr/local`, `/srv`) and self-built images are covered through a software bill of materials that is created on the host and evaluated centrally.

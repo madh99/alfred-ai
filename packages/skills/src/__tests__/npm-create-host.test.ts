@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { NginxProxyManagerSkill, zertifikatDeckt, hostSchalter } from '../built-in/nginx-proxy-manager.js';
+import { NginxProxyManagerSkill, leStoerung, zertifikatDeckt, hostSchalter } from '../built-in/nginx-proxy-manager.js';
 
 const ZERTS = [
   { id: 3, domain_names: ['rs.3033.at'], expires_on: '2027-02-21 14:18:09' },
@@ -144,5 +144,36 @@ describe('v2005 NPM Host-Schalter http2/websocket/block_exploits', () => {
     const w = welt([{ id: 4, domain_names: ['rdp.3033.at'], forward_host: '10.203.25.2', forward_port: 8080, http2_support: 1, allow_websocket_upgrade: 1, block_exploits: 1 }]);
     expect((await w.s.execute({ action: 'update_host', host_id: 4, block_exploits: false }, {} as never)).success).toBe(true);
     expect(w.aufrufe.find(a => a.m === 'PUT')!.b).toMatchObject({ block_exploits: 0, allow_websocket_upgrade: 1, http2_support: 1 });
+  });
+});
+
+// v2059 — Realfall 30.12. (07ca156e Schritt 27): fünfmal Halt wegen kurzer Störungen bei Let's Encrypt
+describe("v2059 NPM wiederholt bei Störungen von Let's Encrypt", () => {
+  const certbot = (t: string) => `NPM API 400: {"error":{"code":400,"message":"Certbot failed: An unexpected error occurred: ${t}"}}`;
+  it('erkennt nur Vorübergehendes', () => {
+    for (const t of ['No such authorization', 'Certificate not found', 'Error finalizing order :: Order was already processing.']) expect(leStoerung(certbot(t)), t).toBe(true);
+    for (const t of [certbot('too many certificates (5) already issued: rate limit'), certbot('Some challenges have failed.'), 'NPM API 500: Internal Error', 'NPM Auth fehlgeschlagen: 401']) expect(leStoerung(t), t).toBe(false);
+  });
+  const lauf = async (fehler: string[]) => {
+    const hosts: Array<Record<string, unknown>> = []; const w = welt(hosts); (w.s as unknown as { wartezeitenMs: number[] }).wartezeitenMs = [0, 0];
+    const i = w.s as unknown as { npmFetch: (p: string, o?: RequestInit, t?: number) => Promise<unknown> }; const alt = i.npmFetch;
+    i.npmFetch = async (p, o, t) => {
+      const r = await alt(p, o, t); const neu = o?.body && (JSON.parse(String(o.body)) as { certificate_id?: unknown }).certificate_id === 'new';
+      if (neu && o?.method === 'POST') hosts.push({ id: 60, domain_names: ['neu.example.org'], forward_host: '10.0.0.5', forward_port: 80, certificate_id: 0 });
+      const f = neu ? fehler.shift() : undefined; if (f) throw new Error(f); return r;
+    };
+    return { w, r: w.s.execute({ action: 'create_host', domain: 'neu.example.org', target_host: '10.0.0.5', target_port: 80 }, {} as never) };
+  };
+  it('zweimal gestört, dann gelungen: nur ein Host angelegt, danach nur Zertifikat nachgezogen', async () => {
+    const { w, r } = await lauf([certbot('No such authorization'), certbot('Certificate not found')]);
+    expect((await r).display).toContain('nach 3 Versuchen');
+    expect(w.aufrufe.filter(a => a.m === 'POST')).toHaveLength(1); expect(w.aufrufe.filter(a => a.m === 'PUT')).toHaveLength(2);
+  });
+  it('dauerhaft gestört: nach drei Versuchen der Fehler; Mengenbegrenzung sofort', async () => {
+    await expect((await lauf(Array(5).fill(certbot('No such authorization')))).r).rejects.toThrow('No such authorization');
+    const g = await lauf([certbot('too many certificates: rate limit')]); await expect(g.r).rejects.toThrow('rate limit'); expect(g.w.aufrufe.filter(a => a.m !== 'GET')).toHaveLength(1);
+  });
+  it('Pflichtangaben je Aktion', () => {
+    const { s } = welt([]); expect(s.pruefeEingabe({ action: 'create_host', domain: 'a.example.org' })).toContain('target_host, target_port'); expect(s.pruefeEingabe({ action: 'delete_host', host_id: 1 })).toBeUndefined(); expect(s.pruefeEingabe({ action: 'list_hosts' })).toBeUndefined();
   });
 });

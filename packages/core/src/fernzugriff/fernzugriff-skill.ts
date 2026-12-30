@@ -681,6 +681,26 @@ export class FernzugriffSkill extends Skill {
     this.deps.protokoll?.('I4c Geheimnis-Datei geschrieben', { name: z.name, pfad });
   }
 
+  /**
+   * v2059 — festes Skript eines Kern-Bausteins (Zertifikatsablage) als root auf einem Linux-Zugang; `eingabe` (z. B. ein privater
+   * Schlüssel) nur über die Standardeingabe, nie in Befehlszeile oder Protokoll. Nur aus dem Kern aufrufbar, nicht als Skill-Aktion.
+   */
+  async rootBaustein(name: string, skript: string, zweck: string, eingabe?: string, timeoutMs = 60_000): Promise<{ code: number; stdout: string; stderr: string }> {
+    const owner = this.deps.owner();
+    if (!owner) throw new Error('Kein Owner bekannt.');
+    const z = await this.zugang(owner, { name });
+    if (z.system === 'windows') throw new Error(`${z.name} ist kein Linux-Zugang`);
+    const befehl = fernBefehl(skript, true);
+    let r: SshErgebnis;
+    if (eingabe === undefined) r = await this.lauf(owner, z, befehl, timeoutMs);
+    else {
+      if (!this.deps.sshEingabe) throw new Error('Übergabe per Standardeingabe nicht verfügbar');
+      r = await this.deps.sshEingabe(this.sshZiel(z), befehl, eingabe, timeoutMs);
+    }
+    this.deps.protokoll?.('v2059 Baustein ausgeführt', { name: z.name, zweck, code: r.code, mitEingabe: eingabe !== undefined });
+    return { code: r.code, stdout: r.stdout, stderr: schwaerze(r.stderr).text };
+  }
+
   /** I4c — Geheimnis-Datei nach dem Schritt entfernen (Fehler werden gemeldet, nicht verschluckt). */
   async geheimDateiEntfernen(name: string, pfad: string): Promise<boolean> {
     const owner = this.deps.owner();
