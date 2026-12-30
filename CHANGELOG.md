@@ -5,6 +5,10 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Plan-Prüfung erkennt Kontrollen in temporären Ordnern (v2062)
+- **Kontrollen in `/tmp` und `/var/tmp` fallen schon beim Planen auf**: Prüfbefehle laufen auf dem Zielserver abgeschottet und sehen dort eigene, leere temporäre Ordner. Eine Merkdatei wird so nie gefunden, und eine Kontrolle wie „ist weggeräumt“ mit angehängter Erfolgsmeldung ist immer erfüllt. Alfred lehnt solche Pläne jetzt ab und nennt passende Alternativen. Realfall 30.12.: Der Change für die Alpbyte-Redaktion hielt an, obwohl der Schritt erfolgreich war.
+- **Weiter erlaubt**: reine Abfragen, ob es eine Datei gibt, denn sie laufen außerhalb der Abschottung.
+
 ### Fixed — Rückweg wartet nach dem Zurücksetzen auf den Server (v2061)
 - **Zurückgesetzte Server dürfen erst hochfahren**: Setzt ein Change eine VM auf ihren Snapshot zurück, wartet Alfred vor den weiteren Rückweg-Schritten auf diesem Server bis zu zehn Minuten, bis er wieder antwortet. Bisher liefen sie sofort los und konnten am noch startenden Server scheitern. Ein gelungener Rückweg endete dann als „fehlgeschlagen“.
 

@@ -554,6 +554,25 @@ describe('v1677 Rückweg kopieren', () => {
 });
 
 // Realfall 28.11. (22b399c8 Schritt 6): timedatectl im Käfig → „Failed to connect to bus“, Rückweg nahm die funktionierende Lösung zurück
+// v2062 — Realfall 30.12. (7f489a94): Prüfungen im Lese-Käfig sehen nur ein eigenes, leeres /tmp und /var/tmp
+describe('privates /tmp im Lese-Käfig', () => {
+  it('lehnt Prüfungen ab, die dort nie etwas finden oder immer grün sind', async () => {
+    const { pruefbefehlFehler, kaefigGrenze } = await import('./change-schritte.js');
+    for (const nein of ['cat /var/tmp/alpbyte-redaktion-wan-baseline.ok', 'test ! -e /var/tmp/alfred-gl250-restore-20261230 && echo OK', 'test -f /tmp/a && echo OK',
+      'grep -Fx OK "/tmp/a"', "stat -c %a '/var/tmp/a'", 'cat /var/"tmp"/a', 'T=/var/tmp; cat "$T/a"', 'cat //tmp/a', 'ls /tmp | wc -l',
+      `python3 -c 'print(open("/tmp/a").read())'`, 'cat /etc/hostname /var/tmp/a', `python3 -c 'print(open(f"/tmp/{1}").read())'`]) {
+      expect(pruefbefehlFehler(nein), nein).toMatch(/\/run\//);
+      expect(kaefigGrenze(nein), nein).toMatch(/Lese-Käfig/);
+    }
+  });
+  it('lässt echte Pfade, Suchtexte und Platzabfragen durch', async () => {
+    const { pruefbefehlFehler } = await import('./change-schritte.js');
+    for (const ok of ['cat /run/alpbyte-redaktion-wan-baseline.ok', 'cat /srv/tmp/a.ok', 'cat /srv/app/tmp/a.ok', 'cat "$D"/tmp/a.ok', 'cat /etc/tmpfiles.d/x.conf', 'cat /tmpdaten/a',
+      "grep -F '/tmp' /etc/fstab", 'df -h /tmp', 'ls -l /tmp', 'test ! -e /var/tmp/a', 'test -f /tmp/a && test ! -e /tmp/b'])
+      expect(pruefbefehlFehler(ok), ok).toBeUndefined();
+  });
+});
+
 describe('D-Bus-Werkzeuge als Prüfbefehl', () => {
   it('timedatectl/hostnamectl/resolvectl werden beim Planen abgewiesen, die Datei-Lesung nicht', async () => {
     const { pruefbefehlFehler } = await import('./change-schritte.js');

@@ -784,6 +784,12 @@ const lesebefehle = (p: Record<string, unknown> | undefined): string[] => [p?.be
  */
 /** v2012 — Docker als Aufruf oder Socket, nicht als Verzeichnis (/var/lib/docker, /etc/docker/daemon.json): dessen Platz und Dateien sind im Käfig lesbar */
 const DOCKER_AUFRUF = /(?<![\w/.-])docker\b(?!\/)|bin\/docker\b|docker\.sock\b/;
+/**
+ * v2062 — Realfall 30.12. (7f489a94 Schritt 6): Die Aktion schrieb ihre Merkdatei nach /var/tmp, die Prüfung „cat /var/tmp/…“ fand sie nie.
+ * Der Käfig hat ein eigenes, leeres /tmp und /var/tmp (PrivateTmp). Schlimmer als der Halt ist die Gegenrichtung: „test ! -e /var/tmp/x“
+ * (Rest weggeräumt?) ist dort IMMER erfüllt (29704f57). Nur ganze Pfadteile am Pfadanfang: /srv/tmp und /tmpfs bleiben erlaubt.
+ */
+const PRIVATES_TMP = /(?<![\w.}/-])\/+(?:var\/+)?tmp(?![\w-])/;
 export function kaefigGrenze(roh: string): string | undefined {
   if (befehlsklasse(roh) === 'lesen' || nurMetadaten(roh)) return undefined;
   const befehl = ohneSuchmuster(roh); // v2001 — grep-Suchtexte sind Daten
@@ -793,6 +799,8 @@ export function kaefigGrenze(roh: string): string | undefined {
   // Realfall 28.11. (22b399c8 Schritt 6): „timedatectl show … | grep -x yes“ → „Failed to connect to bus“ — die *ctl-Werkzeuge von systemd
   // sprechen D-Bus; die Aktion war erfolgreich, die Prüfung scheiterte und der Rückweg nahm die funktionierende Lösung wieder zurück
   if (/\b(timedatectl|hostnamectl|loginctl|busctl|resolvectl|networkctl|localectl)\b/.test(befehl)) return 'braucht D-Bus — im Lese-Käfig gesperrt; stattdessen den Zustand aus Dateien lesen (Zeit synchron: „ls /run/systemd/timesync/synchronized“, Rechnername: „cat /etc/hostname“) oder die Abfrage in den ausfuehren-Schritt legen und dort mit Marker-Ausgabe prüfen';
+  // ohne Anführungszeichen (/var/"tmp"/x) und Python-Vorsilben (f"/tmp/x"); "$D"/tmp bleibt als Unterordner erkennbar
+  if (PRIVATES_TMP.test(befehl.replace(/\b[bfru]{1,2}(?=["'])/gi, '').replace(/["'\\]/g, ''))) return 'sieht das echte /tmp und /var/tmp nicht — der Lese-Käfig hat dort eigene, leere Ordner (Dateien fehlen immer, „nicht vorhanden“ ist immer erfüllt). Die Datei im ausfuehren-Schritt nach /run/… (weg nach Neustart) oder in den Arbeitsordner unter /srv, /opt bzw. /var/lib schreiben und dort prüfen; nur ob es dort etwas gibt: „test ! -e /var/tmp/x“ bzw. „test -f …“ allein, ohne echo und Pipe (läuft außerhalb des Käfigs)';
   if (/\/dev\/disk\/by-(id|uuid|path|label)\b/.test(befehl)) return 'sieht /dev/disk/by-… im Lese-Käfig nicht — Geräte über „lsblk -J -o NAME,TYPE,FSTYPE,WWN,SERIAL“ ohne Gerätepfad zuordnen (liest /sys) oder „ls -l /dev/disk/by-id“ als eigenen Befehl (Leseliste)';
   if (/\b(zpool|zfs)\b/.test(befehl)) return 'zpool/zfs finden im Lese-Käfig /dev/zfs nicht — nur als eigener Befehl der Leseliste (z. B. „zpool status <pool>“, „zfs list“), nicht in Python, Pipes zu anderen Werkzeugen oder mit anderen Optionen';
   if (/\b(proxmox-backup-manager|proxmox-backup-client|pvesh|pvesm|pveum|pvecm|pvenode|qm|pct|ha-manager)\b/.test(befehl)) return 'spricht den Proxmox-Dienst über einen Socket an — im Lese-Käfig gesperrt; stattdessen die Konfiguration lesen (cat /etc/pve/… bzw. /etc/proxmox-backup/…) oder einen Befehl der Leseliste (qm list, pct list, pvesm status, pvesm list <storage>)';
