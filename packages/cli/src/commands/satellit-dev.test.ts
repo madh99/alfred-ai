@@ -101,6 +101,19 @@ describe('v1460 dev starten, neu starten, stoppen', () => {
     expect(readFileSync(path.join(d, '.alfred', 'dev.log'), 'utf8')).toContain('Alfred startet: node server.js');
   }, 60_000);
 
+  it('v2058 meldet keine Netzadresse, wenn der Dienst nur auf dem Gerät selbst lauscht', async () => {
+    const d = neu();
+    const port = await freierPort();
+    writeFileSync(path.join(d, 'server.js'), "require('http').createServer((q, r) => r.end('ok')).listen(Number(process.env.PORT), '127.0.0.1');");
+    const r = await devStarten(d, { dienst: true, start: 'node server.js', port }, 20_000, HOME);
+    expect(r).toMatchObject({ ok: true, text: expect.stringContaining('nur auf dem Gerät selbst erreichbar') });
+    expect(r).not.toHaveProperty('url');
+    const s = await devStand(d);
+    expect(s).toMatchObject({ laeuft: true, antwortet: true, hinweis: expect.stringContaining('127.0.0.1') });
+    expect(s.url).toBeUndefined();
+    await devStoppen(d, HOME);
+  }, 60_000);
+
   it('fremder Prozess auf dem Port wird nie beendet; Startfehler mit Protokoll', async () => {
     const d = neu();
     const port = await freierPort();

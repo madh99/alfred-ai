@@ -376,6 +376,25 @@ describe('I4 Ausführungsmotor', () => {
     expect(w.meldungen.some(m => m.includes('Korrektur freigegeben'))).toBe(true);
   });
 
+  it('v2058 Realfall 42bb0687: korrigierter Change mit neuem Termin wartet nach der Freigabe bis dahin', async () => {
+    const w = welt(probe(), { snapshotFehlt: true });
+    await w.motor.anstossen(); await warte(w.motor);
+    const l = w.c.lauf as ChangeLauf;
+    l.korrektur = { abSchritt: l.schritt, zeit: 'x' };
+    const jetzt = (w.motor as unknown as { jetzt(): number }).jetzt();
+    Object.assign(w.c, { fingerabdruck: 'neu', freigabeFingerabdruck: 'neu', scheduledAt: new Date(jetzt + 86_400_000).toISOString() });
+    w.snaps.add('i3probe');
+    const vorher = w.aufrufe.length;
+    await w.motor.anstossen(); await warte(w.motor);
+    await w.motor.anstossen(); await warte(w.motor);
+    expect((w.c.lauf as ChangeLauf).phase).toBe('angehalten');
+    expect(w.aufrufe.length).toBe(vorher);
+    expect(w.meldungen.filter(m => m.includes('🕒 Korrektur freigegeben'))).toHaveLength(1);
+    w.c.scheduledAt = new Date(jetzt - 1000).toISOString();
+    await w.motor.anstossen(); await warte(w.motor);
+    expect(w.c.status).toBe('completed');
+  });
+
   it('v1764 Realfall 91eb7ee9: „QEMU guest agent is not running“ → Schritt wird nach Pause wiederholt; andere Fehler nicht', async () => {
     const lauf = async (antworten: Array<{ code: number; stdout: string; stderr: string }>) => {
       const w = welt([S({ nr: 1, skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'pve3', befehl: 'qm guest exec 130 -- powershell -Command Confirm-SecureBootUEFI' }, einordnung: 'aendern', rueckweg: { keiner: 'nur lesen' } })]);

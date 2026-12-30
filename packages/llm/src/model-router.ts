@@ -117,6 +117,28 @@ const TIER_DEFAULT_EFFORT: Partial<Record<ModelTier, 'none' | 'low' | 'medium' |
   ultra_fallback: 'high', // v2008 — gleiche Gründlichkeit wie ultra
 };
 
+const HALBE_ZEICHEN = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/** v2058 — ersetzt halbe Unicode-Zeichen in allen Texten, auch in Blöcken und Werkzeug-Eingaben. Unveränderte Teile bleiben dasselbe Objekt; Bilddaten (base64) bleiben unberührt. */
+export function ohneHalbeZeichen<T>(wert: T): T {
+  if (typeof wert === 'string') return wert.replace(HALBE_ZEICHEN, '\uFFFD') as T;
+  if (Array.isArray(wert)) {
+    const neu = wert.map(x => ohneHalbeZeichen(x) as unknown);
+    return (neu.some((x, i) => x !== wert[i]) ? neu : wert) as T;
+  }
+  if (wert && typeof wert === 'object') {
+    if (Object.getPrototypeOf(wert) !== Object.prototype || (wert as { type?: unknown }).type === 'image') return wert;
+    let geaendert = false;
+    const neu = Object.entries(wert).map(([k, v]) => {
+      const k2 = ohneHalbeZeichen(k), v2 = ohneHalbeZeichen(v as unknown);
+      if (k2 !== k || v2 !== v) geaendert = true;
+      return [k2, v2] as const;
+    });
+    return (geaendert ? Object.fromEntries(neu) : wert) as T;
+  }
+  return wert;
+}
+
 /** Minimal logger interface to avoid hard pino dependency. */
 interface RouterLogger {
   info(obj: Record<string, unknown>, msg: string): void;
@@ -186,21 +208,16 @@ export class ModelRouter extends LLMProvider {
     return { provider: defaultProvider, resolvedTier: 'default' };
   }
 
-  /** Strip unpaired Unicode surrogates that cause JSON serialization errors in API requests. */
+  /**
+   * Strip unpaired Unicode surrogates that cause JSON serialization errors in API requests.
+   * v2058 — auch in Inhaltsblöcken: Werkzeugergebnisse werden oft nach Zeichenzahl gekürzt, dabei zerfällt ein Emoji in zwei Hälften.
+   * Realfall 30.12.: itsm search_history kürzte mitten in einem Emoji, OpenAI wies die ganze Anfrage ab (400 invalid_json).
+   */
   private sanitizeRequest(request: LLMRequest): LLMRequest {
-    const clean = (s: string | undefined): string | undefined => {
-      if (!s) return s;
-      // Remove lone surrogates (high without low, or low without high)
-      // eslint-disable-next-line no-control-regex
-      return s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
-    };
     return {
       ...request,
-      system: clean(request.system),
-      messages: request.messages.map(m => ({
-        ...m,
-        content: typeof m.content === 'string' ? (clean(m.content) ?? '') : m.content,
-      })),
+      system: ohneHalbeZeichen(request.system),
+      messages: request.messages.map(m => ({ ...m, content: ohneHalbeZeichen(m.content) })),
     };
   }
 
@@ -508,7 +525,8 @@ export class ModelRouter extends LLMProvider {
     throw originalErr;
   }
 
-  async *stream(request: LLMRequest): AsyncIterable<LLMStreamEvent> {
+  async *stream(anfrage: LLMRequest): AsyncIterable<LLMStreamEvent> {
+    const request = this.sanitizeRequest(anfrage); // v2058 — wie bei complete()
     const { provider, resolvedTier } = this.resolve(request.tier);
     const withEffort = this.withTierEffort(request, resolvedTier);
     // v868.3 — Billing-Cooldown: Primary überspringen, direkt Fallback-Kette

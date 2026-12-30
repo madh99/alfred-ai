@@ -513,7 +513,7 @@ export async function fuehreAus(k: GeraetKonfig, aktion: string, params: Record<
       const projekt = pfadVon(params, 'projekt', 'pfad', 'verzeichnis', ...PROJEKT_ERSATZ);
       if (!projekt || !istPfadErlaubt(projekt, lesbar) || !existsSync(projekt)) return { success: false, error: `Verzeichnis nicht freigegeben oder fehlt: ${projekt}` };
       const r = await devStand(projekt);
-      return { success: true, data: r, display: r.laeuft ? `dev läuft (PID ${r.pid})${r.url ? `: ${r.url}` : r.antwortet === false ? ' — antwortet nicht' : ''}` : 'dev läuft nicht' };
+      return { success: true, data: r, display: r.laeuft ? `dev läuft (PID ${r.pid})${r.url ? `: ${r.url}` : r.hinweis ? ` — ${r.hinweis}` : r.antwortet === false ? ' — antwortet nicht' : ''}` : 'dev läuft nicht' };
     }
     case 'git_zweig': { // v1455
       const projekt = pfadVon(params, 'projekt', 'pfad', 'verzeichnis', ...PROJEKT_ERSATZ);

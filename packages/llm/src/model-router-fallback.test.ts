@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { ModelRouter, fallbackKette, ultraFaelltZurueck, istRichtlinienAblehnung } from './model-router.js';
+import { ModelRouter, ohneHalbeZeichen, fallbackKette, ultraFaelltZurueck, istRichtlinienAblehnung } from './model-router.js';
 import type { LLMProvider } from './provider.js';
 import type { LLMResponse, MultiModelConfig } from '@alfred/types';
 
@@ -45,6 +45,35 @@ function buildRouter(tiers: Record<string, LLMProvider>, config?: Partial<MultiM
   for (const [tier, p] of Object.entries(tiers)) providersMap.set(tier, p);
   return router;
 }
+
+// v2058 — Realfall 30.12.: itsm search_history kürzte mitten in einem Emoji → OpenAI 400 invalid_json
+describe('v2058 halbe Unicode-Zeichen', () => {
+  const halb = 'Lösung \u{1F527}'.slice(0, 8);
+  const messages = [
+    { role: 'assistant', content: [{ type: 'tool_use', id: '1', name: 'itsm', input: { query: halb, liste: [halb] } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: '1', content: halb }, { type: 'text', text: 'ganz 🔧' }] },
+  ];
+  const fang = () => {
+    const gesehen: string[] = [];
+    const p = { ...mockProvider('ok', 'x'), async complete(r: unknown) { gesehen.push(JSON.stringify(r)); return { content: 'ok', model: 'x', usage: { inputTokens: 1, outputTokens: 1 } }; }, async *stream(r: unknown) { gesehen.push(JSON.stringify(r)); yield { type: 'text', text: 'x' }; } };
+    return { gesehen, router: buildRouter({ default: p as unknown as LLMProvider }) };
+  };
+  it('bereinigt Werkzeugergebnisse und Werkzeug-Eingaben in complete() und stream()', async () => {
+    const { gesehen, router } = fang();
+    expect(JSON.stringify(messages)).toMatch(/\\ud83d/); // so ginge es ohne Bereinigung hinaus
+    await router.complete({ messages } as never);
+    for await (const _ of router.stream({ messages } as never)) { /* leeren */ }
+    expect(gesehen).toHaveLength(2);
+    for (const g of gesehen) { expect(g).not.toMatch(/\\ud[89a-f]/i); expect(g).toContain('Lösung \uFFFD'); expect(g).toContain('ganz 🔧'); }
+  });
+  it('lässt Unverändertes und Bilder als dasselbe Objekt stehen', () => {
+    const heil = [{ type: 'text', text: 'ganz 🔧' }];
+    const bild = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } };
+    expect(ohneHalbeZeichen(heil)).toBe(heil);
+    expect(ohneHalbeZeichen(bild)).toBe(bild);
+    expect(ohneHalbeZeichen(undefined)).toBeUndefined();
+  });
+});
 
 // v1248 — gestreamte Antworten werden verbucht wie complete()
 describe('v1248 Stream-Kosten', () => {

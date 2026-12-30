@@ -19248,7 +19248,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
       const v = await this.devVorschlagen(k, e.angabe, e.quelle, e.hinweise ?? []);
       zeilen.push(v.success ? `▶ dev: ${k.gd.angabe ? 'Startangabe geändert' : 'Startangabe gefunden'} (${angabeText(e.angabe)}) — Bestätigung gestellt` : `⚠️ dev: ${v.error}`);
     }
-    if (k.gd.angabe?.dienst) { const d = await this.devStartenMitAngabe(k, k.gd.angabe); zeilen.push(d.ok ? `🟢 dev läuft${d.url ? `: ${d.url}` : ''}` : `🔴 dev startet nicht: ${d.text.split('\n')[0]}`); }
+    if (k.gd.angabe?.dienst) { const d = await this.devStartenMitAngabe(k, k.gd.angabe); zeilen.push(d.ok ? `🟢 dev läuft${d.url ? `: ${d.url}` : d.text.includes('nur auf dem Gerät selbst') ? ', aber nur auf dem Gerät selbst erreichbar (Dienst lauscht nicht im Heimnetz)' : ''}` : `🔴 dev startet nicht: ${d.text.split('\n')[0]}`); }
     return zeilen.length ? zeilen.join('\n') : undefined;
   }
 

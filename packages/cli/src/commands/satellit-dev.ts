@@ -223,15 +223,21 @@ export function portBesitzer(port: number): { pid?: number; cwd?: string } {
 const innerhalb = (dir: string, p: string) => { const r = path.relative(path.resolve(dir), path.resolve(p)); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
 
 /** Antwortet der Dienst? Erst https (eigene Zertifikate erlaubt — nur lokal), dann http; Status < 500 gilt als lebendig. */
-export function antwortet(port: number, pfad = '/', ms = 3000): Promise<{ ok: boolean; schema?: 'https' | 'http'; status?: number }> {
+export function antwortet(port: number, pfad = '/', ms = 3000, host = '127.0.0.1'): Promise<{ ok: boolean; schema?: 'https' | 'http'; status?: number }> {
   const versuch = (mod: typeof http | typeof https, schema: 'https' | 'http') => new Promise<{ ok: boolean; schema?: 'https' | 'http'; status?: number }>((resolve) => {
-    const req = (mod as typeof https).request({ host: '127.0.0.1', port, path: pfad, method: 'GET', timeout: ms, ...(schema === 'https' ? { rejectUnauthorized: false } : {}) }, (res) => { res.resume(); resolve({ ok: (res.statusCode ?? 500) < 500, schema, status: res.statusCode }); });
+    const req = (mod as typeof https).request({ host, port, path: pfad, method: 'GET', timeout: ms, ...(schema === 'https' ? { rejectUnauthorized: false } : {}) }, (res) => { res.resume(); resolve({ ok: (res.statusCode ?? 500) < 500, schema, status: res.statusCode }); });
     req.on('error', () => resolve({ ok: false }));
     req.on('timeout', () => { req.destroy(); resolve({ ok: false }); });
     req.end();
   });
   return versuch(https, 'https').then(r => (r.ok ? r : versuch(http, 'http')));
 }
+
+/** v2058 — Adresse fürs Heimnetz nur, wenn der Dienst dort auch antwortet. Realfall 30.12. (Alpbyte): Gemeldet wurde die Netzadresse, der Dienst lauschte nur auf 127.0.0.1. */
+export async function netzAdresse(schema: string, port: number, pfad = '/', lan = lanAdresse()): Promise<string | undefined> {
+  return lan !== '127.0.0.1' && (await antwortet(port, pfad, 3000, lan)).ok ? `${schema}://${lan}:${port}` : undefined;
+}
+export const nurAmGeraet = (schema: string, port: number): string => `nur auf dem Gerät selbst erreichbar (${schema}://127.0.0.1:${port})`;
 
 export function lanAdresse(): string {
   for (const l of Object.values(os.networkInterfaces())) for (const a of l ?? []) if (a.family === 'IPv4' && !a.internal) return a.address;
@@ -323,7 +329,7 @@ export async function devStarten(dir: string, a: StartAngabe, wartenMs = 60_000,
     if (!prozessLebt(pid)) return { ok: false, fehler: 'Prozess hat sich beendet', log: logEnde(dir) };
     if (!a.port) { if (Date.now() - ab >= 5000) { registrieren(dir, a, home); return { ok: true, pid, text: [`läuft (PID ${pid}, ohne Port)`, ...hinweise].join(' · ') }; } continue; }
     const r = await antwortet(a.port, a.pruefung ?? '/');
-    if (r.ok) { registrieren(dir, a, home); const url = `${r.schema}://${lanAdresse()}:${a.port}`; return { ok: true, pid, url, text: [`läuft: ${url}${a.pruefung ? ` (${a.pruefung} → ${r.status})` : ''}`, ...hinweise].join(' · ') }; }
+    if (r.ok) { registrieren(dir, a, home); const url = await netzAdresse(r.schema ?? 'http', a.port, a.pruefung ?? '/'); return { ok: true, pid, ...(url ? { url } : {}), text: [`läuft: ${url ?? nurAmGeraet(r.schema ?? 'http', a.port)}${a.pruefung ? ` (${a.pruefung} → ${r.status})` : ''}`, ...hinweise].join(' · ') }; }
   }
   return { ok: false, fehler: `antwortet nach ${Math.round(wartenMs / 1000)} s nicht${a.port ? ` auf Port ${a.port}` : ''} (Prozess läuft weiter)`, log: logEnde(dir) };
 }
@@ -336,12 +342,12 @@ export async function devStoppen(dir: string, home?: string): Promise<{ ok: bool
   return { ok: !prozessLebt(m.pid), text: prozessLebt(m.pid) ? `PID ${m.pid} lässt sich nicht beenden` : `dev gestoppt (PID ${m.pid})` };
 }
 
-export async function devStand(dir: string): Promise<{ laeuft: boolean; pid?: number; url?: string; antwortet?: boolean; start?: string; log: string }> {
+export async function devStand(dir: string): Promise<{ laeuft: boolean; pid?: number; url?: string; hinweis?: string; antwortet?: boolean; start?: string; log: string }> {
   const m = devMeta(dir);
   const laeuft = prozessLebt(m.pid);
-  let url: string | undefined; let ok: boolean | undefined;
-  if (laeuft && m.port) { const r = await antwortet(m.port, m.pruefung ?? '/'); ok = r.ok; if (r.ok) url = `${r.schema}://${lanAdresse()}:${m.port}`; }
-  return { laeuft, ...(m.pid ? { pid: m.pid } : {}), ...(url ? { url } : {}), ...(ok !== undefined ? { antwortet: ok } : {}), ...(m.start ? { start: m.start } : {}), log: logEnde(dir, 8) };
+  let url: string | undefined; let ok: boolean | undefined; let hinweis: string | undefined;
+  if (laeuft && m.port) { const r = await antwortet(m.port, m.pruefung ?? '/'); ok = r.ok; if (r.ok) { url = await netzAdresse(r.schema ?? 'http', m.port, m.pruefung ?? '/'); if (!url) hinweis = nurAmGeraet(r.schema ?? 'http', m.port); } }
+  return { laeuft, ...(m.pid ? { pid: m.pid } : {}), ...(url ? { url } : {}), ...(hinweis ? { hinweis } : {}), ...(ok !== undefined ? { antwortet: ok } : {}), ...(m.start ? { start: m.start } : {}), log: logEnde(dir, 8) };
 }
 
 // ── v1462 test am Gerät: eigener Ordner aus dem Zielzweig (git worktree, ohne Netz und Token), eigener Port ──

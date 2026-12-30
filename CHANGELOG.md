@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Antworten brechen nicht mehr an halben Emojis ab (v2058)
+- **Werkzeugergebnisse werden bereinigt**: Kürzt ein Werkzeug seinen Text mitten in einem Emoji, bleibt ein halbes Zeichen übrig, und der Modellanbieter weist die ganze Anfrage ab. Der Schutz davor galt bisher nur für einfache Texte, jetzt auch für Werkzeugergebnisse, Werkzeug-Eingaben und gestreamte Antworten. Realfall 30.12.: Zwei Antworten endeten mit „Sorry, I encountered an error“, beide nach einer Suche in der Vorfalls-Historie.
+- **Korrigierte Changes halten ihren neuen Termin ein**: Wurde ein angehaltener Change korrigiert und auf später verschoben, lief er nach der Freigabe sofort weiter. Jetzt wartet er bis zum geplanten Zeitpunkt und meldet ihn. Realfall 30.12.: Vaultwarden-Update, verschoben auf die nächste Nacht.
+- **Ehrliche Vorschau-Adresse**: Nach dem Start eines Projekts nennt Alfred die Adresse im Heimnetz nur, wenn der Dienst dort wirklich antwortet. Sonst steht dabei, dass er nur auf dem Gerät selbst erreichbar ist. Realfall 30.12.: Alpbyte-Vorschau auf der Ubuntu-VM.
+
 ### Fixed — Geräte aktualisieren sich zwischen zwei Folgeaufträgen (v2057)
 - **Kurze Pause fürs Update**: Hat ein Gerät eine ältere Version als der Server, wartet der nächste Folgeauftrag bis zu 15 Minuten, damit es sich aktualisieren kann. Bisher startete er sofort, und das Gerät kam nie zur Ruhe. Realfall 28./29.12.: Das MacBook blieb bei durchgehend gefüllter Warteschlange auf v2053.
 - **Neuer Anstoß**: Nach sechs Stunden Warten gibt ein Gerät das Update auf, bis es sich neu verbindet. Der Server stößt es zu Beginn der Pause wieder an, das wirkt auch bei älteren Geräteversionen.

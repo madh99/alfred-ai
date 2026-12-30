@@ -281,7 +281,9 @@ export class ChangeMotor {
   private stelleWecker(alle: CmdbChangeRequest[]): void {
     if (this.wecker) { clearTimeout(this.wecker); this.wecker = undefined; }
     const jetzt = this.jetzt();
-    const termine = alle.filter(c => c.status === 'approved').flatMap(c => [c.scheduledAt, c.ankuendigung?.start]).map(t => (t ? Date.parse(t) : NaN)).filter(t => t > jetzt && t - jetzt <= WECKER_HORIZONT_MS);
+    // v2058 — auch korrigierte, wieder freigegebene Changes mit neuem Termin
+    const korrigiert = (c: (typeof alle)[number]): boolean => c.status === 'in_progress' && !!(c.lauf as ChangeLauf | undefined)?.korrektur && !!c.freigabeFingerabdruck && c.freigabeFingerabdruck === c.fingerabdruck;
+    const termine = alle.filter(c => c.status === 'approved' || korrigiert(c)).flatMap(c => [c.scheduledAt, c.ankuendigung?.start]).map(t => (t ? Date.parse(t) : NaN)).filter(t => t > jetzt && t - jetzt <= WECKER_HORIZONT_MS);
     if (!termine.length) return;
     this.wecker = setTimeout(() => { this.wecker = undefined; void this.anstossen().catch(err => this.log('I4 Motorfehler', { fehler: (err as Error).message })); }, Math.min(...termine) - jetzt + 500);
     this.wecker.unref?.();
@@ -311,6 +313,17 @@ export class ChangeMotor {
       if (c.status === 'in_progress' && l?.phase === 'wartet_owner' && l.frage?.frist && Date.parse(l.frage.frist) <= this.jetzt() && await this.ownerFristPruefen(o, c.id)) continue; // v2029
       // v1661 — korrigierter angehaltener Change: nach der Freigabe des neuen Plans am Haltepunkt weiter
       if (c.status === 'in_progress' && l?.phase === 'angehalten' && l.korrektur && c.freigabeFingerabdruck && c.freigabeFingerabdruck === c.fingerabdruck) {
+        // v2058 — Realfall 30.12. (42bb0687, Vaultwarden): neu auf 31.12. 00:35 geplant, die Freigabe hätte ihn sofort gestartet
+        const termin = c.scheduledAt ? Date.parse(c.scheduledAt) : 0;
+        if (termin > this.jetzt()) {
+          const k = `${c.id}:${c.fingerabdruck}:korrektur-termin:${termin}`;
+          if (!this.wartenGemeldet.has(k)) {
+            this.wartenGemeldet.add(k);
+            this.log('v2058 Korrigierter Change wartet auf seinen Termin', { id: c.id, termin: c.scheduledAt });
+            await this.d.melde?.(`🕒 Korrektur freigegeben: ${c.title} (${c.id.slice(0, 8)}) läuft am ${new Date(termin).toLocaleString('de-AT', { timeZone: 'Europe/Vienna', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} Uhr ab Schritt ${l.korrektur.abSchritt} weiter`, false);
+          }
+          continue;
+        }
         this.log('I4 Korrigierter Change läuft weiter', { id: c.id, abSchritt: l.korrektur.abSchritt });
         await this.d.melde?.(`▶️ Korrektur freigegeben: ${c.title} (${c.id.slice(0, 8)}) läuft ab Schritt ${l.korrektur.abSchritt} weiter`, false);
         await this.steuern(o, c.id, 'wiederholen', 'freigabe');
