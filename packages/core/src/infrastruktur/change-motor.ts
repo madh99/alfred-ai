@@ -1102,6 +1102,16 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
     return neu;
   }
 
+  /** v2061 — bis zu 60 Versuche (10 min); antwortet der Host nicht, läuft der Rückweg weiter und meldet seinen eigenen Fehler */
+  private async warteAufSsh(id: string, zugang: string): Promise<void> {
+    for (let n = 1; n <= 60; n++) {
+      const da = await this.d.fernLesen(zugang, 'hostname', 15_000).then(() => true, () => false);
+      if (da) { this.log('v2061 Host nach dem Zurücksetzen erreichbar', { id, zugang, versuch: n }); return; }
+      await this.schlafe(this.takt.wartenAbstandMs);
+    }
+    this.log('v2061 Host nach dem Zurücksetzen nicht erreichbar', { id, zugang });
+  }
+
   private async rueckweg(o: string, c: CmdbChangeRequest, lauf: ChangeLauf, grund: string): Promise<void> {
     this.laufend.add(c.id);
     try {
@@ -1113,18 +1123,23 @@ Weiter geht es erst, wenn du über ${x.id.slice(0, 8)} entscheidest (im Chat):
       if (c.status === 'completed' && ersterVersuch) { lauf.liefVorher = await this.laufendeVms(c); delete lauf.wiederanlauf; }
       await this.d.itsm.motorSetze(o, c.id, { lauf });
       const rw = rueckwegSchritte((c.schritte ?? []) as ChangeSchritt[], lauf.ergebnisse).filter(s => !lauf.rueckweg!.some(r => r.zuSchritt === s.nr && r.ok));
-      let allesOk = true;
+      let allesOk = true; let zurueckgesetzt = lauf.rueckweg.some(r => r.ok && / ?proxmox\.rollback_snapshot ok/.test(r.text)); const erreichbar = new Set<string>();
       for (const s of rw) {
         const frisch = await this.d.itsm.hole(o, c.id);
         if (!frisch || !this.freigabeDeckt(frisch, c)) { lauf.rueckweg = [...lauf.rueckweg!, { zuSchritt: s.nr, ok: false, text: 'Freigabe deckt den Plan nicht mehr — Rückweg nicht ausgeführt', zeit: this.iso() }]; allesOk = false; break; }
         // v2020 — Zurücksetzen (herunterfahren, zurücksetzen, starten) braucht Zeit, auch wenn der gescheiterte Schritt ein kurzes Limit hatte
         const grenzeMs = Math.max(s.zeitlimitS * 1000, s.rueckweg!.aktion === 'rollback_snapshot' ? ZURUECKSETZEN_MS : 0);
+        // v2061 — nach einem Zurücksetzen fährt der Gast noch hoch: vor dem ersten SSH-Rückweg je Zugang auf eine Antwort warten, sonst
+        // scheitert das Aufräumen und der gelungene Rückweg endet als „fehlgeschlagen“ (Plan d7805faa, 30.12.)
+        const zugang = s.rueckweg!.skill === 'fernzugriff' ? String(s.rueckweg!.parameter?.name ?? '').trim() : '';
+        if (zurueckgesetzt && zugang && !erreichbar.has(zugang)) { erreichbar.add(zugang); await this.warteAufSsh(c.id, zugang); }
         const r = await this.mitGeheimnissen({ o, wofuer: `Change ${c.id.slice(0, 8)} Rückweg zu Schritt ${s.nr}`, vorgaenger: await this.vorgaenger(o, c) }, s.rueckweg!.skill!, s.rueckweg!.aktion!, s.rueckweg!.parameter ?? {}, lauf.ergebnisse, grenzeMs).catch(err => ({ ok: false, fehler: (err as Error).message }));
         const eintrag = { zuSchritt: s.nr, ok: r.ok, text: r.ok ? `${s.rueckweg!.skill}.${s.rueckweg!.aktion} ok` : String(r.fehler ?? 'gescheitert').slice(0, 300), zeit: this.iso() };
         lauf.rueckweg = [...lauf.rueckweg!, eintrag];
         await this.d.itsm.motorSetze(o, c.id, { lauf });
         this.log('I4 Rückweg-Schritt', { id: c.id, zuSchritt: s.nr, ok: r.ok });
         if (!r.ok) { allesOk = false; break; }
+        if (s.rueckweg!.skill === 'proxmox' && s.rueckweg!.aktion === 'rollback_snapshot') { zurueckgesetzt = true; erreichbar.clear(); }
       }
       // v2020 — Wiederanlauf-Garantie (Owner 24.12. „soetwas darf NICHT nochmals passieren“): was vor dem Change lief, läuft danach wieder
       const oben = await this.wiederanlauf(o, c, lauf, true);

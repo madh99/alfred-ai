@@ -5,6 +5,9 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Rückweg wartet nach dem Zurücksetzen auf den Server (v2061)
+- **Zurückgesetzte Server dürfen erst hochfahren**: Setzt ein Change eine VM auf ihren Snapshot zurück, wartet Alfred vor den weiteren Rückweg-Schritten auf diesem Server bis zu zehn Minuten, bis er wieder antwortet. Bisher liefen sie sofort los und konnten am noch startenden Server scheitern. Ein gelungener Rückweg endete dann als „fehlgeschlagen“.
+
 ### Fixed — Lesen auf Servern verfälscht keine Befehle mehr, Warnung bei abgelaufenen Paketschlüsseln (v2060)
 - **Variablen bleiben beim Lesen erhalten**: Lesebefehle laufen auf dem Zielserver in einer abgeschotteten Umgebung. Dabei wurden Ausdrücke der Form `${name}` durch Leeres ersetzt, ohne Fehlermeldung. Realfall 30.12.: Ein Change hielt an einer Prüfung an, obwohl auf dem GitLab-Server alles stimmte.
 - **Abgelaufene Schlüssel von Paketquellen fallen auf**: Der tägliche Lauf liest das Ablaufdatum der Schlüssel aller aktiven Paketquellen und warnt 30 Tage vorher. Realfall 30.12.: Der Schlüssel der GitLab-Quelle war seit Februar abgelaufen. Seitdem waren neue Versionen auf dem Server unsichtbar, und die Update-Übersicht sah unauffällig aus.

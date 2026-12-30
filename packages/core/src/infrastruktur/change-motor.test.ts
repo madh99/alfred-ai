@@ -77,6 +77,19 @@ describe('Wiederanlauf-Garantie', () => {
     expect(r.l.wiederanlauf?.[0]).toMatchObject({ vmid: 142, ok: true });
     expect(r.meldungen.some(m => m.includes('automatisch wieder gestartet'))).toBe(true);
   });
+  it('v2061: nach dem Zurücksetzen wartet der SSH-Rückweg, bis der Gast antwortet; ohne Zurücksetzen kein Warten', async () => {
+    for (const mitReset of [true, false]) {
+      const w = welt([
+        S({ nr: 1, skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'gast', befehl: 'touch /run/a' }, einordnung: 'aendern', rueckweg: { skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'gast', befehl: 'RUECK' } } }),
+        S({ nr: 2, skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'gast', befehl: 'UPDATE' }, einordnung: 'aendern', beiFehler: 'rueckweg', rueckweg: mitReset ? { skill: 'proxmox', aktion: 'rollback_snapshot', parameter: { vmid: 142, name: 'vor' } } : { skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'gast', befehl: 'ZURUECK' } } }),
+      ]);
+      let proben = 0; let oben = !mitReset;
+      w.deps.fernLesen = async () => { proben++; if (proben < 4) throw new Error('connect timeout'); oben = true; return 'gast'; };
+      w.deps.fernAusfuehren = async (_n, b) => (b === 'UPDATE' ? { code: 1, stdout: '', stderr: 'kaputt' } : b === 'RUECK' && !oben ? { code: 255, stdout: '', stderr: 'Connection refused' } : { code: 0, stdout: '', stderr: '' });
+      await new ChangeMotor(w.deps).anstossen(); for (let i = 0; i < 40; i++) await new Promise(r => setTimeout(r, 5));
+      expect(w.c.status).toBe('rolled_back'); expect(proben).toBe(mitReset ? 4 : 0);
+    }
+  });
   it('gelungener Rückweg, der die VM ausgeschaltet zurücklässt: auch dann starten; einzelne Startfehler wiederholen', async () => {
     const r = await lauf(plan({ skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'pve1', befehl: 'RUECK' } }), { startFehler: 2 });
     expect(r.an()).toBe(true); expect(r.starts()).toBe(3); expect(r.c.status).toBe('rolled_back');
