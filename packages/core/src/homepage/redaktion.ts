@@ -114,6 +114,37 @@ export function pruefeFelder(roh: unknown): { felder: Record<string, unknown> } 
   return Object.keys(felder).length ? { felder } : { fehler: 'felder: mindestens ein Feld angeben' };
 }
 
+export const BEITRAGSFELDER = ['art', 'thema', 'titel', 'vorschau', 'datum', 'bild', 'abschnitte', 'knopf'] as const;
+const SPRACHE = /^[a-z]{2}$/;
+
+/** v2065 — News und Blog: Werte und Pflichtfelder prüft die Redaktion, hier nur Form und Unbekanntes. „keiner“ entfernt thema, bild oder knopf. */
+export function pruefeBeitrag(roh: unknown): { felder: Record<string, unknown> } | { fehler: string } {
+  if (typeof roh !== 'object' || roh === null || Array.isArray(roh)) return { fehler: `beitragsfelder: Objekt mit ${BEITRAGSFELDER.join(', ')}` };
+  const felder: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(roh)) {
+    if (!(BEITRAGSFELDER as readonly string[]).includes(k)) return { fehler: `beitragsfelder.${k.slice(0, 40)} gibt es nicht — möglich: ${BEITRAGSFELDER.join(', ')}. Zustand, Termin und Reihenfolge ändert nur die Redaktion` };
+    if (k === 'abschnitte') {
+      if (!Array.isArray(v) || !v.length || v.some(a => typeof a !== 'object' || a === null || Array.isArray(a))) return { fehler: 'beitragsfelder.abschnitte: Liste mit titel, text und schritte' };
+      felder[k] = v;
+    } else if (k === 'bild' || k === 'knopf') {
+      const schluessel = k === 'bild' ? 'motiv' : 'ziel';
+      const wert = (v as Record<string, unknown> | null)?.[schluessel];
+      if (v !== null && (typeof v !== 'object' || typeof wert !== 'string' || !wert)) return { fehler: `beitragsfelder.${k}: ${schluessel} angeben` };
+      felder[k] = v === null || wert === 'keiner' ? null : v;
+    } else {
+      if (typeof v !== 'string' || !v.trim()) return { fehler: `beitragsfelder.${k}: Text` };
+      felder[k] = k === 'thema' && v === 'keiner' ? null : v;
+    }
+  }
+  return Object.keys(felder).length ? { felder } : { fehler: 'beitragsfelder: mindestens ein Feld angeben' };
+}
+
+const spracheTeil = (s?: string): string | undefined => {
+  if (s === undefined) return undefined;
+  if (!SPRACHE.test(s)) throw new Error('sprache: zwei Kleinbuchstaben, z. B. en');
+  return s;
+};
+
 export interface RedaktionDeps {
   datei: string;
   token: (name: string) => Promise<string>;
@@ -176,10 +207,19 @@ export class HomepageRedaktion {
     throw new Error(`Redaktion: HTTP ${r.status}${typeof grund === 'string' ? ` — ${grund.slice(0, 400)}` : ''}`);
   }
 
-  async projekte(): Promise<{ fassung: number; projekte: Array<Record<string, unknown>> }> {
-    const r = await this.rufe('GET', '/alfred/projekte') as { fassung?: unknown; projekte?: unknown };
+  async projekte(sprache?: string): Promise<{ fassung: number; projekte: Array<Record<string, unknown>> }> {
+    const l = spracheTeil(sprache);
+    const r = await this.rufe('GET', `/alfred/projekte${l ? `?sprache=${l}` : ''}`) as { fassung?: unknown; projekte?: unknown };
     if (!Array.isArray(r.projekte)) throw new Error('Unerwartete Antwort der Redaktion (projekte fehlt)');
     return { fassung: Number(r.fassung), projekte: r.projekte as Array<Record<string, unknown>> };
+  }
+
+  /** Veröffentlichte Beiträge und die erlaubten Werte (Arten, Themen, Bilder, Ziele) */
+  async beitraege(sprache?: string): Promise<{ fassung: number; beitraege: Array<Record<string, unknown>>; erlaubt: Record<string, Array<Record<string, unknown>>> }> {
+    const l = spracheTeil(sprache);
+    const r = await this.rufe('GET', `/alfred/beitraege${l ? `?sprache=${l}` : ''}`) as { fassung?: unknown; beitraege?: unknown; erlaubt?: unknown };
+    if (!Array.isArray(r.beitraege) || typeof r.erlaubt !== 'object' || r.erlaubt === null) throw new Error('Unerwartete Antwort der Redaktion (beitraege fehlt)');
+    return { fassung: Number(r.fassung), beitraege: r.beitraege as Array<Record<string, unknown>>, erlaubt: r.erlaubt as Record<string, Array<Record<string, unknown>>> };
   }
 
   private async repoFuer(projekt: string, repo?: string): Promise<{ repo: string; zweig?: string }> {
@@ -218,13 +258,27 @@ export class HomepageRedaktion {
     return { repo: pfad, branch: s.branch, commit: s.commit, ...(readme ? { readme } : {}), aenderungen: l.map(c => `${String(c.created_at ?? '').slice(0, 10)} ${Array.from(String(c.title ?? '')).slice(0, 140).join('')}`) };
   }
 
-  async vorschlagen(projekt: string, felder: unknown, repo?: string): Promise<{ einreichung: number; unterschiede: unknown; repo: string; commit: string }> {
+  async vorschlagen(projekt: string, felder: unknown, repo?: string, sprache?: string): Promise<{ einreichung: number; unterschiede: unknown; repo: string; commit: string }> {
     const f = pruefeFelder(felder); if ('fehler' in f) throw new Error(f.fehler);
+    const l = spracheTeil(sprache);
     const ziel = await this.repoFuer(projekt, repo);
     const s = await this.stand(ziel), pfad = ziel.repo;
-    const r = await this.rufe('POST', '/alfred/entwuerfe', { projekt, quelle: { repo: pfad, commit: s.commit }, felder: f.felder }) as { einreichung?: unknown; unterschiede?: unknown };
+    const r = await this.rufe('POST', '/alfred/entwuerfe', { projekt, quelle: { repo: pfad, commit: s.commit }, felder: f.felder, ...(l ? { sprache: l } : {}) }) as { einreichung?: unknown; unterschiede?: unknown };
     this.d.protokoll?.('v2063 Homepage-Vorschlag eingereicht', { projekt, repo: pfad, commit: s.commit.slice(0, 12), felder: Object.keys(f.felder), einreichung: r.einreichung });
     return { einreichung: Number(r.einreichung), unterschiede: r.unterschiede, repo: pfad, commit: s.commit };
+  }
+
+  /** Neuer Beitrag oder Änderung an einem veröffentlichten; `projekt` bestimmt die Quelle in GitLab */
+  async beitragVorschlagen(a: { vorgang: string; beitrag: string; projekt: string; felder: unknown; repo?: string; sprache?: string }): Promise<{ einreichung: number; unterschiede: unknown; repo: string; commit: string }> {
+    if (a.vorgang !== 'neu' && a.vorgang !== 'aenderung') throw new Error('vorgang: neu oder aenderung');
+    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(a.beitrag) || a.beitrag.length > 60) throw new Error('beitrag: Kennung aus Kleinbuchstaben, Ziffern und einzelnen Bindestrichen, höchstens 60 Zeichen');
+    const f = pruefeBeitrag(a.felder); if ('fehler' in f) throw new Error(f.fehler);
+    const l = spracheTeil(a.sprache);
+    const ziel = await this.repoFuer(a.projekt, a.repo);
+    const s = await this.stand(ziel);
+    const r = await this.rufe('POST', '/alfred/beitraege', { vorgang: a.vorgang, beitrag: a.beitrag, quelle: { repo: ziel.repo, commit: s.commit }, felder: f.felder, ...(l ? { sprache: l } : {}) }) as { einreichung?: unknown; unterschiede?: unknown };
+    this.d.protokoll?.('v2065 Homepage-Beitrag eingereicht', { vorgang: a.vorgang, beitrag: a.beitrag, sprache: l ?? 'de', repo: ziel.repo, commit: s.commit.slice(0, 12), felder: Object.keys(f.felder), einreichung: r.einreichung });
+    return { einreichung: Number(r.einreichung), unterschiede: r.unterschiede, repo: ziel.repo, commit: s.commit };
   }
 
   async status(): Promise<{ e: RedaktionEinstellungen; token: boolean; lage: string }> {

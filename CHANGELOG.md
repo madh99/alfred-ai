@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — News und Blogartikel für die Homepage-Redaktion (v2065)
+- **Beiträge vorschlagen**: Alfred liest die veröffentlichten News und Blogartikel samt erlaubten Themen, Bildern und Zielen und reicht neue Beiträge oder Änderungen ein. Grundlage ist der aktuelle Stand des Projekts in GitLab, der Commit wird mitgeschickt.
+- **Freigabe bleibt beim Menschen**: Übernehmen, planen und veröffentlichen geht nur in der Redaktion. Welche Arten Alfred einreichen darf, stellt die Redaktion ein.
+- **Sprache**: Projekttexte und Beiträge lassen sich je Sprache lesen und einreichen, ohne Angabe gilt Deutsch.
+
 ### Fixed — Homepage-Texte aus dem aktuellen Zweig, Warten auf Vorgänger wird gemeldet (v2064)
 - **Zweig je Projekt**: Für Homepage-Vorschläge lässt sich ein anderer als der Hauptzweig hinterlegen, zum Beispiel `gruppe/projekt@entwicklung`. Realfall 30.12.: Ein Vorschlag beruhte auf einem neun Monate alten Hauptzweig.
 - **Changes warten nicht mehr still**: Kann ein freigegebener Change seinen Termin nicht halten, weil ein Vorgänger erst später läuft oder noch offen ist, meldet Alfred das sofort nach der Freigabe. Realfall 30.12.: Ein Update war für 22:00 Uhr geplant, sein Vorgänger erst für 0:35 Uhr.

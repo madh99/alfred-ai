@@ -81,6 +81,25 @@ describe('v2063 Homepage-Redaktion', () => {
     for (const r of ['madh/a@', 'madh/a@../x', 'madh/a@x y', 'madh/a@x@y', 'a@b']) expect((await s.execute({ action: 'einstellen', projekt: 'alfred', repo: r }, owner)).success).toBe(false);
   });
 
+  it('v2065 Beiträge: lesen, neu einreichen, ändern, Sprache; Unbekanntes geht nicht hinaus', async () => {
+    const { s } = bau(); await s.execute(ein, owner);
+    antwort = { status: 200, text: JSON.stringify({ fassung: 4, sprache: 'de', beitraege: [{ id: 'steam', art: 'news', titel: 'Steam', vorschau: 'V', datum: '2026-12-30' }], erlaubt: { arten: [{ wert: 'news', name: 'News', einreichen: true }, { wert: 'blog', name: 'Blog', einreichen: false }], themen: [], bilder: [{ motiv: 'steam.webp~ganz', beschreibung: 'Konsole' }], ziele: [] } }) };
+    const l = (await s.execute({ action: 'beitraege' }, owner)).display!;
+    expect(l).toContain('**steam** · news'); expect(l).toContain('blog (Blog, nimmt die Redaktion gerade nicht an)'); expect(l).toContain('steam.webp~ganz (Konsole)'); expect(l).toContain('Themen: keine');
+    antwort = { status: 201, text: '{"einreichung":12,"unterschiede":[]}' }; rufe = [];
+    const neu = { action: 'beitrag_vorschlagen', vorgang: 'neu', beitrag: 'famhub-kalender', projekt: 'famhub', beitragsfelder: { art: 'news', titel: 'Kalender', abschnitte: [{ text: 'Neu.' }] } };
+    expect((await s.execute(neu, owner)).display).toContain('BEITRAG_EINGEREICHT famhub-kalender: Nummer 12');
+    expect(rufe[0].url).toBe(`${ADRESSE}/alfred/beitraege`);
+    expect(JSON.parse(rufe[0].body!)).toEqual({ vorgang: 'neu', beitrag: 'famhub-kalender', quelle: { repo: 'madh/famhub', commit: COMMIT }, felder: neu.beitragsfelder });
+    await s.execute({ ...neu, vorgang: 'aenderung', sprache: 'en', beitragsfelder: { thema: 'keiner', bild: { motiv: 'keiner' }, knopf: null } }, owner);
+    expect(JSON.parse(rufe[1].body!)).toMatchObject({ vorgang: 'aenderung', sprache: 'en', felder: { thema: null, bild: null, knopf: null } });
+    rufe = [];
+    for (const falsch of [{ vorgang: 'loeschen' }, { vorgang: undefined }, { beitrag: 'Groß' }, { beitrag: 'a--b' }, { beitrag: '../x' }, { sprache: 'en&x=1' }, { beitragsfelder: { zustand: 'live' } }, { beitragsfelder: { abschnitte: [] } }, { beitragsfelder: { bild: {} } }, { beitragsfelder: {} }, { beitragsfelder: 'x' }])
+      expect((await s.execute({ ...neu, ...falsch }, owner)).success, JSON.stringify(falsch)).toBe(false);
+    expect((await s.execute(neu, { userId: 'gast' } as SkillContext)).success).toBe(false);
+    expect(rufe).toEqual([]);
+  });
+
   it('gleichzeitige Änderungen überschreiben einander nicht', async () => {
     const { r } = bau();
     await Promise.all([r.stelleEin({ projekte: { a: 'g/a' } }), r.stelleEin({ projekte: { b: 'g/b' } }), r.stelleEin({ adresse: ADRESSE })]);
