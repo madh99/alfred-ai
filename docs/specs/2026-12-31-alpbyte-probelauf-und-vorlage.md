@@ -1,6 +1,6 @@
 # Alpbyte: Probelauf-Umgebung und feste Umstellungs-Vorlage
 
-Stand: 31.12.2026 – Test-VM und Skripte gebaut, Probelauf N4 → N5 steht aus. Änderungen an Servern brauchen jeweils eine eigene Freigabe.
+Stand: 31.12.2026 – umgesetzt, N5 ist mit der Vorlage live. Änderungen an Servern brauchen jeweils eine eigene Freigabe.
 
 ## Anlass
 
@@ -71,9 +71,9 @@ Ein eigenes Aufräumen gibt es nicht: `rueckweg` entfernt alles, was erst durch 
 |---|---|
 | N4 live, Ablauf als Grundlage | erledigt 31.12. 18:01 (Change 76a48dac, 15 Schritte in 3 Minuten) |
 | Test-VM `alpbyte-probe-01` (VM 207, pve3, 4 vCPU, 6 GB, 40 GB) mit Snapshot „ausgangslage“ | erledigt 31.12. (Change 78cced20) |
-| Skripte in `betrieb/` des Alpbyte-Repos: `umstellung.sh`, `probeumgebung.sh`, `probelauf.sh` | gebaut (Commit 4d61bba) |
-| Probelauf N4 → N5 mit allen Pflichtläufen | offen |
-| N5 mit der Vorlage live | offen, eigene Freigabe |
+| Skripte in `betrieb/` des Alpbyte-Repos: `umstellung.sh`, `probeumgebung.sh`, `probelauf.sh` | erledigt (Commit 1caad7b) |
+| Probelauf N4 → N5: sieben absichtliche Fehler, harter Abbruch, neue Anfrage während der Umstellung, zuletzt der ganze Lauf | bestanden 31.12. 18:22 (Change 6c64a391). Ein erster Anlauf scheiterte an der Probeumgebung selbst. |
+| N5 mit der Vorlage live | erledigt 31.12. 18:31 (Change abe0073e, 10 Schritte in 3 Minuten, Website rund 1 Sekunde weg, Schema 8 → 9) |
 
 Die Test-VM läuft nur für Proben, ohne Autostart, Hochverfügbarkeit und Sicherung.
 
