@@ -5,6 +5,10 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Changes bleiben nicht mehr an einem fest eingetragenen Datum stehen (v2066)
+- **Feste Datumsangaben werden beim Planen abgewiesen**: Kein Schritt, keine Prüfung und kein Rückweg darf die aktuelle Zeit mit einem festen Datum vergleichen. Den Beginn legt der geplante Termin fest, erlaubte Zeiten der Wartungskalender. Realfall 31.12.: Ein Update für vier Server musste auf einen anderen Change warten, begann nach Mitternacht und hielt an, weil der Befehl nur am Vortag laufen durfte.
+- **Keine Fehlalarme**: Datumsangaben in Datei- und Sicherungsnamen, Altersprüfungen und Fristen ab Schrittbeginn bleiben erlaubt.
+
 ### Added — News und Blogartikel für die Homepage-Redaktion (v2065)
 - **Beiträge vorschlagen**: Alfred liest die veröffentlichten News und Blogartikel samt erlaubten Themen, Bildern und Zielen und reicht neue Beiträge oder Änderungen ein. Grundlage ist der aktuelle Stand des Projekts in GitLab, der Commit wird mitgeschickt.
 - **Freigabe bleibt beim Menschen**: Übernehmen, planen und veröffentlichen geht nur in der Redaktion. Welche Arten Alfred einreichen darf, stellt die Redaktion ein.

@@ -11,7 +11,7 @@
  *   warten   — feste Zeit oder bis eine Prüfung erfüllt ist
  *   owner    — Handgriff oder Entscheidung des Owners mitten im Change (z. B. solange eine Skill-Aktion fehlt)
  */
-import { breitesFenster, uhrzeitVergleich } from './uhrzeit-pruefung.js'; // v2054
+import { breitesFenster, festesDatumVergleich, uhrzeitVergleich } from './uhrzeit-pruefung.js'; // v2054
 import { createHash } from 'node:crypto';
 import { befehlsklasse, normalisiereBefehl, windowsBefehlsklasse, windowsKaefigGrund, WIN_KAEFIG_CMDLETS, bashEigenheit } from '../fernzugriff/regeln.js';
 import { nurMetadaten, geheimnisGrund } from '../fernzugriff/kaefig.js';
@@ -1337,6 +1337,10 @@ export function pruefeChangePlan(roh: unknown, ctx: PruefKontext, alleSchluessel
   f.push(...durchFehler(plan.schritte, ctx.zugangVm));
   // v2054 — Realfall 28.12. (a248eb51): Startfenster 00:35–00:39 als erster Schritt, der Lauf begann um 00:42 und hielt an
   for (const s of plan.schritte) {
+    // v2066 — Realfall 31.12. (34783317): festes Datum im Ausführungsschritt, der Lauf begann nach Mitternacht und hielt an
+    const texte = (o?: Record<string, unknown>) => (o ? [...BEFEHLS_FELDER].map(k => o[k]).concat(Array.isArray(o.befehle) ? o.befehle as unknown[] : []) : []);
+    const datum = [s.pruefung?.befehl, ...texte(s.parameter), ...texte(s.rueckweg?.parameter)].map(b => (typeof b === 'string' ? festesDatumVergleich(b) : undefined)).find(Boolean);
+    if (datum) { f.push(`Schritt ${s.nr} vergleicht die aktuelle Zeit mit einem festen Datum („${datum}“) — verschiebt sich der Beginn (Warten auf einen anderen Change, Korrektur), hält der Change dort an. Den Datumsvergleich ersatzlos entfernen: Beginn über geplantAb, zulässige Zeiten über den Wartungskalender. Dauer nur relativ begrenzen (zeitlimitS oder Sekunden ab Schrittbeginn)`); continue; }
     const uhr = [s.pruefung?.befehl, s.parameter?.befehl, ...(Array.isArray(s.parameter?.befehle) ? s.parameter!.befehle as unknown[] : [])].map(b => (typeof b === 'string' && !breitesFenster(b, plan.geplantAb) ? uhrzeitVergleich(b) : undefined)).find(Boolean);
     if (!uhr) continue;
     if (ersteAenderung === undefined || s.nr < ersteAenderung) f.push(`Schritt ${s.nr} vergleicht vor der ersten Änderung die Uhrzeit („${uhr}“) — Startfenster gehören nicht in einen Schritt: Beginn über geplantAb festlegen (der Motor startet pünktlich), zulässige Zeiten über den Wartungskalender. Den Uhrzeitvergleich aus dem Befehl entfernen`);

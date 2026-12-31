@@ -1054,6 +1054,22 @@ describe('v2054 Uhrzeit als Startfenster', () => {
   });
 });
 
+describe('v2066 festes Datum im Schritt', () => {
+  it('auch in und nach der ersten Änderung abgewiesen', () => {
+    const p = snapshotChange();
+    p.schritte.push({ titel: 'Zeit', art: 'pruefung', pruefung: { typ: 'befehl', zugang: 'pve', befehl: "date +%FT%H:%M | grep -E '^2026-12-30T22:[012]'", erwartet: '2026' } } as never);
+    const r = pruefeChangePlan(p, ctx());
+    expect(r.fehler.join()).toContain('Schritt 5 vergleicht die aktuelle Zeit mit einem festen Datum');
+    expect(r.hinweise.join()).not.toContain('Schritt 5 vergleicht die Uhrzeit');
+  });
+  it('auch im Rückweg', () => {
+    const r = pruefeChangePlan({ titel: 'Paket', begruendung: 'Realfall 34783317', typ: 'normal', risiko: 'niedrig', ausfallMinuten: 0, betroffen: ['test-vm'], ohneSicherungGrund: 'Rückfallpaket',
+      schritte: [{ titel: 'Wechsel', art: 'aktion', skill: 'fernzugriff', aktion: 'ausfuehren', beiFehler: 'rueckweg', parameter: { name: 'test-vm', befehl: 'touch /srv/a' }, pruefung: { typ: 'datei', zugang: 'test-vm', pfad: '/srv/a' },
+        rueckweg: { skill: 'fernzugriff', aktion: 'ausfuehren', parameter: { name: 'test-vm', befehl: '[ "$(date +%F)" = "2026-12-30" ] && rm -f -- /srv/a' } } }] }, ctx());
+    expect(r.fehler.join()).toContain('mit einem festen Datum');
+  });
+});
+
 describe('v2006 Dump nur mit Platzprüfung, Rückweg darf nicht nur lesen', () => {
   const real = 'set -eu\nd=/var/backups/a2-6ee85cc6\ninstall -d -m 700 "$d"\ntmp=$(mktemp "$d/synapse.dump.XXXXXXXX")\nrunuser -u postgres -- /usr/lib/postgresql/17/bin/pg_dump -w -Fc -d synapse > "$tmp"\nmv -T "$tmp" "$d/synapse.dump"';
   const mitPlatz = real.replace('install -d', 'frei=$(df -B1 --output=avail /pgdata | tail -1); [ "$frei" -gt 200000000000 ] || { echo PLATZ_FEHLT; exit 1; }\ninstall -d');

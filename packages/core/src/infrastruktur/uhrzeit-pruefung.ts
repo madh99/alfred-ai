@@ -65,3 +65,46 @@ export function uhrzeitVergleich(befehl: string): string | undefined {
   }
   return undefined;
 }
+
+/**
+ * v2066 — Realfall 31.12. (34783317, unbound): Vier Schritte erlaubten den Paketwechsel nur am „2026-12-30T22:[012][0-9]“. Der Change musste auf
+ * einen anderen warten, begann nach Mitternacht und hielt an der ersten Änderung an. Ein festes DATUM macht jeden Schritt wertlos, sobald sich
+ * der Beginn verschiebt; deshalb überall unzulässig, auch nach der ersten Änderung und im Rückweg. Reine Tageszeiten ohne Datum bleiben Hinweis.
+ *
+ * Verglichen heißt: aktuelle Zeit und festes Datum treffen in derselben Anweisung auf einen Vergleich, direkt oder über Variablen. Datumsangaben in
+ * Dateinamen, Sicherungsnamen und Zeitstempeln von Objekten sind Daten und bleiben erlaubt.
+ */
+const JETZT = /\bdate\b(?:\s+(?:-u|--utc|--universal))*\s+["']?\+[^\n;|&)`]*%|\bdate\b[^\n;|&)`]*\s(?:-I|--iso-8601)|\bprintf\b[^\n;|&]*%\([^)]*\)T|\bEPOCHSECONDS\b|\btime\.(?:time|strftime|localtime|gmtime)\(|\b\w+\.(?:now|utcnow|today)\(|\bsystime\(\)|(?<!\.)\bstrftime\(|\bnew Date\(\)|\bDate\.now\(|\[datetime\]::(?:Now|UtcNow|Today)|\bGet-Date\b(?!\s+(?:-Date\s+)?["'(]?\d)/i;
+const FESTES_DATUM = /(?<![\w/.:-])(?:20\d\d-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?(?![\w-]*[/.](?!\d))|20\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:\d{2}){0,3}(?!\w|[-.]\w)|(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])\.20\d\d|1[7-9]\d{8}(?!\w))|\b(?:datetime|date|D|DT)\(\s*20\d\d\s*,/;
+const TRIFFT = /[<>]|[=!]=|=~|\s-(?:ge|gt|le|lt|eq|ne|match|notmatch|like|in)\b|\s!?=\s|\b(?:case|e?grep|rg|g?awk|sed|expr|assert|in|between)\b|\.(?:startswith|match|test|includes|startsWith)\(/i;
+const TRIFFT_SHELL = /=~|\s-(?:ge|gt|le|lt|eq|ne|match|notmatch|like|in)\b|\b(?:case|e?grep|rg|sed|expr)\b/i;
+const UMLEITUNG = /(?:^|\s)[012&]?>{1,2}\s*(?=["']?[$/&~.]|["']?[\w-]+(?:\.\w+)?["']?\s*$)["']?[^\s"']+["']?/g;
+
+export function festesDatumVergleich(roh: string): string | undefined {
+  const befehl = roh.replace(/\\(["'])/g, '$1');
+  if (!JETZT.test(befehl) || !FESTES_DATUM.test(befehl)) return undefined;
+  const anweisungen = befehl.split(/;|&&|\|\||\n|\s(?:and|or)\s/).map(a => a.replace(UMLEITUNG, ' '));
+  const zuweisung = /(?:^|[\s({:])(?:\[datetime\]\s*)?\$?([A-Za-z_]\w*)\s*=(?![=~])\s*(.+)$/;
+  const jetzt = new Set<string>(), datum = new Set<string>();
+  // Shell-Variablen nur mit $, Python-Namen als ganzes Wort (nicht Teil eines Pfads oder Attributs)
+  const nennt = (t: string, namen: Set<string>) => [...namen].some(n => new RegExp(`\\$\\{?${n}\\b|(?<![\\w$/.'"%-])${n}\\b(?!\\s*=(?!=)|[/'"(-])`).test(t));
+  for (let neu = true; neu;) {
+    neu = false;
+    for (const a of anweisungen) {
+      const m = zuweisung.exec(a);
+      if (!m) continue;
+      const [, name, wert] = m as unknown as [string, string, string];
+      if (!jetzt.has(name) && (JETZT.test(wert) || nennt(wert, jetzt))) { jetzt.add(name); neu = true; }
+      if (!datum.has(name) && (FESTES_DATUM.test(wert) || nennt(wert, datum))) { datum.add(name); neu = true; }
+    }
+  }
+  for (const a of anweisungen) {
+    const uhr = (t: string) => JETZT.test(t) || nennt(t, jetzt), fest = (t: string) => FESTES_DATUM.test(t) || nennt(t, datum);
+    if (!TRIFFT.test(a) || !uhr(a) || !fest(a)) continue;
+    // „grenze <= dateizeit <= jetzt“ prüft das Alter eines Objekts: bei Vergleichszeichen müssen Uhr und Datum unmittelbar nebeneinander stehen
+    const teile = a.split(/[<>]=?|[=!]==?/);
+    if (teile.length > 1 && !TRIFFT_SHELL.test(a) && !teile.some((t, i) => i > 0 && ((uhr(t) && fest(teile[i - 1]!)) || (fest(t) && uhr(teile[i - 1]!))))) continue;
+    return (FESTES_DATUM.exec(a) ?? FESTES_DATUM.exec(befehl))![0].trim().slice(0, 40);
+  }
+  return undefined;
+}
