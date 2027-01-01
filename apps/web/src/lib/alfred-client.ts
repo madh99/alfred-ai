@@ -3705,6 +3705,8 @@ export interface GeraetLauf {
   frage?: string; frageArt?: string;
   /** v1415 — Etappe wartet auf das Gerät (seit) */
   wartetAufGeraet?: string;
+  /** v2067 — Claude Code gesperrt: Nutzungslimit oder Anmeldung */
+  wartetAufClaude?: { art: string; bis?: string };
   /** v1418 G2 — Live-Aktivität der laufenden Etappe */
   live?: { zeit: string; schritte: string[]; werkzeuge: number };
 }

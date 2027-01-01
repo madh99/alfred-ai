@@ -20191,6 +20191,7 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
           this.logger.info({ projekt: t.akte.id, lauf: l?.id }, 'v2047 Rückfrage statt Auftrag, kein Lauf gestartet');
           const stand = !l ? 'Es gab noch keinen Lauf.'
             : l.status === 'wartet_owner' ? `Der Lauf ${l.id} wartet auf dich: ${(l.frage?.text ?? '').slice(0, 600)}`
+            : l.status === 'laeuft' && l.wartetAufClaude ? `Der Lauf ${l.id} wartet bei Etappe ${l.nr}/${l.plan.length}, weil Claude Code ${l.wartetAufClaude.art === 'limit' ? 'das Nutzungslimit erreicht hat' : 'auf dem Gerät nicht angemeldet ist'}. „Fortsetzen“ startet sofort einen Versuch.` // v2067
             : l.status === 'laeuft' ? `Der Lauf ${l.id} arbeitet gerade an Etappe ${l.nr}/${l.plan.length}.`
             : l.status === 'angehalten' ? `Der Lauf ${l.id} ist angehalten${l.grund ? ` (${l.grund})` : ''}. „Fortsetzen“ macht bei Etappe ${l.nr}/${l.plan.length} weiter.`
             : `Der letzte Lauf ${l.id} ist ${l.status}${l.grund ? ` (${l.grund})` : ''}.`;

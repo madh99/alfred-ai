@@ -27,7 +27,7 @@ export interface AuftragMeta {
   nurLesen?: boolean;
 }
 
-export interface AuftragErgebnis { text: string; kosten?: number; dauerMs?: number; sitzung?: string; fehler?: string }
+export interface AuftragErgebnis { text: string; kosten?: number; dauerMs?: number; sitzung?: string; fehler?: string; /** v2067 — Nutzungslimit erreicht, frei ab (ms) */ limitBis?: number }
 
 export function auftraegeOrdner(home = os.homedir()): string { return path.join(home, '.alfred', 'auftraege'); }
 
@@ -91,13 +91,23 @@ export function auftragPrompt(auftragDatei: string, projekt: string): string {
 /** Die JSON-Ausgabe von `claude -p --output-format json` (eine Zeile oder ein Objekt am Ende des Protokolls). */
 export function parseErgebnis(protokoll: string): AuftragErgebnis {
   const zeilen = protokoll.split('\n').map(z => z.trim()).filter(Boolean);
+  const limit = (): { limitBis?: number } => { // v2067 — nur ein abgelehnter Aufruf zählt, Vorwarnungen nicht
+    for (let i = zeilen.length - 1; i >= 0; i--) {
+      if (!zeilen[i]!.startsWith('{"type":"rate_limit_event"')) continue;
+      try {
+        const r = (JSON.parse(zeilen[i]!) as { rate_limit_info?: { status?: string; resetsAt?: number } }).rate_limit_info;
+        return r?.status === 'rejected' && typeof r.resetsAt === 'number' ? { limitBis: r.resetsAt * 1000 } : {};
+      } catch { return {}; }
+    }
+    return {};
+  };
   for (let i = zeilen.length - 1; i >= 0; i--) {
     const z = zeilen[i]!;
     if (!z.startsWith('{')) continue;
     try {
       const j = JSON.parse(z) as { type?: string; result?: string; total_cost_usd?: number; duration_ms?: number; session_id?: string; is_error?: boolean; subtype?: string };
       if (j.type !== undefined && j.type !== 'result') continue; // v1392 — stream-json: nur die Abschlusszeile
-      if (typeof j.result === 'string' || j.subtype) return { text: j.result ?? `(${j.subtype})`, kosten: j.total_cost_usd, dauerMs: j.duration_ms, sitzung: j.session_id, fehler: j.is_error ? (j.result ?? j.subtype ?? 'Fehler') : undefined };
+      if (typeof j.result === 'string' || j.subtype) return { text: j.result ?? `(${j.subtype})`, kosten: j.total_cost_usd, dauerMs: j.duration_ms, sitzung: j.session_id, fehler: j.is_error ? (j.result ?? j.subtype ?? 'Fehler') : undefined, ...(j.is_error ? limit() : {}) };
     } catch { /* keine JSON-Zeile */ }
   }
   // kein JSON: Ende des Protokolls als Text (z. B. Startfehler)
@@ -337,6 +347,7 @@ export function endeEreignis(m: AuftragMeta, erg: AuftragErgebnis): Record<strin
     dauerS: Math.round(((m.ende ? new Date(m.ende).getTime() : Date.now()) - new Date(m.start).getTime()) / 1000),
     ...(erg.kosten !== undefined ? { kosten: erg.kosten } : {}),
     ...(erg.sitzung ? { sitzung: erg.sitzung } : {}), // v1432
+    ...(erg.limitBis ? { limitBis: erg.limitBis } : {}), // v2067
     dateien, dateienAnzahl: anzahl,
     changelogGeaendert: changelogGeaendert(m.projekt, new Date(m.start).getTime()), // v1426
   };

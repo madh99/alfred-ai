@@ -5,6 +5,12 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Projektläufe warten ein Nutzungslimit ab (v2067)
+- **Ein gescheiterter Auftrag gilt nie als abgenommen**: Endet der Auftrag am Gerät mit einem Fehler, folgt ein Fix-Versuch oder eine Rückfrage, auch wenn die Prüfbefehle grün sind. Realfall 01.01.: Nach Erreichen des Wochenlimits wurden neun Etappen abgenommen, in denen nichts gemacht worden war.
+- **Nutzungslimit**: Die Etappe bleibt offen und startet von selbst wieder, sobald das Limit frei ist. Dazwischen versucht Alfred es alle sechs Stunden, falls inzwischen ein anderes Konto angemeldet oder Guthaben da ist. Folgeaufträge bleiben so lange in der Reihe.
+- **Fehlende Anmeldung**: Alfred sagt, auf welchem Gerät die Anmeldung fehlt, und macht danach weiter.
+- **Fortsetzen**: Ein wartender Lauf lässt sich jederzeit sofort starten. Projektansicht und Lage zeigen, worauf er wartet.
+
 ### Fixed — Changes bleiben nicht mehr an einem fest eingetragenen Datum stehen (v2066)
 - **Feste Datumsangaben werden beim Planen abgewiesen**: Kein Schritt, keine Prüfung und kein Rückweg darf die aktuelle Zeit mit einem festen Datum vergleichen. Den Beginn legt der geplante Termin fest, erlaubte Zeiten der Wartungskalender. Realfall 31.12.: Ein Update für vier Server musste auf einen anderen Change warten, begann nach Mitternacht und hielt an, weil der Befehl nur am Vortag laufen durfte.
 - **Keine Fehlalarme**: Datumsangaben in Datei- und Sicherungsnamen, Altersprüfungen und Fristen ab Schrittbeginn bleiben erlaubt.

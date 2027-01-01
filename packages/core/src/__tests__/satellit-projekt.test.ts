@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { SatellitProjekte, type Mutation, type ProjektStand } from '../projekt/satellit-projekt.js';
-import { begrenzePlan, mutationAutomatisch, grenzeErreicht, STANDARD_GRENZEN } from '../projekt/satellit-projekt-regeln.js';
+import { begrenzePlan, mutationAutomatisch, grenzeErreicht, STANDARD_GRENZEN, claudeSperre, naechsterVersuch } from '../projekt/satellit-projekt-regeln.js';
 import type { GeraetEreignis } from '@alfred/types';
 
 // v1387 (R2) — Projekt-Agent am Satelliten, Ablauf mit simuliertem Gerät
@@ -38,6 +38,62 @@ function aufbau(o: { pruefung?: (n: number) => boolean; mutation?: Mutation; kos
 }
 
 const start = { geraetId: 'g1', geraet: 'Ubuntu-VM', projekt: '/home/madh/claudecode/r2', ziel: 'Kleines CLI-Werkzeug', pruefBefehle: ['npm test'] };
+
+describe('v2067 Claude Code gesperrt', () => {
+  const LIMIT = "You've hit your weekly limit · resets Jan 5 at 7pm (Europe/Vienna) · out of usage credits";
+  const starts = (a: ReturnType<typeof aufbau>) => a.aufrufe.filter(x => x.aktion === 'auftrag_starten');
+  it('Nutzungslimit: keine Abnahme, kein Fix-Versuch, Etappe läuft zum genannten Zeitpunkt noch einmal', async () => {
+    let jetzt = 1_800_000_000_000;
+    const a = aufbau({ extra: { now: () => jetzt } });
+    const s = await a.p.starte(start);
+    await a.p.antwort(s.id, a.fragen[0]!.nonce);
+    const bis = jetzt + 2 * 3_600_000;
+    await a.ende(s, 'fehler', { text: LIMIT, fehler: LIMIT, kosten: 0, limitBis: bis });
+    const st = () => a.p.hole(s.id)!;
+    expect(st()).toMatchObject({ status: 'laeuft', nr: 1, fixVersuch: 0, erledigt: [], wartetAufClaude: { art: 'limit', bis } });
+    expect(a.aufrufe.some(x => x.aktion === 'pruefen_befehl')).toBe(false);
+    expect(a.p.laeuftAufGeraet('g1')).toBe(false);
+    expect(a.p.aktivImVerzeichnis('g1', start.projekt)?.id).toBe(s.id); // Folgeaufträge bleiben in der Reihe
+    expect(a.p.lageZeile()).toContain('Nutzungslimit');
+    await a.p.nachholen();
+    expect(starts(a)).toHaveLength(1);
+    jetzt = bis + 60_000;
+    await a.p.nachholen();
+    expect(starts(a)).toHaveLength(2);
+    expect(String(starts(a)[1]!.params.auftrag)).toContain('schon einmal begonnen');
+    await a.ende(s, 'fehler', { text: LIMIT, fehler: LIMIT, kosten: 0 }); // ohne Zeitpunkt: stündlich, ohne zweite Meldung
+    expect(st().wartetAufClaude!.naechster).toBe(jetzt + 3_600_000);
+    expect(a.meldungen.filter(m => m.startsWith('⏳ Das Nutzungslimit'))).toHaveLength(1);
+    expect((await a.p.fortsetzenNach(s.id)).ok).toBe(true); // Owner: sofort
+    expect(String(starts(a)[2]!.params.auftrag).match(/schon einmal begonnen/g)).toHaveLength(1);
+    await a.ende(s);
+    expect(st()).toMatchObject({ nr: 2, wartetAufClaude: undefined, sperreSeit: undefined });
+    expect(a.meldungen.at(-1)).toMatch(/^▶ Etappe 2/);
+  });
+
+  it('nicht angemeldet: wartet und sagt wo; anderer Fehler mit grünen Prüfbefehlen: Fix-Versuch statt Abnahme', async () => {
+    const a = aufbau();
+    const s = await a.p.starte(start);
+    await a.p.antwort(s.id, a.fragen[0]!.nonce);
+    await a.ende(s, 'fehler', { text: 'Not logged in · Please run /login', kosten: 0 });
+    expect(a.p.hole(s.id)!.wartetAufClaude!.art).toBe('anmeldung');
+    expect(a.meldungen.at(-1)).toContain('auf Ubuntu-VM ist nicht angemeldet');
+    await a.p.fortsetzenNach(s.id);
+    await a.ende(s, 'fehler', { text: 'API Error: 500' });
+    expect(a.p.hole(s.id)).toMatchObject({ nr: 1, fixVersuch: 1, erledigt: [] });
+    expect(a.aufrufe.some(x => x.aktion === 'pruefen_befehl')).toBe(false);
+    await a.p.stoppe(s.id);
+    expect(a.p.hole(s.id)!.wartetAufClaude).toBeUndefined();
+  });
+
+  it('Erkennung nur bei gescheitertem Auftrag und nur am Anfang; spätestens alle 6 h ein Versuch', () => {
+    expect(claudeSperre({ status: 'fehler', text: 'You\u2019ve hit your session limit · resets 3pm' })).toEqual({ art: 'limit' });
+    expect(claudeSperre({ status: 'fehler', fehler: 'Claude AI usage limit reached|1760000000' })).toEqual({ art: 'limit' });
+    expect(claudeSperre({ status: 'fertig', text: LIMIT })).toBeUndefined();
+    expect(claudeSperre({ status: 'fehler', text: "Der Test prüft die Meldung You've hit your weekly limit" })).toBeUndefined();
+    expect(naechsterVersuch({ art: 'limit', bis: 4 * 86_400_000 }, 0)).toBe(6 * 3_600_000);
+  });
+});
 
 describe('Satelliten-Projekt', () => {
   it('v1512 P1 Sperre: aktiv im selben Verzeichnis (auch mit / am Ende), anderes Verzeichnis frei; Freigabe eines zweiten Plans wird Folgeauftrag', async () => {

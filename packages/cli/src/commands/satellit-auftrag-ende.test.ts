@@ -3,7 +3,7 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs';
-import { geaenderteDateien, endeEreignis, offeneEndmeldungen, markiereGemeldet, ladeMeta, type AuftragMeta } from './satellit-auftrag.js';
+import { geaenderteDateien, endeEreignis, offeneEndmeldungen, markiereGemeldet, ladeMeta, parseErgebnis, type AuftragMeta } from './satellit-auftrag.js';
 
 // v1382 (R1) — Ende eines Auftrags ans Gehirn melden, auch nach Trennung oder Neustart des Satelliten
 const ALT = new Date('2026-01-01T00:00:00Z');
@@ -29,6 +29,16 @@ function auftrag(home: string, m: Partial<AuftragMeta> & { id: string; projekt: 
 }
 
 const OK = '{"type":"result","subtype":"success","is_error":false,"result":"fertig gebaut","total_cost_usd":0.12,"duration_ms":5000}';
+
+describe('Nutzungslimit (v2067)', () => {
+  const ende = (fehler: boolean) => JSON.stringify({ type: 'result', subtype: 'success', is_error: fehler, result: fehler ? "You've hit your weekly limit" : 'fertig', total_cost_usd: 0 });
+  const ereignis = (status: string) => JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status, resetsAt: 1799172000 } });
+  it('Zeitpunkt nur bei abgelehntem Aufruf und gescheitertem Auftrag', () => {
+    expect(parseErgebnis(`${ereignis('rejected')}\n${ende(true)}`)).toMatchObject({ fehler: "You've hit your weekly limit", limitBis: 1799172000_000 });
+    expect(parseErgebnis(`${ereignis('allowed_warning')}\n${ende(true)}`).limitBis).toBeUndefined();
+    expect(parseErgebnis(`${ereignis('rejected')}\n${ende(false)}`).limitBis).toBeUndefined();
+  });
+});
 
 describe('Auftragsende (v1382)', () => {
   it('geänderte Dateien seit dem Start, ohne Abhängigkeiten, .git und die Auftragsdatei', () => {

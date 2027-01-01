@@ -167,13 +167,41 @@ export function uhrzeit(ms: number): string {
   return new Date(ms).toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Vienna' });
 }
 
+/** v2067 — Datum und Uhrzeit in Wien, für Zeitpunkte, die Tage entfernt liegen. */
+export function tagUhrzeit(ms: number): string {
+  return new Date(ms).toLocaleString('de-AT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Vienna' });
+}
+
+export interface ClaudeSperre { art: 'limit' | 'anmeldung'; /** ms, wenn das Gerät den Zeitpunkt kennt */ bis?: number }
+export const NACH_SPERRE = 'Hinweis von Alfred: Dieser Auftrag wurde schon einmal begonnen und dann unterbrochen. Sieh zuerst nach, was im Verzeichnis bereits erledigt ist, und mach dort weiter.';
+
+/**
+ * v2067 — Claude Code konnte nicht arbeiten: Nutzungslimit oder fehlende Anmeldung. Nur bei gescheitertem Auftrag und nur am Anfang
+ * der Meldung, damit ein Bericht ÜBER Limits nicht zählt.
+ */
+export function claudeSperre(e: { status: string; text?: string; fehler?: string; limitBis?: number }): ClaudeSperre | undefined {
+  if (e.status !== 'fehler') return undefined;
+  const t = (e.fehler || e.text || '').trim().replace(/[\u2018\u2019]/g, "'");
+  if (typeof e.limitBis === 'number' || /^(you've (hit|reached) your [^\n]{0,40}limit|claude (ai |code )?usage limit reached|(session|weekly|usage|[0-9]+-hour) limit reached)/i.test(t)) return { art: 'limit', ...(typeof e.limitBis === 'number' ? { bis: e.limitBis } : {}) };
+  if (/^(not logged in|invalid api key|oauth (token|session|authentication)[^\n]{0,60}(expired|revoked|not supported)|(failed to authenticate|please run \/login))/i.test(t)) return { art: 'anmeldung' };
+  return undefined;
+}
+
+/** v2067 — nächster Versuch: zum genannten Zeitpunkt, aber mindestens alle 6 h (anderes Konto, Guthaben); ohne Zeitpunkt stündlich. */
+export function naechsterVersuch(s: ClaudeSperre, jetzt: number): number {
+  const h = 3_600_000;
+  if (s.bis === undefined || s.bis <= jetzt) return jetzt + h;
+  return Math.min(s.bis + 60_000, jetzt + 6 * h);
+}
+
 /**
  * v1392 — eine Zeile je laufendem oder wartendem Projekt (Lage, Vorgang „nächster Schritt"). Owner 12.10.: „wo sieht man,
  * dass etwas läuft?" — zwischen Bestätigung und erster Etappenmeldung war nichts zu sehen.
  */
-export function projektZeile(s: { id: string; geraet: string; status: string; nr: number; plan: string[]; kostenUsd: number; etappeStart?: number; fixVersuch: number; frage?: { text: string }; wartetAufGeraet?: { seit: number }; autopilot?: boolean; testflight?: { phase?: string } }, jetztMs: number): string | null {
+export function projektZeile(s: { id: string; geraet: string; status: string; nr: number; plan: string[]; kostenUsd: number; etappeStart?: number; fixVersuch: number; frage?: { text: string }; wartetAufGeraet?: { seit: number }; wartetAufClaude?: { art: 'limit' | 'anmeldung'; bis?: number }; autopilot?: boolean; testflight?: { phase?: string } }, jetztMs: number): string | null {
   const kosten = `${s.kostenUsd.toFixed(2).replace('.', ',')} USD`;
   if (s.status === 'laeuft' && s.wartetAufGeraet) return `${s.id}: Etappe ${s.nr}/${s.plan.length} wartet auf ${s.geraet} (nicht verbunden seit ${uhrzeit(s.wartetAufGeraet.seit)}), ${kosten}`; // v1415
+  if (s.status === 'laeuft' && s.wartetAufClaude) return `${s.id} auf ${s.geraet}: Etappe ${s.nr}/${s.plan.length} wartet, Claude Code ${s.wartetAufClaude.art === 'limit' ? `hat das Nutzungslimit erreicht${s.wartetAufClaude.bis ? ` (frei ab ${tagUhrzeit(s.wartetAufClaude.bis)})` : ''}` : 'ist nicht angemeldet'}, ${kosten}`; // v2067
   if (s.status === 'laeuft' && s.testflight?.phase === 'hochladen') return `${s.id} auf ${s.geraet}: Upload zu TestFlight läuft, ${kosten}`; // v2034
   if (s.status === 'laeuft' && s.testflight?.phase === 'verarbeitung') return `${s.id} auf ${s.geraet}: Build hochgeladen, Apple verarbeitet ihn, ${kosten}`;
   if (s.status === 'laeuft') {

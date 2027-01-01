@@ -9,6 +9,7 @@ import { pfadSchluessel } from './folgeauftraege.js'; // v1512
 import {
   STANDARD_GRENZEN, begrenzePlan, etappenAuftrag, etappenBerichtText, fixAuftrag, grenzeErreicht, mutationAutomatisch, mutationText, planFrage, projektZeile, uhrzeit, fehlendeWerkzeuge, installVorschlag, pfadeSicher,
   type Grenzen, type MutationsArt,
+  claudeSperre, naechsterVersuch, tagUhrzeit, NACH_SPERRE, type ClaudeSperre,
 } from './satellit-projekt-regeln.js';
 import { AUTOPILOT_FIX_VERSUCHE, AUTOPILOT_MAX_ETAPPEN, AUTOPILOT_MAX_INSTALLATIONEN, AUTOPILOT_MAX_PLANAENDERUNGEN, PLAN_REGEL, TESTFLIGHT_ETAPPE, bekanntesWerkzeug, blocker, brauchtOwner, hatVorbehalt, istZugang, meldetGruen, offenePunkte, ohneFreigabeBitten, ohneFreigabeEtappen, ohneUploadSchritte, ownerSchritte, testflightArchiv, testflightZiel, werkzeugEinordnen } from './autopilot.js'; // v2034, v2047
 
@@ -72,6 +73,12 @@ export interface ProjektStand {
   etappeLauf?: { text: string; dateien: string[]; dateienAnzahl: number; dauerS: number };
   /** v1415 — Etappe konnte nicht starten, weil das Gerät kurz weg war (Update, Neustart): startet, sobald es wieder verbunden ist */
   wartetAufGeraet?: { auftrag: string; titel: string; seit: number };
+  /** v2067 — letzter Auftrag im Wortlaut, damit er nach einer Sperre unverändert noch einmal laufen kann */
+  letzterAuftrag?: { auftrag: string; titel: string };
+  /** v2067 — Claude Code gesperrt (Nutzungslimit oder nicht angemeldet): `naechster` = nächster Versuch, `bis` = genannter Zeitpunkt */
+  wartetAufClaude?: { art: ClaudeSperre['art']; seit: number; naechster: number; bis?: number };
+  /** v2067 — Beginn der Sperre, schon gemeldet; fällt weg, sobald ein Auftrag wieder durchkommt */
+  sperreSeit?: number;
   letzterText?: string;
   /** v2034 — der Owner hat den Lauf mit der Startkarte (oder später mit einer eigenen Bestätigung) bis zum Ziel freigegeben */
   autopilot?: boolean;
@@ -225,6 +232,13 @@ export class SatellitProjekte {
         if (this.jetzt() - s.wartetAufGeraet.seit > 24 * 3_600_000) { s.wartetAufGeraet = undefined; await this.beende(s, 'angehalten', `${s.geraet} 24 h nicht erreichbar`); return; }
         await this.starteAuftrag(s, w.auftrag, w.titel);
       });
+    }
+    // v2067 — Nutzungslimit oder Anmeldung: zum genannten Zeitpunkt, sonst in festen Abständen erneut versuchen
+    for (const s of this.staende.values()) {
+      const w = s.wartetAufClaude;
+      if (s.status !== 'laeuft' || !w || w.naechster > this.jetzt() || (geraetId && s.geraetId !== geraetId)) continue;
+      n++;
+      await this.seriell(s.id, async () => { if (s.status === 'laeuft' && s.wartetAufClaude) await this.nachSperre(s); });
     }
     // v2034 — Installation oder Abnahme, bei der das Gerät wegbrach bzw. Alfred neu startete
     for (const s of this.staende.values()) {
@@ -455,7 +469,7 @@ export class SatellitProjekte {
   }
 
   /** v2057 — läuft auf dem Gerät gerade irgendein Projekt? */
-  laeuftAufGeraet(geraetId: string): boolean { return [...this.staende.values()].some(x => x.geraetId === geraetId && x.status === 'laeuft'); }
+  laeuftAufGeraet(geraetId: string): boolean { return [...this.staende.values()].some(x => x.geraetId === geraetId && x.status === 'laeuft' && !x.wartetAufClaude); }
 
   /** v2053 — Projekt liegt jetzt woanders: beendete Läufe zeigen auf den neuen Ordner (Autopilot und Upload-Freigabe hängen am Verzeichnis). */
   umziehen(akteId: string, pfad: string): number {
@@ -491,10 +505,10 @@ export class SatellitProjekte {
         const daten = st?.data as { laeuft?: boolean; status?: string } | undefined;
         if (!st?.success || daten?.laeuft) return; // Gerät offline oder Auftrag läuft: Ende kommt als Ereignis
         const er = await this.d.aktion(s.geraetId, 'auftrag_ergebnis', { id }, 30_000).catch(() => undefined);
-        const e = er?.data as { status?: string; text?: string; kosten?: number; dauerMs?: number; fehler?: string; dateien?: string[]; dateienAnzahl?: number; dauerS?: number; changelogGeaendert?: boolean } | undefined;
+        const e = er?.data as { status?: string; text?: string; kosten?: number; dauerMs?: number; fehler?: string; dateien?: string[]; dateienAnzahl?: number; dauerS?: number; changelogGeaendert?: boolean; limitBis?: number } | undefined;
         if (s.auftragId !== id) return;
         // v1426 — Ende-Daten wie beim Ereignis übernehmen (ältere Satelliten liefern sie nicht)
-        await this.nachAuftrag(s, { typ: 'ereignis', art: 'auftrag', auftragId: id, status: (e?.status === 'fertig' ? 'fertig' : 'fehler'), titel: '', projekt: s.projekt, text: e?.text ?? '', kosten: e?.kosten, ...(e?.fehler ? { fehler: e.fehler } : {}), ...(Array.isArray(e?.dateien) ? { dateien: e!.dateien, dateienAnzahl: e!.dateienAnzahl } : {}), ...(typeof e?.dauerS === 'number' ? { dauerS: e.dauerS } : {}), ...(typeof e?.changelogGeaendert === 'boolean' ? { changelogGeaendert: e.changelogGeaendert } : {}) } as GeraetEreignis);
+        await this.nachAuftrag(s, { typ: 'ereignis', art: 'auftrag', auftragId: id, status: (e?.status === 'fertig' ? 'fertig' : 'fehler'), titel: '', projekt: s.projekt, text: e?.text ?? '', kosten: e?.kosten, ...(e?.fehler ? { fehler: e.fehler } : {}), ...(Array.isArray(e?.dateien) ? { dateien: e!.dateien, dateienAnzahl: e!.dateienAnzahl } : {}), ...(typeof e?.dauerS === 'number' ? { dauerS: e.dauerS } : {}), ...(typeof e?.changelogGeaendert === 'boolean' ? { changelogGeaendert: e.changelogGeaendert } : {}), ...(typeof e?.limitBis === 'number' ? { limitBis: e.limitBis } : {}) } as GeraetEreignis);
       });
     }
     return n;
@@ -619,6 +633,7 @@ export class SatellitProjekte {
     const vor: { hinweise?: string; meldung?: string } | undefined = await this.d.vorEtappe?.(s).catch((err: Error) => ({ meldung: `⚠️ Merge Request: ${err.message}` }));
     if (vor?.hinweise) auftrag = `${auftrag}${vor.hinweise}`;
     if (vor?.meldung) await this.d.melde(s, vor.meldung).catch(() => undefined);
+    s.letzterAuftrag = { auftrag, titel }; s.wartetAufClaude = undefined; // v2067
     const r = await this.d.aktion(s.geraetId, 'auftrag_starten', { projekt: s.projekt, auftrag, titel, ...(rest !== undefined ? { max_kosten_usd: rest } : {}), ...(s.gitUebernehmen ? { git_uebernehmen: true } : {}), ...(s.sudoSperre ? { sudo_sperre: true } : {}), ...(s.autopilot ? { autopilot: true } : {}), protokoll }, 150_000);
     const id = (r.data as { id?: string } | undefined)?.id;
     // v1415 — Realfall 13.10. 01:11: Etappe 2 sollte genau starten, als der Satellit für ein Update kurz weg war → Projekt angehalten.
@@ -645,7 +660,7 @@ export class SatellitProjekte {
     if (gitText) await this.d.melde(s, gitText);
     this.d.logger.info({ id: s.id, etappe: s.nr, fix: s.fixVersuch, auftrag: id }, 'v1387 Etappe gestartet');
     // v1392 — sichtbar machen, dass etwas läuft (Fix-Versuche haben ihre eigene Meldung)
-    if (!s.fixVersuch) await this.d.melde(s, `▶ Etappe ${s.nr}/${s.plan.length} gestartet: ${s.plan[s.nr - 1]!.slice(0, 140)}`);
+    if (!s.fixVersuch && s.sperreSeit === undefined) await this.d.melde(s, `▶ Etappe ${s.nr}/${s.plan.length} gestartet: ${s.plan[s.nr - 1]!.slice(0, 140)}`);
     await this.d.vorgang?.stand?.(s, `Etappe ${s.nr}/${s.plan.length}${s.fixVersuch ? ` (Fix ${s.fixVersuch})` : ''} läuft seit ${uhrzeit(s.etappeStart)}`, false).catch(() => undefined);
   }
 
@@ -654,6 +669,10 @@ export class SatellitProjekte {
     s.auftragId = undefined;
     const kosten = e.kosten ?? 0;
     s.kostenUsd += kosten; s.etappeKostenUsd += kosten;
+    // v2067 — vor jeder Auswertung: die Meldung „Limit erreicht“ ist kein Bericht (Realfall eRolla 01.01.: neun Etappen ohne Arbeit „abgenommen“)
+    const sperre = claudeSperre(e);
+    if (sperre) { await this.warteAufClaude(s, sperre, e); return; }
+    s.sperreSeit = undefined;
     // v2048 — ein reiner Bilder-Nachtrag ersetzt die Zusammenfassung der Etappe nicht
     if (!(s.bilder?.nr === s.nr && s.bilder.bericht && !s.bilder.gebessert)) s.letzterText = (e.text ?? '').slice(-400);
     // v1417 G1 — Bericht der Etappe sammeln (Fix-Versuche ergänzen Dateien und Dauer, der letzte Text zählt)
@@ -721,7 +740,40 @@ export class SatellitProjekte {
       await this.ohnePruefbefehle(s, etappe, e.status === 'fertig');
       return;
     }
+    // v2067 — grüne Prüfbefehle belegen nur, dass nichts kaputt ist, nicht dass die Etappe gemacht wurde
+    if (e.status !== 'fertig') {
+      if (await this.fehlendesBehandeln(s, etappe, e.text ?? '', '')) return;
+      await this.nachRot(s, etappe, `Der Auftrag endete mit einem Fehler: ${(e.fehler ?? e.text ?? 'ohne Angabe').slice(-3000)}`);
+      return;
+    }
     await this.pruefeEtappe(s, etappe, e.text ?? '');
+  }
+
+  /** v2067 — Claude Code ist am Gerät gesperrt: Etappe bleibt offen, kein Fix-Versuch, keine Abnahme; nachholen() versucht es wieder. */
+  private async warteAufClaude(s: ProjektStand, sperre: ClaudeSperre, e: GeraetEreignis): Promise<void> {
+    const jetzt = this.jetzt();
+    const erstes = s.sperreSeit === undefined;
+    s.sperreSeit ??= jetzt;
+    // Dateien einer mitten in der Arbeit unterbrochenen Etappe gehören weiter in ihren Bericht
+    if (e.dateien?.length || e.dauerS) {
+      const dateien = [...new Set([...(s.etappeLauf?.dateien ?? []), ...(e.dateien ?? [])])].slice(0, 200);
+      s.etappeLauf = { text: s.etappeLauf?.text ?? '', dateien, dateienAnzahl: Math.max(dateien.length, s.etappeLauf?.dateienAnzahl ?? 0), dauerS: (s.etappeLauf?.dauerS ?? 0) + (e.dauerS ?? 0) };
+    }
+    if (e.changelogGeaendert === true) s.changelogOk = s.nr;
+    s.wartetAufClaude = { art: sperre.art, seit: s.sperreSeit, naechster: naechsterVersuch(sperre, jetzt), ...(sperre.bis ? { bis: sperre.bis } : {}) };
+    this.sichere(s);
+    this.d.logger.info({ id: s.id, etappe: s.nr, art: sperre.art, bis: sperre.bis }, 'v2067 Claude Code gesperrt, Etappe wartet');
+    if (!erstes) return;
+    await this.d.melde(s, sperre.art === 'limit'
+      ? `⏳ Das Nutzungslimit von Claude Code auf ${s.geraet} ist erreicht${sperre.bis ? `, frei ab ${tagUhrzeit(sperre.bis)}` : ''}. Etappe ${s.nr}/${s.plan.length} bleibt offen und geht von selbst weiter. Ist vorher ein anderes Konto angemeldet oder Guthaben da, merkt Alfred das spätestens nach 6 Stunden; „fortsetzen“ startet sofort.`
+      : `🔑 Claude Code auf ${s.geraet} ist nicht angemeldet. Bitte dort anmelden (claude, dann /login). Etappe ${s.nr}/${s.plan.length} bleibt offen und geht danach von selbst weiter; „fortsetzen“ startet sofort.`);
+    await this.d.vorgang?.stand?.(s, `Etappe ${s.nr}/${s.plan.length} wartet auf Claude Code (${sperre.art === 'limit' ? 'Nutzungslimit' : 'Anmeldung'})`, sperre.art === 'anmeldung').catch(() => undefined);
+  }
+
+  private async nachSperre(s: ProjektStand): Promise<void> {
+    const a = s.letzterAuftrag;
+    if (!a) { s.wartetAufClaude = undefined; await this.etappeNeu(s, 'nach Unterbrechung'); return; }
+    await this.starteAuftrag(s, a.auftrag.includes(NACH_SPERRE) ? a.auftrag : `${a.auftrag}\n\n${NACH_SPERRE}`, a.titel);
   }
 
   /** Etappe ohne Prüfbefehle: vermerken (ungeprüft), dev neu starten, den Owner fragen. */
@@ -1024,6 +1076,7 @@ export class SatellitProjekte {
   fortsetzenNach(id: string): Promise<{ ok: boolean; grund?: string }> {
     const s = this.staende.get(id);
     if (!s) return Promise.resolve({ ok: false, grund: `Projekt ${id} unbekannt` });
+    if (s.status === 'laeuft' && s.wartetAufClaude) return this.seriell(id, async () => { if (s.wartetAufClaude) await this.nachSperre(s); }).then(() => ({ ok: true })); // v2067
     if (s.status !== 'angehalten') return Promise.resolve({ ok: false, grund: `Projekt ${id} ist ${s.status}, nicht angehalten` });
     const grenze = grenzeErreicht({ kostenUsd: s.kostenUsd, startMs: s.start, jetztMs: this.jetzt(), g: s.grenzen });
     if (grenze) return Promise.resolve({ ok: false, grund: `${grenze} — neues Projekt mit höherer Grenze starten` });
@@ -1261,7 +1314,7 @@ export class SatellitProjekte {
   }
 
   private async beende(s: ProjektStand, status: 'fertig' | 'abgebrochen' | 'angehalten', grund?: string, opt?: { ohneNachruecken?: boolean }): Promise<void> {
-    s.status = status; s.grund = grund; s.auftragId = undefined; s.frage = undefined; s.schritt = undefined;
+    s.status = status; s.grund = grund; s.auftragId = undefined; s.frage = undefined; s.schritt = undefined; s.wartetAufClaude = undefined; s.sperreSeit = undefined; s.letzterAuftrag = undefined;
     this.sichere(s);
     await this.d.kartenZurueckziehen?.(s).catch(() => 0); // v1512 P3
     const ok = s.erledigt.filter(x => x.ok).length;
