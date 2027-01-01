@@ -11,7 +11,7 @@ const ctx = { userId: 'u1' } as unknown as SkillContext;
 
 function makeSkill() {
   const memoryRepo = { save: vi.fn().mockResolvedValue(undefined) } as unknown as MemoryRepository;
-  return new VoiceSkill('test-key', 'https://mistral.test/v1', 'voxtral-mini-tts-2603', memoryRepo);
+  return new VoiceSkill('test-key', 'https://mistral.test/v1', 'voxtral-mini-tts-3-1', memoryRepo);
 }
 
 // v1244 — set_default speichert die UUID, auch wenn der Owner den Namen nennt.
@@ -20,7 +20,7 @@ describe('VoiceSkill set_default', () => {
     const gespeichert: Record<string, string> = {};
     const skillState = { get: vi.fn().mockResolvedValue(undefined), set: vi.fn(async (_u: string, _s: string, k: string, v: string) => { gespeichert[k] = v; }) };
     const memoryRepo = { save: vi.fn().mockResolvedValue(undefined), recall: vi.fn().mockResolvedValue(undefined) } as unknown as MemoryRepository;
-    const skill = new VoiceSkill('test-key', 'https://mistral.test/v1', 'voxtral-mini-tts-2603', memoryRepo, undefined, undefined, skillState as never);
+    const skill = new VoiceSkill('test-key', 'https://mistral.test/v1', 'voxtral-mini-tts-3-1', memoryRepo, undefined, undefined, skillState as never);
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ items: [{ id: '01a1129f-15fc-72ae-a21d-07f6be678385', name: 'alfred-jav' }] }) });
     vi.stubGlobal('fetch', fetchMock);
     try {

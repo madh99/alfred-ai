@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import type { SkillMetadata, SkillContext, SkillResult } from '@alfred/types';
+import { SPRACH_MODELLE, type SkillMetadata, type SkillContext, type SkillResult } from '@alfred/types';
 import { Skill } from '../skill.js';
 import type { SkillRegistry } from '../skill-registry.js';
 import type { MemoryRepository, SkillStateRepository } from '@alfred/storage';
@@ -64,7 +64,7 @@ export class VoiceSkill extends Skill {
   constructor(
     private readonly apiKey: string,
     private readonly baseUrl: string = 'https://api.mistral.ai/v1',
-    private readonly model: string = 'voxtral-mini-tts-2603',
+    private readonly model: string = SPRACH_MODELLE.sprechen,
     private readonly memoryRepo: MemoryRepository,
     private readonly skillRegistry?: SkillRegistry,
     private readonly announceBaseUrl?: string,

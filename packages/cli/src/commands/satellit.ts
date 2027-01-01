@@ -530,8 +530,8 @@ export async function fuehreAus(k: GeraetKonfig, aktion: string, params: Record<
     case 'git_push': {
       const projekt = pfadVon(params, 'projekt', 'pfad', 'verzeichnis', ...PROJEKT_ERSATZ);
       if (!projekt || !istPfadErlaubt(projekt, frei) || !existsSync(projekt)) return { success: false, error: `Verzeichnis nicht freigegeben oder fehlt: ${projekt}` };
-      const r = await gitPush(projekt, typeof params.token === 'string' && params.token ? params.token : undefined, typeof params.erwartet === 'string' ? params.erwartet : undefined); // v1435 nur zum Repo des Projekts
-      return r.ok ? { success: true, data: { branch: r.branch, sha: r.sha, remote: r.remote }, display: `Gepusht: ${r.branch} (${r.sha}) → ${r.remote}` } : { success: false, error: r.fehler };
+      const r = await gitPush(projekt, typeof params.token === 'string' && params.token ? params.token : undefined, typeof params.erwartet === 'string' ? params.erwartet : undefined, undefined, Array.isArray(params.erlaubteFunde) ? params.erlaubteFunde.map(String) : []); // v1435 nur zum Repo des Projekts
+      return r.ok ? { success: true, data: { branch: r.branch, sha: r.sha, remote: r.remote, geprueft: true, ...(r.verdacht ? { verdacht: r.verdacht } : {}) }, display: `Gepusht: ${r.branch} (${r.sha}) → ${r.remote}` } : { success: false, error: r.fehler, ...(r.geheimnisse ? { data: { geheimnisse: r.geheimnisse } } : {}) };
     }
     case 'projekt_frage': {
       const projekt = pfadVon(params, 'projekt', 'pfad', 'path', 'verzeichnis', ...PROJEKT_ERSATZ);

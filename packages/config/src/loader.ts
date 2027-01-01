@@ -123,6 +123,8 @@ const ENV_MAP: Record<string, string[]> = {
   ALFRED_SPEECH_API_KEY: ['speech', 'apiKey'],
   ALFRED_SPEECH_BASE_URL: ['speech', 'baseUrl'],
   ALFRED_STT_PROVIDER: ['speech', 'sttProvider'],
+  ALFRED_TTS_MODEL: ['speech', 'ttsModel'],
+  ALFRED_STT_MODEL: ['speech', 'sttModel'], // v2070
   ALFRED_TTS_PROVIDER: ['speech', 'ttsProvider'],
   ALFRED_STT_API_KEY: ['speech', 'sttApiKey'],
   ALFRED_TTS_API_KEY: ['speech', 'ttsApiKey'],

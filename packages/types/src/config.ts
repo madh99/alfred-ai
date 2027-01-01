@@ -139,6 +139,8 @@ export interface SpeechConfig {
   baseUrl?: string;
   ttsEnabled?: boolean;
   ttsModel?: string;
+  /** v2070 — Modell für die Spracherkennung (Standard je Anbieter) */
+  sttModel?: string;
   ttsVoice?: string;
   /** Override STT provider (default: uses main speech provider). */
   sttProvider?: 'openai' | 'groq' | 'mistral';

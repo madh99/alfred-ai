@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2069-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2070-blue" alt="Version">
   <img src="https://img.shields.io/badge/node-%3E%3D20-green" alt="Node">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/typescript-5.7+-blue" alt="TypeScript">
@@ -31,7 +31,7 @@ I built Alfred because I wanted a single AI assistant I could reach from any mes
 - **Cross-Platform Identity** — Link your accounts across Telegram, Matrix, Discord, WhatsApp, and Signal. Alfred recognizes you as the same person. Memories, preferences, and conversation context carry over.
 - **Persistent Memory + Knowledge Graph** — Automatically extracts and stores facts, preferences, and context from conversations. Builds a Knowledge Graph with entities, relations, and cross-domain connections. Semantic search via pgvector embeddings. Memory consolidation via LLM-based dreaming.
 - **Proactive Reasoning** — Thinks autonomously every 30 minutes. Analyzes 20+ data sources (calendar, email, BMW, smart home, weather, energy prices, CMDB). Proposes actions, creates multi-step plans, detects conflicts.
-- **Autonomous Planning** — Recognizes complex scenarios (trip + charging + weather + logistics) and creates executable multi-step plans with checkpoints for user approval. LLM re-evaluates after each step.
+- **Autonomous Planning** — Recognizes complex scenarios (trip + charging + weather + logistics) and creates executable multi-step plans. You approve the plan with its concrete steps, Alfred runs it and asks again at checkpoints.
 - **90+ Skills** — Goes beyond chat. Manages infrastructure (Proxmox, UniFi, MikroTik, Home Assistant, Docker), vehicles (BMW CarData + MQTT), backup systems (Commvault, System Backup), CMDB/ITSM, emails, calendars, code agents, and more.
 - **Safe Infrastructure Operations** — ITSM with incidents, problems and change requests. Changes are step plans with checks and rollback paths, reviewed by a second model for high-risk work, bound to your approval by fingerprint, and executed without an LLM in the loop. Remote access, Windows/AD/SQL Server/PKI building blocks and vulnerability scanning all feed into the same change process.
 - **Apps & Devices** — Desktop app (Windows, macOS, Linux) and iPhone app with threads, voice and custom wake word. A satellite service on each PC lets Alfred see and operate the device through signed commands and run Claude Code jobs locally.
@@ -105,9 +105,9 @@ Alfred kann Mistral AI Dienste unabhängig vom Haupt-LLM-Provider nutzen — z.B
 | API-Key | — | `ALFRED_MISTRAL_API_KEY` | Eigenständiger Key für alle Mistral-Dienste |
 | Embeddings | `mistral-embed` | `ALFRED_LLM_EMBEDDINGS_PROVIDER=mistral` | Semantic Memory Search |
 | OCR | `mistral-ocr-latest` | Automatisch bei Mistral-Key | PDF/Bild → strukturierter Markdown (Handschrift, Tabellen, Rechnungen) |
-| STT | `voxtral-mini-2602` | `ALFRED_STT_PROVIDER=mistral` | Voice-Messages → Text |
-| TTS | `voxtral-mini-tts-2603` | `ALFRED_TTS_PROVIDER=mistral` | Text → Sprache, Voice Cloning |
-| Voice Cloning | `voxtral-mini-tts-2603` | `ALFRED_VOICE_MANAGEMENT=true` | Eigene Stimmen aus Audio-Samples erstellen |
+| STT | `voxtral-small-transcribe-3-1` | `ALFRED_STT_PROVIDER=mistral`, optional `ALFRED_STT_MODEL` | Voice-Messages → Text |
+| TTS | `voxtral-mini-tts-3-1` | `ALFRED_TTS_PROVIDER=mistral`, optional `ALFRED_TTS_MODEL` | Text → Sprache, Voice Cloning |
+| Voice Cloning | `voxtral-mini-tts-3-1` | `ALFRED_VOICE_MANAGEMENT=true` | Eigene Stimmen aus Audio-Samples erstellen |
 | Moderation | `mistral-moderation-latest` | `ALFRED_MODERATION_ENABLED=true` | Content-Safety für Input + Output |
 | Sonos-Durchsagen | TTS + Sonos | `ALFRED_TTS_VOICE_ID=<voice-id>` | TTS-Audio direkt auf Sonos abspielen |
 
@@ -157,6 +157,8 @@ Alfred → code_agent orchestrate:
 Supported agents are auto-detected during setup: **Claude Code**, **Codex**, **Aider**, **Gemini CLI**, or any custom CLI tool. Auto-creates working directories and handles permission management for non-root execution.
 
 **Forge Integration** — Automatically creates branches, commits, pushes, and opens Pull Requests (GitHub) or Merge Requests (GitLab). Owner/repo is detected from `git remote` at runtime — no manual config needed.
+
+**Secret Check Before Push** — Projects on your own devices are scanned before anything leaves the device: provider tokens, private keys, key files and credentials, including commits that were later cleaned up. A hit stops the push and asks you; only the location is shown, never the value.
 
 ### Project Agent (Autonomous Software Development)
 
@@ -719,20 +721,21 @@ Scenario: Friday appointment in Weinburg + Thursday Noah pickup from Kapfenberg
 Alfred creates a Plan:
 📋 Plan: Weinburg-Gutachten vorbereiten
 
-⬜ 1. Route Do: Altlengbach → Kapfenberg berechnen (AUTO)
-⬜ 2. Route Fr: Altlengbach → Weinburg berechnen (AUTO)
-⬜ 3. BMW SoC prüfen — reicht Reichweite? (AUTO)
-⚠️ 4. Ladefenster heute Nacht vorschlagen (CHECKPOINT — deine Bestätigung)
-⬜ 5. Wetter Fr prüfen (AUTO)
-🔔 6. Reminder "Noah abholen" erstellen (PROACTIVE)
-🔔 7. Reminder "Abfahrt Weinburg" erstellen (PROACTIVE)
+1. Route Do: Altlengbach → Kapfenberg berechnen
+2. Route Fr: Altlengbach → Weinburg berechnen
+3. BMW SoC prüfen — reicht Reichweite?
+4. Ladefenster heute Nacht einstellen ⏸️ vorher frage ich noch einmal
+5. Wetter Fr prüfen
+6. Reminder "Noah abholen" erstellen
+7. Reminder "Abfahrt Weinburg" erstellen
 
-✅ = läuft automatisch | ⚠️ = pausiert für deine Entscheidung | 🔔 = läuft mit Benachrichtigung
+Soll ich den Plan ausführen?
 ```
 
-- **3 Risk-Levels:** AUTO (no confirmation), CHECKPOINT (pauses for user), PROACTIVE (runs with notification)
-- **LLM Re-Evaluation:** After every 3rd step, the LLM checks if the plan still makes sense
-- **Persistent:** Plans survive restarts (stored in DB), visible in reasoning context
+- **You approve concrete steps:** The approval shows skill, action and parameters of every step. Steps with an effect that depend on earlier results ask again with the real values
+- **Fixed limits:** What a step may do is decided by rules, not by the model. Deletions, purchases and payments are rejected in plans
+- **Conditions:** Steps can depend on earlier results (`step_2.soc < 70`); conditions that can't be checked lead to a question
+- **Reports back:** Result of every step at the end. A plan interrupted by a restart is stopped and reported, never run twice
 - **Template Resolution:** Steps can reference results from previous steps: `{{step_0.distance_km}}`
 
 ### Backup & Restore
@@ -1112,8 +1115,10 @@ ALFRED_OPENROUTER_API_KEY=
 ALFRED_MODERATION_ENABLED=false      # Content-Safety für Input + Output
 ALFRED_MODERATION_PROVIDER=mistral   # mistral oder openai
 ALFRED_MODERATION_MODEL=             # Default: mistral-moderation-latest
-ALFRED_STT_PROVIDER=openai           # openai oder mistral (voxtral-mini-2602)
-ALFRED_TTS_PROVIDER=openai           # openai oder mistral (voxtral-mini-tts-2603)
+ALFRED_STT_PROVIDER=openai           # openai oder mistral (voxtral-small-transcribe-3-1)
+ALFRED_TTS_PROVIDER=openai           # openai oder mistral (voxtral-mini-tts-3-1)
+ALFRED_STT_MODEL=                    # optional: anderes Modell für die Spracherkennung
+ALFRED_TTS_MODEL=                    # optional: anderes Modell für die Sprachausgabe
 ALFRED_VOICE_MANAGEMENT=true         # Voice Cloning + Sonos-Durchsagen (auto wenn Mistral TTS)
 ALFRED_TTS_VOICE_ID=                 # Default-Stimme für TTS (Voice-ID aus create_voice)
 

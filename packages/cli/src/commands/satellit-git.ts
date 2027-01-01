@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { sucheGeheimnisse, geheimeDatei, type GeheimnisFund } from '@alfred/core';
 
 /**
  * v1434 B13 (Spec R4-Erweiterung, Owner 13.10. „ok freigegeben“) — Git-Teil für Geräte-Projekte: ein Projekt, das auf GitLab liegt,
@@ -85,6 +86,82 @@ export async function gitHolen(url: string, ziel: string, token: string | undefi
   return { ok: true, branch: b.ausgabe.trim() || '?', sha: h.status === 0 ? h.ausgabe.trim() : '', text: `${ohneZugang(p.url)} → ${ziel}` };
 }
 
+/** git mit Eingabe und Binärausgabe (cat-file --batch): kein Token, nur im temporären Repo. */
+function gitRoh(args: string[], eingabe: string, maxBytes: number): Promise<Buffer | undefined> {
+  return new Promise((resolve) => {
+    const teile: Buffer[] = []; let n = 0;
+    const k = spawn('git', args, { env: { ...process.env, ...gitUmgebung() }, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    const t = setTimeout(() => { try { k.kill(); } catch { /* weg */ } }, 120_000);
+    k.stdout.on('data', (d: Buffer) => { n += d.length; if (n > maxBytes) { try { k.kill(); } catch { /* weg */ } } else teile.push(d); });
+    k.stdin.on('error', () => undefined);
+    k.on('error', () => { clearTimeout(t); resolve(undefined); });
+    k.on('close', (code) => { clearTimeout(t); resolve(code === 0 && n <= maxBytes ? Buffer.concat(teile) : undefined); });
+    k.stdin.end(eingabe);
+  });
+}
+
+const BLOB_MAX = 5 * 1024 * 1024;
+const PAKET_MAX = 32 * 1024 * 1024;
+
+/** Textinhalte mehrerer Blobs (Binärdateien fehlen im Ergebnis). Kennungen oder `<rev>:<pfad>`; Unbekanntes wird übersprungen. */
+async function blobTexte(tmp: string, namen: string[]): Promise<Map<string, string> | undefined> {
+  const aus = new Map<string, string>();
+  const b = await gitRoh(['--git-dir', tmp, 'cat-file', '--batch'], namen.join('\n') + '\n', PAKET_MAX * 2);
+  if (!b) return undefined;
+  let i = 0;
+  for (const name of namen) {
+    const nl = b.indexOf(10, i); if (nl < 0) return undefined;
+    const kopf = b.subarray(i, nl).toString(); i = nl + 1;
+    const m = / (blob|tree|commit|tag) (\d+)$/.exec(kopf);
+    if (!m) continue; // „… missing“
+    const inhalt = b.subarray(i, i + Number(m[2])); i += Number(m[2]) + 1;
+    if (m[1] === 'blob' && !inhalt.subarray(0, 8000).includes(0)) aus.set(name, inhalt.toString('utf8'));
+  }
+  return aus;
+}
+
+/**
+ * v2070 — alle Dateistände prüfen, die dieser Push neu ins Repo brächte (auch Zwischenstände: einmal gepusht bleibt ein Geheimnis in der
+ * Historie). Geprüft werden ganze Dateien statt Diffs: .gitattributes (binary, -diff) kann so nichts verstecken. Was derselbe Pfad im
+ * Repo schon enthält, ist kein neuer Fund. Scheitert die Prüfung, wird nicht gepusht.
+ */
+export async function geheimnisPruefung(tmp: string, zweig: string): Promise<{ ok: true; funde: GeheimnisFund[]; geprueft: number; zuGross: string[] } | { ok: false; fehler: string }> {
+  const gd = ['--git-dir', tmp];
+  const liste = await gitRoh([...gd, '-c', 'core.quotePath=false', 'rev-list', '--objects', `refs/heads/${zweig}`, '--not', '--remotes'], '', 256 * 1024 * 1024);
+  if (!liste) return { ok: false, fehler: 'neue Dateistände nicht lesbar' };
+  const pfade = new Map<string, string>();
+  for (const z of liste.toString('utf8').split('\n')) { const m = /^([0-9a-f]{40,64}) (.+)$/.exec(z); if (m && !pfade.has(m[1]!)) pfade.set(m[1]!, m[2]!); }
+  const check = pfade.size ? await gitRoh([...gd, 'cat-file', '--batch-check'], [...pfade.keys()].join('\n') + '\n', 256 * 1024 * 1024) : Buffer.alloc(0);
+  if (!check) return { ok: false, fehler: 'Größen der Dateistände nicht lesbar' };
+  const blobs: Array<{ id: string; n: number }> = []; const zuGross: string[] = []; const funde: GeheimnisFund[] = [];
+  for (const z of check.toString().split('\n')) {
+    const m = /^([0-9a-f]+) blob (\d+)$/.exec(z); if (!m) continue;
+    const pfad = pfade.get(m[1]!)!; const d = geheimeDatei(pfad, m[1]!);
+    if (d) funde.push(d);
+    if (Number(m[2]) > BLOB_MAX) zuGross.push(pfad); else blobs.push({ id: m[1]!, n: Number(m[2]) });
+  }
+  const remotes = (await gitRoh([...gd, 'for-each-ref', '--format=%(refname)', 'refs/remotes'], '', 1024 * 1024))?.toString().split('\n').filter(Boolean).slice(0, 50) ?? [];
+  for (let i = 0; i < blobs.length;) {
+    const paket: string[] = []; let summe = 0;
+    while (i < blobs.length && paket.length < 500 && (!paket.length || summe + blobs[i]!.n <= PAKET_MAX)) { summe += blobs[i]!.n; paket.push(blobs[i]!.id); i++; }
+    const texte = await blobTexte(tmp, paket);
+    if (!texte) return { ok: false, fehler: 'Dateistände nicht lesbar' };
+    for (const [id, text] of texte) funde.push(...sucheGeheimnisse(text, pfade.get(id)!));
+  }
+  // Schon im Repo vorhandene Werte (gleicher Pfad) abziehen
+  const bekannt = new Set<string>();
+  const mitFund = [...new Set(funde.map(f => f.datei))].filter(d => !/[\r\n]/.test(d));
+  if (mitFund.length && remotes.length) {
+    for (const r of remotes) for (const [name, text] of (await blobTexte(tmp, mitFund.map(d => `${r}:${d}`))) ?? []) {
+      const d = name.slice(r.length + 1);
+      for (const f of sucheGeheimnisse(text, d)) bekannt.add(`${d}|${f.fingerabdruck}`);
+    }
+  }
+  const einmal = new Map<string, GeheimnisFund>();
+  for (const f of funde) { const k = `${f.datei}|${f.fingerabdruck}`; if (!bekannt.has(k) && !einmal.has(k)) einmal.set(k, f); }
+  return { ok: true, funde: [...einmal.values()], geprueft: blobs.length, zuGross };
+}
+
 /**
  * Aktuellen Zweig zum Repo des Projekts pushen.
  * - Nur wenn jede Push-Adresse von origin (nach pushurl/insteadOf) die erwartete Repo-Adresse ist — sonst nichts senden (Claude Code
@@ -92,7 +169,7 @@ export async function gitHolen(url: string, ziel: string, token: string | undefi
  * - v1436 — Der Push mit Token läuft NICHT im Projekt-Repo (dessen .git/config ist für Claude Code schreibbar: Proxy, Adressauflösung,
  *   CA …), sondern aus einem frischen temporären Repo: erst den Zweig ohne Token lokal dorthin holen, dann an die erwartete Adresse pushen.
  */
-export async function gitPush(dir: string, token: string | undefined, erwartet: string | undefined, git: GitAusfuehren = gitAusfuehren): Promise<{ ok: true; branch: string; sha: string; remote: string; text: string } | { ok: false; fehler: string }> {
+export async function gitPush(dir: string, token: string | undefined, erwartet: string | undefined, git: GitAusfuehren = gitAusfuehren, erlaubt: string[] = []): Promise<{ ok: true; branch: string; sha: string; remote: string; text: string; verdacht?: GeheimnisFund[] } | { ok: false; fehler: string; geheimnisse?: GeheimnisFund[] }> {
   const ziel = erwartet ? pruefeRepoUrl(erwartet) : undefined;
   if (!ziel?.ok) return { ok: false, fehler: ziel ? `erwartete Repo-Adresse ungültig: ${ziel.fehler}` : 'erwartete Repo-Adresse fehlt — ohne sie pusht Alfred nicht' };
   const r = await git(['remote', 'get-url', '--push', '--all', 'origin'], dir, gitUmgebung(), 15_000);
@@ -108,10 +185,19 @@ export async function gitPush(dir: string, token: string | undefined, erwartet: 
     if (i.status !== 0) return { ok: false, fehler: `temporäres Repo: ${kurz(i.ausgabe)}` };
     const f = await git(['--git-dir', tmp, 'fetch', '-q', '--no-tags', '--', dir, `+HEAD:refs/heads/${branch}`], undefined, gitUmgebung(), 5 * 60_000);
     if (f.status !== 0) return { ok: false, fehler: `Zweig nicht übernommen: ${kurz(f.ausgabe)}` };
-    const p = await git(['--git-dir', tmp, 'push', '--no-verify', '--', ziel.url, `refs/heads/${branch}:refs/heads/${branch}`], undefined, gitUmgebung(/^https?:\/\//i.test(ziel.url) ? token : undefined, ziel.url), 5 * 60_000);
+    // v2070 — Geheimnis-Suche: den Stand des Repos holen (nur Fehlendes) und alles Neue prüfen, bevor etwas das Gerät verlässt
+    const mitToken = gitUmgebung(/^https?:\/\//i.test(ziel.url) ? token : undefined, ziel.url);
+    const s = await git(['--git-dir', tmp, 'fetch', '-q', '--no-tags', '--', ziel.url, '+refs/heads/*:refs/remotes/ziel/*'], undefined, mitToken, 5 * 60_000);
+    if (s.status !== 0) return { ok: false, fehler: `Stand des Repos nicht abrufbar: ${schwaerzeGit(kurz(s.ausgabe), token)}` };
+    const g = await geheimnisPruefung(tmp, branch);
+    if (!g.ok) return { ok: false, fehler: `Geheimnis-Suche gescheitert, darum nicht gepusht: ${g.fehler}` };
+    const sperren = g.funde.filter(x => x.sperrt && !erlaubt.includes(x.fingerabdruck));
+    if (sperren.length) return { ok: false, fehler: `nicht gepusht: ${sperren.length} mögliche${sperren.length === 1 ? 's' : ''} Geheimnis${sperren.length === 1 ? '' : 'se'} im Code`, geheimnisse: sperren.slice(0, 50) };
+    const verdacht = g.funde.filter(x => !x.sperrt).slice(0, 20);
+    const p = await git(['--git-dir', tmp, 'push', '--no-verify', '--', ziel.url, `refs/heads/${branch}:refs/heads/${branch}`], undefined, mitToken, 5 * 60_000);
     if (p.status !== 0) return { ok: false, fehler: `git push: ${schwaerzeGit(kurz(p.ausgabe), token)}` };
     const h = await git(['rev-parse', '--short', 'HEAD'], dir, gitUmgebung(), 15_000);
-    return { ok: true, branch, sha: h.ausgabe.trim(), remote: ohneZugang(ziel.url), text: schwaerzeGit(kurz(p.ausgabe), token) };
+    return { ok: true, branch, sha: h.ausgabe.trim(), remote: ohneZugang(ziel.url), text: schwaerzeGit(kurz(p.ausgabe), token), ...(verdacht.length ? { verdacht } : {}) };
   } finally {
     try { rmSync(tmp, { recursive: true, force: true }); } catch { /* bleibt im Temp */ }
   }

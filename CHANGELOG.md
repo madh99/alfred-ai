@@ -5,6 +5,21 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Geheimnis-Suche vor jedem Push vom Gerät (v2070)
+- **Nichts verlässt das Gerät ungeprüft**: Vor dem Push eines Projekts von Mac oder Linux-Gerät prüft der Satellit alle neuen Dateistände auf Anbieter-Token, private Schlüssel, Schlüsseldateien und Zugangswerte. Auch Zwischenstände zählen, denn ein später entferntes Geheimnis bleibt in der Historie.
+- **Rückfrage statt Abbruch**: Bei einem Fund bleibt der Push stehen, und eine Bestätigung nennt Regel, Datei und Zeile, nie den Wert. Mit „Ja“ gelten genau diese Werte für das Projekt als geprüft, und der Push wird nachgeholt.
+- **Im Zweifel kein Push**: Lässt sich der Stand des Repos nicht lesen, wird nicht gepusht. Beispiel- und Testdateien ergeben nur einen Hinweis. Ein älterer Satellit pusht weiter, die Meldung sagt dann, dass nicht geprüft wurde.
+
+### Fixed — Mehrstufige Pläne laufen nach der Freigabe wirklich (v2070)
+- **„Ja“ startet den Plan**: Bisher endete die Freigabe mit „Skill nicht gefunden“, kein Plan wurde je ausgeführt. Jetzt laufen die Schritte nacheinander, am Ende kommt das Ergebnis je Schritt.
+- **Feste Grenzen statt Einschätzung des Modells**: Löschungen, Käufe und Zahlungen sind in Plänen ausgeschlossen. Hängt ein Schritt mit Wirkung von früheren Ergebnissen ab, fragt Alfred mit den echten Werten noch einmal.
+- **Bedingungen sind reine Vergleiche**: Der Text des Modells wird nicht mehr als Programmcode ausgewertet. Lässt sich eine Bedingung nicht prüfen, fragt Alfred nach.
+- **Nie doppelt**: Jede Freigabe gilt einmal, Schritte mit Wirkung werden nicht wiederholt, und ein durch Neustart unterbrochener Plan wird beendet und gemeldet.
+
+### Changed — Neue Sprachmodelle (v2070)
+- **Rechtzeitig vor der Abschaltung am 28.02.2027**: Spracherkennung, Echtzeit-Erkennung und Sprachausgabe nutzen die Nachfolger von Mistral, die eigene Stimme bleibt. Modelle lassen sich mit `ALFRED_STT_MODEL` und `ALFRED_TTS_MODEL` festlegen, die Kosten zählen mit den neuen Preisen.
+- **Spracherkennung über Groq**: verwendet jetzt ein Modell, das Groq anbietet.
+
 ### Fixed — Lesezugriff übersteht einen startenden Host (v2069)
 - **Nicht erreichbar ist nicht defekt**: War ein Host beim ersten Lesezugriff nach einem Neustart von Alfred noch nicht per SSH erreichbar, galt sein Lese-Käfig einen Tag lang als gescheitert. Ohne Verbindung fällt Alfred jetzt kein Urteil, der nächste Aufruf prüft neu. Realfall 01.01.: Ein Change startete eine Test-VM und wartete danach vergeblich auf deren Antwort.
 

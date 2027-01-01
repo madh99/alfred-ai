@@ -54,7 +54,7 @@ describe('v1434 B13 Git-Teil am Satelliten', () => {
     const echtPush: GitAusfuehren = async (args, cwd, env) => {
       pushAufrufe.push({ args, cwd, env });
       const k = args.indexOf('push');
-      const a = k >= 0 ? args.map((x, i) => (i === k + 3 ? bare : x)) : args; // nur die Zieladresse wird aufs Bare-Repo umgeleitet
+      const a = args.map((x, i) => (x === 'https://git.example/gruppe/projekt.git' && (k >= 0 || i > args.indexOf('fetch')) && args[0] === '--git-dir' ? bare : x)); // nur die Zieladresse wird aufs Bare-Repo umgeleitet
       const r = spawnSync('git', a, { cwd, env: { ...process.env, ...env }, encoding: 'utf8' });
       return { status: r.status, ausgabe: `${r.stdout}${r.stderr}` };
     };
@@ -84,11 +84,13 @@ describe('v1434 B13 Git-Teil am Satelliten', () => {
     expect(existsSync(path.join(ziel, 'hook-lief'))).toBe(false);
     // v1436 — der Aufruf mit Token läuft in einem frischen temporären Repo, nie im Projekt (dessen Konfig Claude Code ändern kann)
     const mitToken = pushAufrufe.filter(x => JSON.stringify(x.env).includes(Buffer.from('oauth2:tok123').toString('base64')));
-    expect(mitToken).toHaveLength(1);
-    expect(mitToken[0]!.args.slice(0, 3)).toEqual(['--git-dir', expect.stringContaining('alfred-push-'), 'push']);
-    expect(mitToken[0]!.args).toContain('https://git.example/gruppe/projekt.git');
-    expect(mitToken[0]!.cwd).toBeUndefined();
-    expect(existsSync(mitToken[0]!.args[1]!)).toBe(false); // aufgeräumt
+    expect(mitToken.map(x => x.args[2])).toEqual(['fetch', 'push']); // v2070 — erst Stand des Repos holen (Geheimnis-Suche), dann pushen
+    for (const x of mitToken) {
+      expect(x.args.slice(0, 2)).toEqual(['--git-dir', expect.stringContaining('alfred-push-')]);
+      expect(x.args).toContain('https://git.example/gruppe/projekt.git');
+      expect(x.cwd).toBeUndefined();
+      expect(existsSync(x.args[1]!)).toBe(false); // aufgeräumt
+    }
     // Projekt-Konfig mit Proxy: bleibt wirkungslos, weil der Push nicht im Projekt läuft
     g(['config', 'http.proxy', 'http://127.0.0.1:9'], ziel);
     writeFileSync(path.join(ziel, 'zwei.txt'), 'x\n'); g(['add', '.'], ziel); g(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'Etappe 2: zwei'], ziel);
@@ -114,4 +116,53 @@ describe('v1444 Remote setzen', () => {
     expect(await gitRemoteSetzen(tmp, undefined)).toEqual({ ok: true, text: 'Remote origin entfernt' });
     expect(g(['remote'], tmp).stdout.trim()).toBe('');
   });
+});
+
+describe('v2070 Geheimnis-Suche vor dem Push', () => {
+  const url = 'https://git.example/gruppe/projekt.git';
+  const g = (args: string[], cwd?: string) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' });
+  // Testwerte erst zur Laufzeit zusammensetzen: im Repo steht nichts, was wie ein Token aussieht
+  const token = `glpat-${'aB3dE6gH9jK2mN5pQ8sT'}`;
+  const bau = () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), 'b2070-'));
+    const bare = path.join(tmp, 'bare.git'); const p = path.join(tmp, 'projekt');
+    g(['init', '-q', '--bare', '-b', 'main', bare]); g(['init', '-q', '-b', 'main', p]); g(['remote', 'add', 'origin', url], p);
+    const commit = (name: string, inhalt: string | Buffer) => { writeFileSync(path.join(p, name), inhalt); g(['add', '-A'], p); g(['commit', '-qm', name], p); };
+    const umleiten = (kaputt = false): GitAusfuehren => async (args, cwd, env) => {
+      if (kaputt && args.includes('fetch') && args.includes(url)) return { status: 128, ausgabe: 'fatal: nicht erreichbar' };
+      const r = spawnSync('git', args.map(x => (x === url && args[0] === '--git-dir' ? bare : x)), { cwd, env: { ...process.env, ...env }, encoding: 'utf8' });
+      return { status: r.status, ausgabe: `${r.stdout}${r.stderr}` };
+    };
+    return { p, bare, commit, push: (erlaubt?: string[], kaputt = false) => gitPush(p, undefined, url, umleiten(kaputt), erlaubt), kopf: () => g(['log', '--oneline', 'main'], bare).stdout.trim().split('\n').filter(Boolean).length };
+  };
+
+  it('hält an, auch wenn das Token im nächsten Commit wieder entfernt wurde und .gitattributes es als binär tarnt; Meldung ohne Wert', async () => {
+    const r = bau();
+    r.commit('README.md', '# x\n');
+    expect(await r.push()).toMatchObject({ ok: true });
+    r.commit('.gitattributes', '*.ts binary -diff\n');
+    r.commit('config.ts', `// Kopf\nexport const t = '${token}';\n`);
+    r.commit('config.ts', 'export const t = process.env.T;\n');
+    const e = await r.push();
+    expect(e).toMatchObject({ ok: false, geheimnisse: [{ regel: 'GitLab-Token', datei: 'config.ts', zeile: 2, sperrt: true }] });
+    expect(JSON.stringify(e)).not.toContain(token);
+    expect(r.kopf()).toBe(1);
+    // genau dieser Wert freigegeben → Push läuft, ein anderer bleibt gesperrt
+    const fp = (e as { geheimnisse: Array<{ fingerabdruck: string }> }).geheimnisse[0]!.fingerabdruck;
+    expect(await r.push(['0000000000000000'])).toMatchObject({ ok: false });
+    expect(await r.push([fp])).toMatchObject({ ok: true });
+    expect(r.kopf()).toBe(4);
+  }, 60_000);
+
+  it('meldet nichts, was in derselben Datei schon im Repo steht; Schlüsseldateien sperren; ohne Stand des Repos kein Push', async () => {
+    const r = bau();
+    r.commit('alt.ts', `const t = '${token}';\n`);
+    g(['push', '-q', r.bare, 'main'], r.p);
+    r.commit('alt.ts', `const t = '${token}';\nconst neu = 1;\n`);
+    expect(await r.push(undefined, true)).toMatchObject({ ok: false, fehler: expect.stringContaining('nicht abrufbar') });
+    expect(await r.push()).toMatchObject({ ok: true });
+    r.commit('cert.p12', Buffer.from([0x30, 0x82, 0, 1, 2, 3]));
+    expect(await r.push()).toMatchObject({ ok: false, geheimnisse: [{ regel: 'Schlüsseldatei', datei: 'cert.p12' }] });
+    r.commit('bild.png', Buffer.alloc(20_000, 0));
+  }, 60_000);
 });

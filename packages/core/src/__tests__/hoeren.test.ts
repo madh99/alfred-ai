@@ -42,7 +42,7 @@ describe('HoerRelais', () => {
     const raus = ws.raus.map(x => JSON.parse(x));
     expect(raus[1]).toEqual({ typ: 'delta', text: 'Hallo' });
     expect(raus[3]).toEqual({ typ: 'fertig', text: 'Hallo Welt', sekunden: 1.5 });
-    expect(verbuche).toHaveBeenCalledWith(1.5, 'voxtral-mini-transcribe-realtime-2602');
+    expect(verbuche).toHaveBeenCalledWith(1.5, 'voxtral-mini-transcribe-realtime-3-1');
     ws.emit('message', Buffer.from('{"typ":"schluss"}'), false);
     expect(JSON.parse(up.gesendet[up.gesendet.length - 1])).toEqual({ type: 'input_audio.end' });
   });

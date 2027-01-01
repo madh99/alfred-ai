@@ -113,6 +113,7 @@ import { PromptParser } from './workflow/prompt-parser.js';
 import { TriggerManager } from './workflow/trigger-manager.js';
 import { GuardEvaluator } from './workflow/guard-evaluator.js';
 import { ReasoningEngine } from './reasoning-engine.js';
+import { SPRACH_MODELLE } from '@alfred/types';
 import { InsightTracker } from './insight-tracker.js';
 import { ReflectionEngine } from './reflection-engine.js';
 import { resolveReflectionConfig } from './reflection/index.js';
@@ -6818,7 +6819,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
         const announcePort = this.config.api?.tls?.enabled ? port + 2 : port;
         announceBaseUrl = `http://${lanIp}:${announcePort}`;
         skillRegistry.register(new VoiceSkill(
-          voiceApiKey, 'https://api.mistral.ai/v1', 'voxtral-mini-tts-2603',
+          voiceApiKey, 'https://api.mistral.ai/v1', this.config.speech?.ttsProvider === 'mistral' && this.config.speech.ttsModel ? this.config.speech.ttsModel : SPRACH_MODELLE.sprechen,
           memoryRepo, skillRegistry, announceBaseUrl, skillStateRepo,
         ));
         this.logger.info({ announceBaseUrl }, 'Voice management skill registered');
@@ -7347,6 +7348,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
       this.logger.child({ component: 'confirmation-queue' }),
       activityLogger,
     );
+    this.confirmationQueue.setInterneAktion('__push_geheimnis__', (params) => this.pushGeheimnisFreigeben(params)); // v2070
 
     // 7e1. v1539 — Fernzugriff: SSH auf fremde Hosts (Proxmox-Knoten u. a.) über hinterlegte Zugänge mit bestätigtem Host-Schlüssel
     {
@@ -9516,18 +9518,34 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
       const { PlanRepository } = await import('@alfred/storage');
       const { PlanningAgent } = await import('./planning-agent.js');
       const planRepo = new PlanRepository(adapter);
+      // v2070 — Pläne laufen wirklich: Freigabe → Ausführung im Hintergrund, Rückfrage je Haltepunkt, Bericht am Ende
+      const { validateSkillAction } = await import('@alfred/skills');
+      const { klassifiziereAktion } = await import('./vorgaenge/autonomie.js');
+      const queue = this.confirmationQueue;
+      const planZiel = { chatId: this.config.security?.ownerUserId ?? '', platform: this.config.telegram?.enabled ? 'telegram' : 'api' };
       const planningAgent = new PlanningAgent(
         planRepo,
-        llmProvider,
         {
           execute: async (skillName, params, userId) => {
             const skill = skillRegistry.get(skillName);
-            if (!skill) return { success: false, error: `Skill "${skillName}" not found` };
-            return skillSandbox.execute(skill, params, { userId, masterUserId: userId } as any);
+            if (!skill) return { success: false, error: `Skill "${skillName}" nicht gefunden` };
+            return skillSandbox.execute(skill, params, { userId, masterUserId: userId, chatId: planZiel.chatId, platform: planZiel.platform, conversationId: '' } as never);
           },
+        },
+        {
+          bekannt: (name) => skillRegistry.has(name),
+          aktionFehler: (name, params) => { const r = validateSkillAction(skillRegistry, name, params); return r.ok ? undefined : r.error; },
+          klasse: (name, params) => ReasoningEngine.istNurLesend(name) ? 'auto' : klassifiziereAktion(name, params),
+        },
+        {
+          frage: async (plan, text, schritt) => { if (!(await queue?.enqueuePlan(plan, text, schritt))) throw new Error('Rückfrage konnte nicht gestellt werden'); },
+          melde: async (text) => { await this.adapters.get(planZiel.platform as never)?.sendMessage(planZiel.chatId, text); },
         },
         this.logger.child({ component: 'planning-agent' }),
       );
+      queue?.setInterneAktion('__plan__', (params) => planningAgent.freigegeben(String(params.planId ?? ''), typeof params.schritt === 'number' ? params.schritt : undefined));
+      queue?.setInterneAblehnung('__plan__', (params, wie) => planningAgent.nichtFreigegeben(String(params.planId ?? ''), wie));
+      void planningAgent.nachNeustart().catch(err => this.logger.warn({ err: (err as Error).message }, 'v2070 Pläne nach Neustart nicht aufgeräumt'));
       this.reasoningEngine.setPlanningAgent(planningAgent);
       // Also wire into context collector for active plans display
       if ((this.reasoningEngine as any).collector?.setPlanningAgent) {
@@ -18378,11 +18396,11 @@ A clean, idiomatic scaffold matching the stack. After this, "npm run dev" (or eq
       const sttProvider = speech.sttProvider ?? speech.provider;
       const ttsProvider = speech.ttsProvider ?? speech.provider;
       if (sttProvider) {
-        const model = sttProvider === 'mistral' ? 'voxtral-mini-latest' : sttProvider === 'groq' ? 'whisper-large-v3-turbo' : 'whisper-1';
+        const model = sttProvider === 'mistral' ? speech.sttModel ?? SPRACH_MODELLE.erkennen : sttProvider === 'groq' ? 'whisper-large-v3-turbo' : 'whisper-1';
         services.push({ name: 'Speech-to-Text', provider: sttProvider, model, status: 'active' });
       }
       if (speech.ttsEnabled !== false && ttsProvider) {
-        const model = ttsProvider === 'mistral' ? 'voxtral-mini-tts-2603' : 'tts-1';
+        const model = speech.ttsModel ?? (ttsProvider === 'mistral' ? SPRACH_MODELLE.sprechen : 'tts-1');
         services.push({ name: 'Text-to-Speech', provider: ttsProvider, model, status: 'active' });
       }
     }
@@ -19132,10 +19150,53 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
     if (!g) return '⚠️ Nicht gepusht: Gerät nicht verbunden';
     if (!g.aktionen.includes('git_push')) return '⚠️ Nicht gepusht: Satellit zu alt (Update ≥ 1434)';
     const token = await this.gitTokenFuer(p.id, p.repoUrl);
-    const r = await this.geraeteGateway!.sendeAktion(g.id, 'git_push', { projekt: s.projekt, erwartet: this.repoSicher(p.repoUrl), ...(token ? { token } : {}) }, 6 * 60_000); // v1435 — nur zum Repo des Projekts
+    const r = await this.geraetPush(g.id, { ...p, cwd: s.projekt }, this.repoSicher(p.repoUrl), token); // v1435 — nur zum Repo des Projekts
     this.logger.info({ lauf: s.id, etappe: s.nr, ok: r.success, mitToken: !!token, ...(r.success ? r.data as object : { fehler: r.error?.slice(0, 200) }) }, 'v1434 Push nach Abnahme');
-    const zeile = r.success ? `📤 ${r.display}` : `⚠️ Push fehlgeschlagen: ${r.error}${token ? '' : ' (kein GIT_TOKEN in der Projektumgebung)'}`;
+    const zeile = r.success ? `📤 ${r.display}` : r.angehalten ? r.error! : `⚠️ Push fehlgeschlagen: ${r.error}${token ? '' : ' (kein GIT_TOKEN in der Projektumgebung)'}`;
     return r.success && s.mr?.zweig && !s.mr.aus ? `${zeile}\n${await this.mrNachfuehren(s, p.name)}` : zeile; // v1455
+  }
+
+  /**
+   * v2070 — Push vom Gerät samt Geheimnis-Suche. Findet das Gerät mögliche Geheimnisse, bleibt der Push stehen und der Owner bekommt eine
+   * Karte, die genau diese Werte (Fingerabdrücke) freigibt. Die Freigabe ist eine interne Aktion: kein Modell kann sie aufrufen.
+   */
+  private async geraetPush(geraetId: string, p: import('@alfred/storage').Project, repo: string, token: string | undefined): Promise<{ success: boolean; data?: unknown; display?: string; error?: string; angehalten?: boolean }> {
+    const erlaubteFunde = Array.isArray(p.deployZiel?.geheimnisAusnahmen) ? (p.deployZiel.geheimnisAusnahmen as unknown[]).map(String) : [];
+    const r = await this.geraeteGateway!.sendeAktion(geraetId, 'git_push', { projekt: p.cwd, erwartet: repo, ...(token ? { token } : {}), ...(erlaubteFunde.length ? { erlaubteFunde } : {}) }, 12 * 60_000);
+    const { pushFunde, pushAngehaltenText, pushKarteText, pushVerdachtText } = await import('./projekt/push-geheimnis.js');
+    if (r.success) {
+      const verdacht = pushFunde(r.data, 'verdacht');
+      const ungeprueft = (r.data as { geprueft?: boolean } | undefined)?.geprueft !== true;
+      return { ...r, display: `${r.display ?? 'Gepusht'}${verdacht.length ? `\n${pushVerdachtText(verdacht)}` : ''}${ungeprueft ? '\nℹ️ Ohne Geheimnis-Suche gepusht: Der Satellit auf dem Gerät ist älter als 2070.' : ''}` };
+    }
+    const funde = pushFunde(r.data, 'geheimnisse');
+    if (!funde.length) return r;
+    this.logger.warn({ projekt: p.id, funde: funde.map(f => ({ regel: f.regel, datei: f.datei, zeile: f.zeile })) }, 'v2070 Push angehalten — mögliche Geheimnisse');
+    let karte = false;
+    if (this.confirmationQueue) {
+      // Nur eine offene Karte je Projekt: nach jeder Etappe wird erneut geprüft, die neue Karte ersetzt die alte
+      await this.confirmationQueue.zurueckziehenWenn(this.config.security?.ownerUserId ?? '', this.config.telegram?.enabled ? 'telegram' : 'api', k => k.skillName === '__push_geheimnis__' && k.skillParams?.projekt === p.id, 'durch neue Prüfung ersetzt');
+      const nonce = this.deployFreigaben.stelle(p.id, 'push_geheimnis', undefined, 72 * 3_600_000, undefined, undefined, JSON.stringify({ geraetId, repo, pfad: p.cwd, funde: funde.map(f => f.fingerabdruck) }));
+      karte = !!(await this.confirmationQueue.enqueue({ chatId: this.config.security?.ownerUserId ?? '', platform: (this.config.telegram?.enabled ? 'telegram' : 'api'), source: 'geraet', sourceId: `push-geheimnis-${p.id}-${Date.now()}`, description: pushKarteText(p.name, funde), skillName: '__push_geheimnis__', skillParams: { projekt: p.id, bestaetigt: nonce }, timeoutMinutes: 72 * 60, herkunft: { chatId: `owner:faden:projekt-${p.id.slice(0, 8)}`, platform: 'api' } } as never));
+    }
+    return { success: false, angehalten: true, error: pushAngehaltenText(funde, karte) };
+  }
+
+  /** v2070 — Owner hat die gefundenen Stellen freigegeben: Fingerabdrücke merken und den Push nachholen. */
+  private async pushGeheimnisFreigeben(params: Record<string, unknown>): Promise<{ success: boolean; display?: string; error?: string }> {
+    const o = this.ownerMasterUserId; const id = String(params.projekt ?? '');
+    const f = o && this.projectRepo ? this.deployFreigaben.loese(String(params.bestaetigt ?? ''), id, 'push_geheimnis') : undefined;
+    if (!f?.wert) return { success: false, error: 'Freigabe ungültig oder abgelaufen — der nächste Push fragt neu' };
+    const w = JSON.parse(f.wert) as { geraetId: string; repo: string; pfad: string; funde: string[] };
+    const p = await this.projectRepo!.getById(o!, id);
+    if (!p) return { success: false, error: 'Projekt nicht gefunden' };
+    const alt = Array.isArray(p.deployZiel?.geheimnisAusnahmen) ? (p.deployZiel.geheimnisAusnahmen as unknown[]).map(String) : [];
+    const neu = { ...(p.deployZiel ?? {}), geheimnisAusnahmen: [...new Set([...alt, ...w.funde])].slice(-500) };
+    await this.projectRepo!.setzeDeployZiel(o!, id, neu);
+    this.logger.info({ projekt: id, anzahl: w.funde.length }, 'v2070 Fundstellen vom Owner freigegeben');
+    if (!p.repoUrl || this.repoSicher(p.repoUrl) !== w.repo) return { success: true, display: `${p.name}: Stellen freigegeben. Das Repo hat sich geändert, gepusht wird nach der nächsten Etappe.` };
+    const r = await this.geraetPush(w.geraetId, { ...p, cwd: w.pfad, deployZiel: neu }, w.repo, await this.gitTokenFuer(p.id, p.repoUrl));
+    return r.success ? { success: true, display: `📤 ${p.name}: ${r.display}` } : { success: false, error: r.error ?? 'Push fehlgeschlagen' };
   }
 
   /** v1460 — Projekt, Gerät und dev-Einstellung eines Geräte-Projekts. */
@@ -20402,9 +20463,9 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
           if (!r1.success) return { success: false, error: r1.error ?? 'Remote nicht gesetzt' };
           await this.projectRepo!.update(t.o, p.id, { repoUrl: url });
           const token = await this.gitTokenFuer(p.id, url);
-          const r2 = await gw.sendeAktion(g.id, 'git_push', { projekt: p.cwd, erwartet: url, ...(token ? { token } : {}) }, 6 * 60_000);
+          const r2 = await this.geraetPush(g.id, { ...p, repoUrl: url }, url, token);
           this.logger.info({ projekt: p.id, url, push: r2.success, mitToken: !!token }, 'v1444 Remote gesetzt, erster Push');
-          return { success: true, display: `🔗 ${p.name}: Remote ${url} gesetzt.\n${r2.success ? `📤 ${r2.display}` : `⚠️ Erster Push fehlgeschlagen: ${r2.error}`}\nAb jetzt: Push nach jeder abgenommenen Etappe, Deploy aus diesem Repo.` };
+          return { success: true, display: `🔗 ${p.name}: Remote ${url} gesetzt.\n${r2.success ? `📤 ${r2.display}` : r2.angehalten ? r2.error : `⚠️ Erster Push fehlgeschlagen: ${r2.error}`}\nAb jetzt: Push nach jeder abgenommenen Etappe, Deploy aus diesem Repo.` };
         }
         const anlegen = input.anlegen === true;
         const roh = String(input.repo ?? input.repo_url ?? '').trim();

@@ -87,3 +87,4 @@ export {
   resolveReflectionConfig,
 } from './reflection/index.js';
 export type { ReflectionResult, ReflectionConfig, ReflectorDeps } from './reflection/index.js';
+export { sucheGeheimnisse, geheimeDatei, fundZeile, type GeheimnisFund } from './projekt/geheimnis-suche.js'; // v2070

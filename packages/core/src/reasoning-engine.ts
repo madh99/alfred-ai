@@ -1635,9 +1635,10 @@ ${this.skillRegistry.has('itsm') ? `7. ITSM Incident erstellen: {"type":"execute
 ]}
 PLAN-REGELN:
 - Nutze Pläne NUR wenn ≥3 zusammenhängende Schritte nötig sind (Route+Laden+Wetter+Reminder etc.)
-- Max 10 Schritte, mindestens 1 Checkpoint (User-Bestätigung)
-- riskLevel: "auto" = läuft ohne Frage, "checkpoint" = pausiert für User, "proactive" = läuft mit Benachrichtigung
+- Max 10 Schritte. Der User gibt den ganzen Plan frei; "checkpoint" = Alfred fragt vor diesem Schritt noch einmal nach
 - Schritte können Ergebnisse vorheriger Schritte referenzieren: {{step_0.distance_km}}
+- condition (optional) nur als Vergleich: "step_1.soc < 70", mehrere mit && verbinden
+- Keine Löschungen, Käufe oder Zahlungen in Plänen
 - Prüfe "Aktive Pläne" Section VOR Planerstellung → keine Duplikate
 
 WICHTIGE REGELN FÜR AKTIONSWAHL:
@@ -2224,6 +2225,8 @@ ${this.confirmationQueue ? `\nWenn eine sinnvolle Aktion möglich ist (Skill, Wa
   }
 
   /** Read-only skills — safe to execute silently. */
+  /** v2070 — Skills, die nur lesen (auch für Plan-Schritte) */
+  static istNurLesend(skillName: string): boolean { return ReasoningEngine.AUTO_SKILLS.has(skillName) && skillName !== 'memory' && skillName !== 'shopping'; }
   private static readonly AUTO_SKILLS = new Set([
     'memory', 'calculator', 'weather', 'energy_price',
     'crypto_price', 'routing', 'transit', 'feed_reader', 'shopping',
@@ -2519,15 +2522,18 @@ ${this.confirmationQueue ? `\nWenn eine sinnvolle Aktion möglich ist (Skill, Wa
       if ((action as any).type === 'execute_plan' && (action as any).goal && (action as any).steps && this.planningAgent) {
         try {
           const plan = await this.planningAgent.createPlan(
-            this.resolvedUserId ?? '',
+            this.resolvedOwnerUserId || this.defaultChatId,
             (action as any).goal,
             (action as any).steps,
             'reasoning',
           );
-          const display = this.planningAgent.formatPlan(plan);
+          const display = this.planningAgent.freigabeText(plan);
           // Enqueue plan approval as a single confirmation
           if (this.confirmationQueue) {
-            await this.confirmationQueue.enqueuePlan(plan, display);
+            if (!(await this.confirmationQueue.enqueuePlan(plan, display))) {
+              await this.planningAgent.nichtFreigegeben(plan.id, 'abgelaufen'); // v2070 — dieselbe Frage wurde kürzlich abgelehnt oder ignoriert
+              continue;
+            }
           }
           this.logger.info({ planId: plan.id, goal: plan.goal, steps: plan.steps.length }, 'Plan proposed for approval');
         } catch (err) {

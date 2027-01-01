@@ -197,6 +197,8 @@ export class ConfirmationQueue {
     skillName: string;
     skillParams: Record<string, unknown>;
     timeoutMinutes?: number;
+    /** v2070 — Frage in jedem Fall stellen (Haltepunkt eines laufenden Plans) */
+    ohneDedup?: boolean;
     /** v657 \u2014 zus\u00E4tzliche Buttons neben approve/reject (z.B. Open-Item-Eskalation: Ablehnen/Zur\u00FCckstellen) */
     extraActions?: ConfirmationExtraAction[];
     /** v1319 \u2014 Chat, aus dem die Anfrage kam (z. B. Ger\u00E4tesitzung); Ergebnis geht nach der Entscheidung auch dorthin. */
@@ -212,7 +214,7 @@ export class ConfirmationQueue {
     // v1226 — Geräteaktionen stellt der Owner selbst im Gespräch; jede trägt eine neue Einmal-Freigabe.
     // Die 7-Tage-Sperre für ignorierte/abgelehnte Vorschläge des Reasonings gilt für sie nicht
     // (Realfall 19:30: zweite Anfrage „Downloads öffnen" wurde stumm verworfen, kein Button beim Owner).
-    const dedupPruefen = opts.source !== 'geraet';
+    const dedupPruefen = opts.source !== 'geraet' && !opts.ohneDedup;
     try {
       if (!dedupPruefen) throw new Error('kein Dedup für Geräteaktionen');
       const seit = new Date(Date.now() - 7 * 86_400_000).toISOString();
@@ -362,21 +364,33 @@ export class ConfirmationQueue {
   private readonly grundFuerWeb = new Map<string, string>();
   setNachOhneAusfuehrung(fn: NonNullable<ConfirmationQueue['nachOhneAusfuehrung']>): void { this.nachOhneAusfuehrung = fn; }
   private meldeOhneAusfuehrung(p: { id: string; source: string; skillName: string; skillParams?: Record<string, unknown> }, wie: 'abgelehnt' | 'abgelaufen', grund?: string): void {
+    const intern = this.interneAblehnung.get(p.skillName);
+    if (intern) { void intern(p.skillParams ?? {}, wie).catch(err => this.logger.warn({ err: (err as Error).message, id: p.id, wie }, 'v2070 Ablehnung einer internen Aktion fehlgeschlagen')); return; }
     if (!this.nachOhneAusfuehrung) return;
     void this.nachOhneAusfuehrung({ id: p.id, source: p.source, skillName: p.skillName, skillParams: p.skillParams ?? {} }, wie, grund)
       .catch(err => this.logger.warn({ err: (err as Error).message, id: p.id, wie }, 'v1454 Nachlauf nach Ablehnung/Ablauf fehlgeschlagen'));
   }
 
-  async enqueuePlan(plan: import('@alfred/types').Plan, display: string): Promise<void> {
-    if (!this.defaultChatId || !this.defaultPlatform) return;
-    await this.enqueue({
+  /**
+   * v2070 — Interne Aktionen (Name mit `__`): Bestätigungen, hinter denen kein Skill steht (Plan, Push-Freigabe). Sie sind nicht in der
+   * Skill-Liste und damit für kein Modell aufrufbar. Bisher endete ein bestätigter Plan mit „Skill "__plan__" nicht gefunden“.
+   */
+  private readonly interne = new Map<string, (params: Record<string, unknown>) => Promise<import('@alfred/types').SkillResult>>();
+  private readonly interneAblehnung = new Map<string, (params: Record<string, unknown>, wie: 'abgelehnt' | 'abgelaufen') => Promise<void>>();
+  setInterneAktion(name: string, fn: (params: Record<string, unknown>) => Promise<import('@alfred/types').SkillResult>): void { this.interne.set(name, fn); }
+  setInterneAblehnung(name: string, fn: (params: Record<string, unknown>, wie: 'abgelehnt' | 'abgelaufen') => Promise<void>): void { this.interneAblehnung.set(name, fn); }
+
+  async enqueuePlan(plan: import('@alfred/types').Plan, display: string, schritt?: number): Promise<boolean> {
+    if (!this.defaultChatId || !this.defaultPlatform) return false;
+    return this.enqueue({
+      ohneDedup: schritt !== undefined, // Haltepunkt eines laufenden Plans: die Frage muss gestellt werden
       chatId: this.defaultChatId,
       platform: this.defaultPlatform,
       source: 'reasoning',
-      sourceId: `plan:${plan.id}`,
+      sourceId: `plan:${plan.id}${schritt !== undefined ? `:${schritt}` : ''}`,
       description: display,
       skillName: '__plan__',
-      skillParams: { planId: plan.id },
+      skillParams: { planId: plan.id, action: schritt !== undefined ? `schritt-${schritt}` : 'start', ...(schritt !== undefined ? { schritt } : {}) },
       timeoutMinutes: 240,
     });
   }
@@ -550,13 +564,14 @@ export class ConfirmationQueue {
       } catch { /* best effort */ }
 
       // Execute the action
-      const skill = this.skillRegistry.get(pending.skillName);
-      if (skill) {
+      const intern = this.interne.get(pending.skillName);
+      const skill = intern ? undefined : this.skillRegistry.get(pending.skillName);
+      if (skill || intern) {
         try {
           // v1490 — Realfall 16.10. 22:01: Auftrag aus dem App-Faden, „Ja“ in Telegram → das Auftragsende ging nur nach Telegram.
           // Die Herkunft der Anfrage geht mit in die Ausführung (Geräte merken sich so die richtige Sitzung für spätere Meldungen).
           const herkunftAnfrage = this.herkuenfte.get(pending.id);
-          const result = await this.skillSandbox.execute(skill, pending.skillParams, herkunftAnfrage ? { ...context, herkunftNachFreigabe: herkunftAnfrage } : context);
+          const result = intern ? await intern(pending.skillParams) : await this.skillSandbox.execute(skill!, pending.skillParams, herkunftAnfrage ? { ...context, herkunftNachFreigabe: herkunftAnfrage } : context);
           if (result && !result.success) {
             throw new Error(result.error ?? 'Skill returned success=false');
           }
@@ -564,7 +579,7 @@ export class ConfirmationQueue {
           // v1239 — Fortsetzung: Alfred arbeitet mit dem Ergebnis weiter (Owner-Beobachtung: Rohergebnis statt Antwort)
           let uebernommen = false;
           let meldung: string | undefined;
-          if (this.nachAusfuehrung) {
+          if (this.nachAusfuehrung && !intern) {
             // v1341 — Realfall 09.10. 23:29: Frage aus der Gerätesitzung, „Ja" in Telegram → die Fortsetzung lief im Telegram-Chat und
             // die Antwort stand nur dort. Mit der Herkunft läuft sie in der anfragenden Sitzung (Push an die App), Telegram bekommt die Kopie.
             try { const r = await this.nachAusfuehrung(pending as unknown as { id: string; source: string; skillName: string; skillParams: Record<string, unknown>; description: string }, result ?? undefined, { platform: String(platform), chatId, herkunft: this.herkuenfte.get(pending.id) }); if (typeof r === 'object') meldung = r.meldung; else uebernommen = r; }
@@ -591,7 +606,7 @@ export class ConfirmationQueue {
           await this.anHerkunft(pending.id, `\u274C Aktion fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`); // v1319
           // v1450 — Realfall 14.10. 22:27: nach dem Fehlschlag kam nichts mehr (Neustart war in Wahrheit gelungen). Alfred stellt den
           // tatsächlichen Stand fest und meldet ihn — dieselbe Fortsetzung wie bei Erfolg, mit dem Fehler als Ergebnis.
-          if (this.nachAusfuehrung) {
+          if (this.nachAusfuehrung && !intern) {
             try { await this.nachAusfuehrung(pending as unknown as { id: string; source: string; skillName: string; skillParams: Record<string, unknown>; description: string }, { success: false, error: err instanceof Error ? err.message : String(err) }, { platform: String(platform), chatId, herkunft: this.herkuenfte.get(pending.id) }); }
             catch (e) { this.logger.warn({ err: (e as Error).message, confirmationId: pending.id }, 'v1450 Fortsetzung nach Fehlschlag fehlgeschlagen'); }
           }

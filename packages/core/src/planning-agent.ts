@@ -1,328 +1,275 @@
 /**
- * PlanningAgent — Autonomous multi-step plan creation and execution.
+ * PlanningAgent — mehrstufige Pläne des Reasonings: vorschlagen, freigeben, ausführen.
  *
- * Sits between ReasoningEngine and SkillSandbox. When reasoning detects a
- * multi-step scenario, it proposes a Plan instead of individual actions.
- * The PlanExecutor runs steps sequentially with LLM re-evaluation after each step.
+ * v2070 — Bis hierher wurde ein Plan zwar vorgeschlagen, nach dem „Ja“ aber nie ausgeführt (es gab keinen Skill `__plan__`). Vor dem
+ * Anschließen wurden die Regeln modellunabhängig gemacht:
+ * - Was ein Schritt darf, entscheidet die Autonomie-Klasse aus Skill und Aktion, nicht das `riskLevel` des Modells. Klasse „nie“
+ *   (Löschen, Zahlen …) macht den ganzen Plan ungültig.
+ * - Der Owner gibt den Plan mit sichtbaren Parametern frei. Hängt ein Schritt mit Wirkung von früheren Ergebnissen ab, fragt Alfred vor
+ *   diesem Schritt mit den echten Werten noch einmal.
+ * - Bedingungen sind reine Vergleiche (`step_0.soc < 70`); nichts wird als Programmcode ausgewertet.
+ * - Fehlt ein Wert aus einem früheren Schritt, läuft der Schritt nicht.
+ * - Ein Neustart bricht laufende Pläne ab (nie doppelt ausführen), der Owner erfährt es.
  */
 import type { Logger } from 'pino';
-import type { Plan, PlanStep, PlanStatus } from '@alfred/types';
+import type { Plan, PlanStep } from '@alfred/types';
 import type { PlanRepository } from '@alfred/storage';
-import type { LLMProvider } from '@alfred/llm';
+import type { Autonomie } from './vorgaenge/autonomie.js';
 
-interface SkillExecutor {
+export interface PlanAusfuehrer {
   execute(skillName: string, params: Record<string, unknown>, userId: string): Promise<{ success: boolean; data?: unknown; display?: string; error?: string }>;
 }
-
-interface MessageSender {
-  send(userId: string, platform: string, chatId: string, text: string): Promise<void>;
+export interface PlanRegeln {
+  bekannt: (skillName: string) => boolean;
+  /** Fehlertext, wenn es die Aktion im Skill nicht gibt */
+  aktionFehler: (skillName: string, params: Record<string, unknown>) => string | undefined;
+  klasse: (skillName: string, params: Record<string, unknown>) => Autonomie;
+}
+export interface PlanKanal {
+  /** Bestätigung stellen: ohne `schritt` für den ganzen Plan, mit `schritt` für einen Haltepunkt */
+  frage: (plan: Plan, text: string, schritt?: number) => Promise<void>;
+  melde: (text: string) => Promise<void>;
 }
 
 const MAX_STEPS = 10;
-const MAX_REPLANS = 3;
-const CHECKPOINT_TIMEOUT_MS = 4 * 60 * 60_000; // 4h
-const PLAN_TIMEOUT_MS = 24 * 60 * 60_000; // 24h
+const VERFALL_STUNDEN = 24;
+
+const MUSTER_PLATZHALTER = /\{\{\s*([^{}]+?)\s*\}\}/g;
+
+/** Wert unter `step_0.a.b[1]` (auch `step_0.result.a`) oder undefined. */
+export function planWert(pfad: string, context: Record<string, unknown>): unknown {
+  const m = /^(step_\d+)((?:\.\w+|\[\d+\])*)$/.exec(pfad.trim());
+  if (!m) return undefined;
+  const lies = (start: unknown, teile: string[]): unknown => {
+    let w = start;
+    for (const t of teile) {
+      if (w === null || typeof w !== 'object' || !Object.prototype.hasOwnProperty.call(w, t)) return undefined;
+      w = (w as Record<string, unknown>)[t];
+    }
+    return w;
+  };
+  const teile = m[2]!.match(/\w+/g) ?? [];
+  const schritt = Object.prototype.hasOwnProperty.call(context, m[1]!) ? context[m[1]!] : undefined;
+  const wert = lies(schritt, teile);
+  return wert === undefined && teile[0] === 'result' ? lies(schritt, teile.slice(1)) : wert;
+}
+
+const VERGLEICH = /^(step_\d+(?:\.\w+|\[\d+\])*)\s*(<=|>=|===?|!==?|<|>)\s*(-?\d+(?:\.\d+)?|true|false|"[^"]*"|'[^']*')$/;
+
+/** true/false, oder undefined, wenn sich die Bedingung nicht sicher auswerten lässt. */
+export function planBedingung(bedingung: string, context: Record<string, unknown>): boolean | undefined {
+  const oder = bedingung.split('||').map(o => o.split('&&').map((t) => {
+    const m = VERGLEICH.exec(t.trim());
+    if (!m) return undefined;
+    const ist = planWert(m[1]!, context); const roh = m[3]!;
+    if (ist === undefined || ist === null) return undefined;
+    const soll: string | number | boolean = /^["']/.test(roh) ? roh.slice(1, -1) : roh === 'true' ? true : roh === 'false' ? false : Number(roh);
+    const wert = typeof soll === 'number' && typeof ist === 'string' && ist.trim() !== '' ? Number(ist) : ist;
+    if (typeof soll === 'number' && (typeof wert !== 'number' || Number.isNaN(wert))) return undefined;
+    switch (m[2]) {
+      case '<': return typeof soll === 'number' ? (wert as number) < soll : undefined;
+      case '>': return typeof soll === 'number' ? (wert as number) > soll : undefined;
+      case '<=': return typeof soll === 'number' ? (wert as number) <= soll : undefined;
+      case '>=': return typeof soll === 'number' ? (wert as number) >= soll : undefined;
+      case '==': case '===': return wert === soll;
+      default: return wert !== soll;
+    }
+  }));
+  if (oder.some(u => u.some(x => x === undefined))) return undefined;
+  return oder.some(u => u.every(x => x === true));
+}
+
+/** Platzhalter einsetzen (auch verschachtelt). `fehlend` nennt Pfade ohne Wert. */
+export function planParameter(params: Record<string, unknown>, context: Record<string, unknown>): { params: Record<string, unknown>; fehlend: string[] } {
+  const fehlend: string[] = [];
+  const setze = (v: unknown): unknown => {
+    if (typeof v === 'string') {
+      const ganz = /^\{\{\s*([^{}]+?)\s*\}\}$/.exec(v);
+      if (ganz) { const w = planWert(ganz[1]!, context); if (w === undefined || w === null) fehlend.push(ganz[1]!); return w; } // Typ bleibt erhalten
+      return v.replace(MUSTER_PLATZHALTER, (_m, p: string) => { const w = planWert(p, context); if (w === undefined || w === null) { fehlend.push(p); return ''; } return typeof w === 'object' ? JSON.stringify(w) : String(w); });
+    }
+    if (Array.isArray(v)) return v.map(setze);
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, setze(x)]));
+    return v;
+  };
+  return { params: setze(params) as Record<string, unknown>, fehlend };
+}
+
+const hatPlatzhalter = (params: Record<string, unknown>): boolean => JSON.stringify(params).includes('{{');
+
+const kuerze = (t: string, n: number): string => (t.length > n ? `${t.slice(0, n)}…` : t);
+function parameterText(params: Record<string, unknown>, n = 1500): string {
+  return kuerze(Object.entries(params).map(([k, v]) => `${k}: ${(typeof v === 'string' ? v : JSON.stringify(v) ?? '').replace(/\s+/g, ' ')}`).join(', '), n);
+}
 
 export class PlanningAgent {
-  private readonly planRepo: PlanRepository;
-  private readonly llm: LLMProvider;
-  private readonly skillExecutor: SkillExecutor;
-  private readonly logger: Logger;
-  private messageSender?: MessageSender;
+  constructor(
+    private readonly planRepo: PlanRepository,
+    private readonly ausfuehrer: PlanAusfuehrer,
+    private readonly regeln: PlanRegeln,
+    private readonly kanal: PlanKanal,
+    private readonly logger: Logger,
+  ) {}
 
-  constructor(planRepo: PlanRepository, llm: LLMProvider, skillExecutor: SkillExecutor, logger: Logger) {
-    this.planRepo = planRepo;
-    this.llm = llm;
-    this.skillExecutor = skillExecutor;
-    this.logger = logger;
-  }
-
-  setMessageSender(sender: MessageSender): void { this.messageSender = sender; }
-
-  /**
-   * Create a plan from a reasoning proposal.
-   * Validates steps, persists, and returns the plan for user approval.
-   */
-  async createPlan(
-    userId: string,
-    goal: string,
-    steps: PlanStep[],
-    triggerSource: Plan['triggerSource'] = 'reasoning',
-  ): Promise<Plan> {
-    // Validate
-    if (steps.length === 0) throw new Error('Plan has no steps');
-    if (steps.length > MAX_STEPS) steps = steps.slice(0, MAX_STEPS);
-
-    // Ensure at least 1 checkpoint
-    const hasCheckpoint = steps.some(s => s.riskLevel === 'checkpoint');
-    if (!hasCheckpoint) {
-      // Find the first non-auto step and make it a checkpoint
-      const firstNonAuto = steps.find(s => s.riskLevel !== 'auto');
-      if (firstNonAuto) firstNonAuto.riskLevel = 'checkpoint';
-      else steps[steps.length - 1].riskLevel = 'checkpoint'; // last step as checkpoint
-    }
-
-    // Normalize step indices
-    steps.forEach((s, i) => { s.index = i; s.status = 'pending'; });
-
-    const plan = await this.planRepo.create({
-      userId,
-      goal,
-      status: 'pending_approval',
-      steps,
-      currentStepIndex: 0,
-      context: {},
-      triggerSource,
+  /** Vorschlag des Reasonings prüfen und ablegen. Ungültige Pläne werden abgewiesen, nie zurechtgebogen. */
+  async createPlan(userId: string, goal: string, steps: PlanStep[], triggerSource: Plan['triggerSource'] = 'reasoning'): Promise<Plan> {
+    if (!userId) throw new Error('Plan ohne Besitzer');
+    if (!Array.isArray(steps) || steps.length === 0) throw new Error('Plan ohne Schritte');
+    if (steps.length > MAX_STEPS) throw new Error(`Plan mit ${steps.length} Schritten (höchstens ${MAX_STEPS})`);
+    const geprueft = steps.map((s, i): PlanStep => {
+      if (!s || typeof s.skillName !== 'string' || !s.skillName) throw new Error(`Schritt ${i + 1}: kein Skill`);
+      const skillParams = s.skillParams && typeof s.skillParams === 'object' && !Array.isArray(s.skillParams) ? s.skillParams : {};
+      if (!this.regeln.bekannt(s.skillName)) throw new Error(`Schritt ${i + 1}: Skill "${s.skillName}" gibt es nicht`);
+      const fehler = this.regeln.aktionFehler(s.skillName, skillParams);
+      if (fehler) throw new Error(`Schritt ${i + 1}: ${fehler}`);
+      const klasse = this.regeln.klasse(s.skillName, skillParams);
+      if (klasse === 'nie') throw new Error(`Schritt ${i + 1}: ${s.skillName} ${String(skillParams.action ?? '')} ist in Plänen nicht erlaubt`);
+      const wartet = s.riskLevel === 'checkpoint' || (klasse === 'bestaetigen' && hatPlatzhalter(skillParams));
+      return {
+        index: i, description: String(s.description ?? s.skillName).slice(0, 120), skillName: s.skillName, skillParams, status: 'pending',
+        riskLevel: wartet ? 'checkpoint' : klasse === 'auto' ? 'auto' : 'proactive',
+        onFailure: s.onFailure === 'skip' || s.onFailure === 'retry' ? s.onFailure : 'stop',
+        ...(typeof s.condition === 'string' && s.condition.trim() ? { condition: s.condition.trim().slice(0, 300) } : {}),
+        ...(Array.isArray(s.dependsOn) ? { dependsOn: s.dependsOn.filter(d => Number.isInteger(d) && d >= 0 && d < i) } : {}),
+      };
     });
-
-    this.logger.info({ planId: plan.id, goal, steps: steps.length }, 'Plan created');
+    await this.planRepo.cancelExpired(VERFALL_STUNDEN);
+    const gleich = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    if ((await this.planRepo.getActiveByUser(userId)).some(p => gleich(p.goal) === gleich(goal))) throw new Error('Für dieses Ziel läuft oder wartet schon ein Plan');
+    const plan = await this.planRepo.create({ userId, goal: goal.slice(0, 300), status: 'pending_approval', steps: geprueft, currentStepIndex: 0, context: {}, triggerSource });
+    this.logger.info({ planId: plan.id, goal, steps: geprueft.length }, 'v2070 Plan angelegt');
     return plan;
   }
 
-  /**
-   * Execute a plan step by step.
-   * AUTO steps run immediately, CHECKPOINTs pause for user input.
-   */
-  async executePlan(plan: Plan): Promise<Plan> {
+  /** Text der Freigabefrage: jeder Schritt mit Skill, Aktion und Parametern — der Owner gibt genau das frei. */
+  freigabeText(plan: Plan): string {
+    const platz = Math.floor(2400 / Math.max(1, plan.steps.length)); // Telegram-Grenze 4096; Gekürztes ist am „…“ erkennbar
+    const zeilen = plan.steps.map((s) => {
+      const halt = s.riskLevel === 'checkpoint' ? ' ⏸️ vorher frage ich noch einmal' : '';
+      return `${s.index + 1}. ${s.description}${halt}\n   ${s.skillName}${Object.keys(s.skillParams).length ? ` (${parameterText(s.skillParams, platz)})` : ''}${s.condition ? `\n   nur wenn ${s.condition}` : ''}`;
+    });
+    return `📋 Plan: ${plan.goal}\n\n${zeilen.join('\n')}\n\nSoll ich den Plan ausführen?`;
+  }
+
+  /** „Ja“ zum Plan (ohne `schritt`) oder zu einem Haltepunkt. Läuft im Hintergrund weiter; jede Freigabe gilt genau einmal. */
+  async freigegeben(planId: string, schritt?: number): Promise<{ success: boolean; display?: string; error?: string }> {
+    const plan = await this.planRepo.getById(planId);
+    if (!plan) return { success: false, error: 'Plan nicht gefunden' };
+    const von = schritt === undefined ? 'pending_approval' : 'paused_at_checkpoint';
+    if (schritt !== undefined && plan.currentStepIndex !== schritt) return { success: false, error: 'Diese Freigabe gehört zu einem früheren Schritt' };
+    if (!(await this.planRepo.uebernehme(planId, von))) return { success: false, error: `Der Plan ist nicht mehr offen (${plan.status})` };
     plan.status = 'running';
+    void this.laufe(plan, schritt).catch(async (err) => {
+      this.logger.error({ planId, err: (err as Error).message }, 'v2070 Plan abgebrochen');
+      plan.status = 'failed';
+      await this.planRepo.update(plan).catch(() => undefined);
+      await this.sage(`❌ Plan „${plan.goal}“ abgebrochen: ${(err as Error).message}`);
+    });
+    return { success: true, display: schritt === undefined ? 'Plan gestartet. Ich melde mich mit dem Ergebnis.' : 'Ich mache mit diesem Schritt weiter.' };
+  }
+
+  /** „Nein“ oder keine Antwort: der Rest des Plans entfällt. */
+  async nichtFreigegeben(planId: string, wie: 'abgelehnt' | 'abgelaufen'): Promise<void> {
+    const plan = await this.planRepo.getById(planId);
+    if (!plan || (plan.status !== 'pending_approval' && plan.status !== 'paused_at_checkpoint')) return;
+    const angefangen = plan.status === 'paused_at_checkpoint';
+    plan.status = 'cancelled'; plan.completedAt = new Date().toISOString();
     await this.planRepo.update(plan);
-    let replans = 0;
+    this.logger.info({ planId, wie }, 'v2070 Plan nicht freigegeben');
+    if (angefangen) await this.sage(`⏹️ Plan „${plan.goal}“ beendet (${wie}).\n${this.stand(plan)}`);
+  }
 
+  /** Nach einem Neustart: laufende Pläne nicht fortsetzen (ein Schritt könnte doppelt laufen), sondern melden. */
+  async nachNeustart(): Promise<void> {
+    await this.planRepo.cancelExpired(VERFALL_STUNDEN);
+    for (const plan of await this.planRepo.getByStatus('running')) {
+      const s = plan.steps[plan.currentStepIndex];
+      if (s && s.status === 'running') { s.status = 'failed'; s.error = 'durch einen Neustart unterbrochen, Ergebnis unbekannt'; }
+      plan.status = 'failed'; plan.completedAt = new Date().toISOString();
+      await this.planRepo.update(plan);
+      await this.sage(`⚠️ Plan „${plan.goal}“ wurde durch einen Neustart unterbrochen.\n${this.stand(plan)}`);
+    }
+  }
+
+  private async laufe(plan: Plan, freigegebenerSchritt?: number): Promise<void> {
     while (plan.currentStepIndex < plan.steps.length) {
-      const step = plan.steps[plan.currentStepIndex];
-
-      // Condition check
-      if (step.condition) {
-        try {
-          const met = this.evaluateCondition(step.condition, plan.context);
-          if (!met) {
-            step.status = 'skipped';
-            this.logger.info({ planId: plan.id, step: step.index, condition: step.condition }, 'Step skipped (condition not met)');
-            plan.currentStepIndex++;
-            await this.planRepo.update(plan);
-            continue;
-          }
-        } catch { /* condition eval failed — execute step anyway */ }
+      const step = plan.steps[plan.currentStepIndex]!;
+      const freigegeben = step.index === freigegebenerSchritt;
+      const fehltVorher = (step.dependsOn ?? []).some(d => plan.steps[d]?.status !== 'completed');
+      const erfuellt = fehltVorher ? false : step.condition ? planBedingung(step.condition, plan.context) : true;
+      if (erfuellt === false) { step.status = 'skipped'; await this.weiter(plan); continue; }
+      const { params, fehlend } = planParameter(step.skillParams, plan.context);
+      if (fehlend.length) {
+        if (await this.gescheitert(plan, step, `Wert aus einem früheren Schritt fehlt: ${fehlend.join(', ')}`)) return;
+        continue;
       }
-
-      // Checkpoint → pause
-      if (step.riskLevel === 'checkpoint') {
-        step.status = 'waiting_approval';
-        plan.status = 'paused_at_checkpoint';
+      // Klasse mit den echten Werten neu bestimmen: ein Ergebnis kann aus einem harmlosen Schritt einen anderen machen
+      const klasse = this.regeln.klasse(step.skillName, params);
+      if (klasse === 'nie') { if (await this.gescheitert(plan, step, 'mit diesen Werten nicht erlaubt')) return; continue; }
+      if (!freigegeben && (step.riskLevel === 'checkpoint' || erfuellt === undefined)) {
+        step.status = 'waiting_approval'; plan.status = 'paused_at_checkpoint';
         await this.planRepo.update(plan);
-        this.logger.info({ planId: plan.id, step: step.index, description: step.description }, 'Plan paused at checkpoint');
-        return plan;
+        const unklar = erfuellt === undefined ? `\nDie Bedingung „${step.condition}“ konnte ich nicht prüfen.` : '';
+        await this.kanal.frage(plan, `⏸️ Plan „${plan.goal}“, Schritt ${step.index + 1} von ${plan.steps.length}: ${step.description}\n${step.skillName}${Object.keys(params).length ? ` (${parameterText(params)})` : ''}${unklar}\n\n${this.stand(plan)}\n\nDiesen Schritt ausführen? Bei „Nein“ endet der Plan.`, step.index);
+        return;
       }
-
-      // Execute step
       step.status = 'running';
       await this.planRepo.update(plan);
-
-      try {
-        const params = this.resolveTemplates(step.skillParams, plan.context);
-        const result = await this.skillExecutor.execute(step.skillName, params, plan.userId);
-
-        if (result.success) {
-          step.result = (result.data as Record<string, unknown>) ?? {};
+      let fehler = '';
+      // Wiederholt wird nur, was nichts verändert: ein Schritt mit Wirkung könnte trotz Fehlermeldung gelaufen sein
+      const versuche = step.onFailure === 'retry' && klasse === 'auto' && step.riskLevel === 'auto' ? 2 : 1;
+      for (let v = 0; v < versuche && step.status === 'running'; v++) {
+        try {
+          const r = await this.ausfuehrer.execute(step.skillName, params, plan.userId);
+          if (!r.success) { fehler = r.error ?? 'ohne Fehlertext gescheitert'; continue; }
+          const daten = r.data && typeof r.data === 'object' && !Array.isArray(r.data) ? r.data as Record<string, unknown> : r.data !== undefined ? { wert: r.data } : {};
+          step.result = { ...daten, ...(r.display ? { display: r.display } : {}) };
+          plan.context[`step_${step.index}`] = step.result;
           step.status = 'completed';
-          plan.context[`step_${step.index}`] = { ...step.result, display: result.display };
-          this.logger.info({ planId: plan.id, step: step.index, skill: step.skillName }, 'Step completed');
-        } else {
-          throw new Error(result.error ?? 'Skill execution failed');
-        }
-      } catch (err) {
-        step.status = 'failed';
-        step.error = err instanceof Error ? err.message : String(err);
-        this.logger.warn({ planId: plan.id, step: step.index, error: step.error }, 'Step failed');
-
-        if (step.onFailure === 'stop') {
-          plan.status = 'failed';
-          await this.planRepo.update(plan);
-          return plan;
-        }
-        if (step.onFailure === 'replan' && replans < MAX_REPLANS) {
-          replans++;
-          await this.adaptPlan(plan);
-        }
-        // skip or retry-then-skip
+        } catch (err) { fehler = (err as Error).message; }
       }
-
-      // Notify on proactive steps
-      if (step.riskLevel === 'proactive' && step.status === 'completed') {
-        // Notification handled by caller
-      }
-
-      plan.currentStepIndex++;
-      await this.planRepo.update(plan);
-
-      // LLM re-evaluation (every 3 steps, not on every step to save tokens)
-      if (plan.currentStepIndex < plan.steps.length && plan.currentStepIndex % 3 === 0 && replans < MAX_REPLANS) {
-        const adapted = await this.shouldAdapt(plan);
-        if (adapted) {
-          replans++;
-          await this.adaptPlan(plan);
-        }
-      }
+      if (step.status === 'running') { if (await this.gescheitert(plan, step, fehler)) return; continue; }
+      this.logger.info({ planId: plan.id, schritt: step.index, skill: step.skillName }, 'v2070 Plan-Schritt fertig');
+      await this.weiter(plan);
     }
-
-    plan.status = 'completed';
-    plan.completedAt = new Date().toISOString();
+    plan.status = 'completed'; plan.completedAt = new Date().toISOString();
     await this.planRepo.update(plan);
-    this.logger.info({ planId: plan.id, goal: plan.goal }, 'Plan completed');
-    return plan;
+    this.logger.info({ planId: plan.id, goal: plan.goal }, 'v2070 Plan fertig');
+    await this.sage(`✅ Plan „${plan.goal}“ ist fertig.\n${this.stand(plan)}`);
   }
 
-  /**
-   * Resume a plan after checkpoint approval.
-   */
-  async resumeFromCheckpoint(plan: Plan): Promise<Plan> {
-    if (plan.status !== 'paused_at_checkpoint') return plan;
+  private async weiter(plan: Plan): Promise<void> { plan.currentStepIndex++; await this.planRepo.update(plan); }
 
-    const step = plan.steps[plan.currentStepIndex];
-    if (step.status === 'waiting_approval') {
-      // Execute the checkpoint step now (user approved)
-      step.riskLevel = 'proactive'; // downgrade so it executes
-      step.status = 'pending';
-    }
-
-    return this.executePlan(plan);
-  }
-
-  /**
-   * Skip a checkpoint step and continue.
-   */
-  async skipCheckpoint(plan: Plan): Promise<Plan> {
-    if (plan.status !== 'paused_at_checkpoint') return plan;
-    const step = plan.steps[plan.currentStepIndex];
-    step.status = 'skipped';
-    plan.currentStepIndex++;
-    plan.status = 'running';
-    return this.executePlan(plan);
-  }
-
-  /**
-   * Cancel a plan.
-   */
-  async cancelPlan(plan: Plan): Promise<Plan> {
-    plan.status = 'cancelled';
-    plan.completedAt = new Date().toISOString();
+  /** true = der Plan endet hier. Ohne ausdrückliches „skip“/„retry“ bricht ein Fehler den Plan ab. */
+  private async gescheitert(plan: Plan, step: PlanStep, fehler: string): Promise<boolean> {
+    step.status = 'failed'; step.error = fehler.slice(0, 500);
+    this.logger.warn({ planId: plan.id, schritt: step.index, fehler: step.error }, 'v2070 Plan-Schritt gescheitert');
+    if (step.onFailure !== 'stop') { await this.weiter(plan); return false; }
+    plan.status = 'failed'; plan.completedAt = new Date().toISOString();
     await this.planRepo.update(plan);
-    return plan;
+    await this.sage(`❌ Plan „${plan.goal}“ ist an Schritt ${step.index + 1} gescheitert.\n${this.stand(plan)}`);
+    return true;
   }
 
-  /**
-   * Build a display string for the plan.
-   */
-  formatPlan(plan: Plan): string {
-    const statusIcon = (s: PlanStep): string => {
-      switch (s.status) {
-        case 'completed': return '✅';
-        case 'failed': return '❌';
-        case 'skipped': return '⏭️';
-        case 'running': return '🔄';
-        case 'waiting_approval': return '⏸️';
-        default: return s.riskLevel === 'checkpoint' ? '⚠️' : s.riskLevel === 'proactive' ? '🔔' : '⬜';
-      }
-    };
-
-    const lines = [`📋 **Plan: ${plan.goal}**`, `Status: ${plan.status}`, ''];
-    for (const step of plan.steps) {
-      lines.push(`${statusIcon(step)} ${step.index + 1}. ${step.description}`);
-      if (step.error) lines.push(`   ❌ ${step.error}`);
-      if (step.result?.display) lines.push(`   → ${String(step.result.display).slice(0, 100)}`);
-    }
-    return lines.join('\n');
+  private async sage(text: string): Promise<void> {
+    await this.kanal.melde(text).catch(err => this.logger.warn({ err: (err as Error).message }, 'v2070 Plan-Meldung nicht zugestellt'));
   }
 
-  /**
-   * Get active plans summary for reasoning context.
-   */
-  async getContextSummary(userId: string): Promise<string> {
-    const active = await this.planRepo.getActiveByUser(userId);
-    if (active.length === 0) return '';
-    return active.map(p => {
-      const completed = p.steps.filter(s => s.status === 'completed').length;
-      const statusDetail = p.status === 'paused_at_checkpoint'
-        ? `pausiert: Checkpoint "${p.steps[p.currentStepIndex]?.description}"`
-        : `Schritt ${p.currentStepIndex + 1}/${p.steps.length}`;
-      return `- "${p.goal}" (${p.status}, ${completed}/${p.steps.length} erledigt, ${statusDetail})`;
+  /** Stand je Schritt für Meldungen. */
+  stand(plan: Plan): string {
+    const zeichen: Record<PlanStep['status'], string> = { completed: '✅', failed: '❌', skipped: '⏭️', running: '🔄', waiting_approval: '⏸️', pending: '⬜' };
+    return plan.steps.map((s) => {
+      const text = s.error ?? (typeof s.result?.display === 'string' ? s.result.display : '');
+      return `${zeichen[s.status]} ${s.index + 1}. ${s.description}${text ? `\n   ${text.replace(/\s+/g, ' ').slice(0, 150)}` : ''}`;
     }).join('\n');
   }
 
-  // ── Private helpers ──────────────────────────────────────
-
-  private resolveTemplates(params: Record<string, unknown>, context: Record<string, unknown>): Record<string, unknown> {
-    const resolved: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(params)) {
-      if (typeof value === 'string' && value.includes('{{')) {
-        resolved[key] = value.replace(/\{\{(.*?)\}\}/g, (_match, path) => {
-          const parts = path.trim().split('.');
-          let current: unknown = context;
-          for (const part of parts) {
-            const bracketMatch = part.match(/^(\w+)\[(\d+)\]$/);
-            if (bracketMatch) {
-              current = (current as Record<string, unknown>)?.[bracketMatch[1]];
-              current = (current as unknown[])?.[parseInt(bracketMatch[2])];
-            } else {
-              current = (current as Record<string, unknown>)?.[part];
-            }
-          }
-          return current !== undefined ? String(current) : `{{${path}}}`;
-        });
-      } else {
-        resolved[key] = value;
-      }
-    }
-    return resolved;
-  }
-
-  private evaluateCondition(condition: string, context: Record<string, unknown>): boolean {
-    // Simple condition evaluation: "step_0.result.soc < 70"
-    try {
-      const resolved = condition.replace(/step_(\d+)\.(\w+(?:\.\w+)*)/g, (_m, idx, path) => {
-        let val: unknown = context[`step_${idx}`];
-        for (const p of path.split('.')) val = (val as Record<string, unknown>)?.[p];
-        return JSON.stringify(val);
-      });
-      // eslint-disable-next-line no-eval
-      return Boolean(new Function('return ' + resolved)());
-    } catch {
-      return true; // on error, execute the step
-    }
-  }
-
-  private async shouldAdapt(plan: Plan): Promise<boolean> {
-    try {
-      const completedSteps = plan.steps
-        .filter(s => s.status === 'completed')
-        .map(s => `Schritt ${s.index + 1} (${s.description}): ${JSON.stringify(s.result).slice(0, 150)}`)
-        .join('\n');
-      const remainingSteps = plan.steps
-        .filter(s => s.status === 'pending')
-        .map(s => `Schritt ${s.index + 1}: ${s.description}`)
-        .join('\n');
-
-      const prompt = `Plan "${plan.goal}" — soll angepasst werden?
-
-Erledigte Schritte:
-${completedSteps}
-
-Verbleibende Schritte:
-${remainingSteps}
-
-Sind die verbleibenden Schritte noch sinnvoll? Antworte NUR als JSON: {"adapt": false} oder {"adapt": true, "reason": "..."}`;
-
-      const res = await this.llm.complete({ messages: [{ role: 'user', content: prompt }], tier: 'fast', maxTokens: 100 });
-      const json = JSON.parse(res.content.match(/\{.*\}/s)?.[0] ?? '{"adapt":false}');
-      return json.adapt === true;
-    } catch {
-      return false;
-    }
-  }
-
-  private async adaptPlan(plan: Plan): Promise<void> {
-    this.logger.info({ planId: plan.id }, 'Adapting plan based on intermediate results');
-    // For now, just log — full re-planning would require another LLM call
-    // to regenerate remaining steps. This is a future enhancement.
+  /** Aktive Pläne für den Kontext des Reasonings. */
+  async getContextSummary(userId: string): Promise<string> {
+    return (await this.planRepo.getActiveByUser(userId)).map((p) => {
+      const fertig = p.steps.filter(s => s.status === 'completed').length;
+      const wo = p.status === 'pending_approval' ? 'wartet auf Freigabe' : p.status === 'paused_at_checkpoint' ? `wartet vor "${p.steps[p.currentStepIndex]?.description}"` : `Schritt ${p.currentStepIndex + 1}/${p.steps.length}`;
+      return `- "${p.goal}" (${wo}, ${fertig}/${p.steps.length} erledigt)`;
+    }).join('\n');
   }
 }

@@ -34,6 +34,16 @@ export class PlanRepository {
     return row ? this.mapRow(row) : null;
   }
 
+  /** v2070 — Plan genau einmal übernehmen: nur wenn er noch im erwarteten Zustand ist (Doppelklick, zwei Kanäle). */
+  async uebernehme(id: string, von: PlanStatus): Promise<boolean> {
+    const r = await this.adapter.execute('UPDATE plans SET status = ?, updated_at = ? WHERE id = ? AND status = ?', ['running', new Date().toISOString(), id, von]);
+    return r.changes === 1;
+  }
+
+  async getByStatus(status: PlanStatus): Promise<Plan[]> {
+    return (await this.adapter.query('SELECT * FROM plans WHERE status = ? ORDER BY created_at', [status]) as Record<string, unknown>[]).map(r => this.mapRow(r));
+  }
+
   async getActiveByUser(userId: string): Promise<Plan[]> {
     const rows = await this.adapter.query(
       `SELECT * FROM plans WHERE user_id = ? AND status IN ('running', 'paused_at_checkpoint', 'pending_approval')

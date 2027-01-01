@@ -1,4 +1,4 @@
-import type { SpeechConfig } from '@alfred/types';
+import { SPRACH_MODELLE, type SpeechConfig } from '@alfred/types';
 import type { MemoryRepository, SkillStateRepository } from '@alfred/storage';
 import type { Logger } from 'pino';
 
@@ -60,7 +60,7 @@ export class SpeechSynthesizer {
 
     if (this.ttsProvider === 'mistral') {
       this.baseUrl = 'https://api.mistral.ai/v1';
-      this.model = config.ttsModel ?? 'voxtral-mini-tts-2603';
+      this.model = config.ttsModel ?? SPRACH_MODELLE.sprechen;
       this.voice = config.ttsVoice ?? 'alloy';
     } else {
       this.baseUrl = config.baseUrl ?? 'https://api.openai.com/v1';

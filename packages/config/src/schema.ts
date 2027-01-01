@@ -142,6 +142,7 @@ export const SpeechConfigSchema = z.object({
   baseUrl: z.string().optional(),
   ttsEnabled: z.boolean().optional(),
   ttsModel: z.string().optional(),
+  sttModel: z.string().optional(),
   ttsVoice: z.string().optional(),
   sttProvider: z.enum(['openai', 'groq', 'mistral']).optional(),
   ttsProvider: z.enum(['openai', 'mistral']).optional(),

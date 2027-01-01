@@ -2,13 +2,14 @@ import type { Logger } from 'pino';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, WebSocket } from 'ws';
+import { SPRACH_MODELLE } from '@alfred/types';
 
 /**
  * v1251 — Echtzeit-Sprache, Schritt 2: das Relais am Server.
  *
  * Die Sitzung verbindet sich mit ihrem Gerätetoken zu `/api/geraete/hoeren` und schickt PCM (16 kHz, mono, 16 Bit)
  * als Binärrahmen plus kleine JSON-Steuerzeichen. Das Relais hält je Sitzung eine Verbindung zu Mistral Realtime
- * (`voxtral-mini-transcribe-realtime-2602`), reicht Audio als `input_audio.append` weiter und die Textstücke zurück.
+ * (`SPRACH_MODELLE.echtzeit`), reicht Audio als `input_audio.append` weiter und die Textstücke zurück.
  * Der Mistral-Schlüssel bleibt am Server; gezählt werden gesendete Audiosekunden (Kostenwächter, Tageslimit).
  *
  * Protokoll Sitzung → Relais: Binär = PCM; Text = {"typ":"start"} (Äußerung beginnt), {"typ":"ende"} (Äußerung fertig → Flush),
@@ -43,7 +44,7 @@ export interface UpstreamSocket {
   readonly readyState: number;
 }
 
-export const HOEREN_MODELL = 'voxtral-mini-transcribe-realtime-2602';
+export const HOEREN_MODELL = SPRACH_MODELLE.echtzeit;
 export const HOEREN_URL = 'wss://api.mistral.ai/v1/audio/transcriptions/realtime';
 const BYTES_PRO_SEKUNDE = 32_000;
 /** v1346 — so lange ohne neuen Ton nach begonnener Äußerung → das Relais schickt den Flush selbst (Mistral bricht nach ~30 s ab). */

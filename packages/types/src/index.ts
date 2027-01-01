@@ -11,3 +11,4 @@ export * from './activity.js';
 export * from './cron.js';
 export * from './identity.js';
 export * from './agent-conventions.js';
+export { SPRACH_MODELLE } from './sprachmodelle.js'; // v2070

@@ -1,4 +1,4 @@
-import type { SpeechConfig } from '@alfred/types';
+import { SPRACH_MODELLE, type SpeechConfig } from '@alfred/types';
 import type { Logger } from 'pino';
 
 /** Resolved STT provider: 'openai' | 'groq' | 'mistral'. */
@@ -32,15 +32,15 @@ export class SpeechTranscriber {
     switch (this.sttProvider) {
       case 'mistral':
         this.baseUrl = 'https://api.mistral.ai/v1';
-        this.model = 'voxtral-mini-2602';
+        this.model = config.sttModel ?? SPRACH_MODELLE.erkennen;
         break;
       case 'groq':
         this.baseUrl = config.baseUrl ?? 'https://api.groq.com/openai/v1';
-        this.model = 'whisper-1';
+        this.model = config.sttModel ?? 'whisper-large-v3-turbo'; // v2070 — Groq kennt kein whisper-1
         break;
       default:
         this.baseUrl = config.baseUrl ?? 'https://api.openai.com/v1';
-        this.model = 'whisper-1';
+        this.model = config.sttModel ?? 'whisper-1';
         break;
     }
   }
