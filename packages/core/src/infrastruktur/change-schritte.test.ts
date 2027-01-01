@@ -750,7 +750,8 @@ describe('R45 — erwartet bei unifi.list_firewall_policies', () => {
 describe('v1767 — erwartet bei Status-Abfragen mit festem Wortlaut', () => {
   it('weist „SSH“ ab (Realfall 6f7b0b99 Schritt 3), lässt Wortlaut-Stücke, Namen, IPs und Platzhalter durch', async () => {
     const { FESTE_AUSGABEN } = await import('./change-schritte.js');
-    expect(Object.keys(FESTE_AUSGABEN)).toEqual(['portainer.list_stacks', 'portainer.image_setzen', 'portainer.stack_zuruecksetzen', 'proxmox.agent_status', 'fernzugriff.pruefen', 'linux_sql.status', 'linux_sql.sicherungen', 'linux_sql.hadr_fortsetzen', 'linux_sql.aktualisieren', 'linux_ha.status',
+    expect(Object.keys(FESTE_AUSGABEN)).toEqual(['portainer.list_stacks', 'portainer.image_setzen', 'portainer.stack_zuruecksetzen', 'proxmox.agent_status', 'fernzugriff.pruefen', 'linux_sql.status', 'linux_sql.sicherungen', 'linux_sql.hadr_fortsetzen', 'linux_sql.aktualisieren',
+      'linux_ha.kernel_status', 'linux_ha.ag_datenstand', 'linux_ha.watchdog_modul', 'linux_ha.cluster_dienste', 'linux_ha.os_aktualisieren', 'linux_ha.knoten_neustart', 'linux_ha.status',
       'windows_ad.sql_anmeldung_pruefen', 'windows_ad.spn_lesen', 'tls_zertifikate.status', 'proxmox.windows_lizenz', 'windows_pki.fremd_csr_ausstellen']);
     const plan = (pruefung: Record<string, unknown>) => ({ titel: 'Probe prüfen', begruendung: 'Realfall 6f7b0b99', typ: 'normal', risiko: 'niedrig', ausfallMinuten: 0, betroffen: ['probe-win25b'],
       schritte: [{ titel: 'Prüfen', art: 'pruefung', pruefung }] });

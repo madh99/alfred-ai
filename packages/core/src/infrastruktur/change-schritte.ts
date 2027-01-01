@@ -94,6 +94,13 @@ export const FESTE_AUSGABEN: Readonly<Record<string, string>> = {
   // Owner 23./24.11. — Wortlaut aus LinuxSqlSkill.aktualisieren
   'linux_sql.hadr_fortsetzen': 'HADR_FORTGESETZT {zugang}: {n} fortgesetzt, 0 angehalten ({d} AG-Datenbanken) — nichts zu tun',
   'linux_sql.aktualisieren': 'SQL_AKTUALISIERT {zugang}: {von} → {version} (mssql-server-ha {ha}), Pakete gehalten, mssql.conf unverändert — nichts zu tun',
+  // v2072 — Wortlaut aus linux-ha-pflege.ts (kernelStatusText, datenstandText) und LinuxHaSkill
+  'linux_ha.kernel_status': 'WATCHDOG_MODUL_OK {zugang}: laufender Kernel {kernel} (i6300esb vorhanden), nächster Boot-Kernel {kernel} (i6300esb vorhanden); Neustart AUSSTEHEND; Watchdog-Gerät da; corosync active, sbd active, pacemaker active, mssql-server active; Cluster 3/3 online, Quorum ja, Primär {knoten}',
+  'linux_ha.ag_datenstand': 'DATENSTAND_GLEICH | DATENSTAND_NEUER {knoten} | DATENSTAND_PRIMAER {knoten} | DATENSTAND_UNEINDEUTIG',
+  'linux_ha.watchdog_modul': 'WATCHDOG_MODUL_OK {zugang}: laufender Kernel {kernel} (i6300esb vorhanden), nächster Boot-Kernel {kernel} (i6300esb vorhanden)',
+  'linux_ha.cluster_dienste': 'CLUSTER_DIENSTE_AKTIV {zugang}: corosync, sbd und pacemaker aktiv | CLUSTER_DIENSTE_GESTOPPT {zugang}',
+  'linux_ha.os_aktualisieren': 'OS_AKTUALISIERT {zugang}: {n} Pakete, SQL- und Cluster-Pakete unverändert, nächster Boot-Kernel {kernel} mit i6300esb',
+  'linux_ha.knoten_neustart': 'KNOTEN_NEU_GESTARTET {zugang}: Kernel {kernel}',
   'linux_ha.status': '{zugang}: Watchdog {watchdog}; Pakete {pakete}; HADR {hadr}; Firewall alfred_ha {firewall}; hosts-Block {hosts}; RuntimeWatchdog {rw}; sbd {sbd}; pcsd {pcsd}; Cluster {cluster}; Fencing {fencing}'
     + ' | Watchdog i6300esb frei | Watchdog i6300esb bei sbd | Pakete fest | HADR an | Firewall alfred_ha aktiv | hosts-Block vorhanden | RuntimeWatchdog aus | sbd wartet auf Watchdog | pcsd aktiv'
     + ' | Cluster sqllnxcl01: 3/3 online, Quorum ja, STONITH an, SBD aktiv 3/3, stonith-watchdog-timeout 20s | Fencing belegt'
@@ -306,7 +313,9 @@ const SELBST_GEPRUEFT_JE_SKILL: Readonly<Record<string, ReadonlySet<string>>> = 
   // keine Standort-Bedingung mehr (pcs resource clear)
   linux_ha: new Set(['ha_vorbereiten', 'cluster_anlegen', 'cluster_entfernen', 'fencing_pruefen', 'fencing_belegen', 'ag_anlegen', 'ag_entfernen', 'ag_failover',
     // I8e Folge-Etappe — Standby: standby-Attribut in crm_mon zurückgelesen
-    'knoten_standby']),
+    'knoten_standby',
+    // v2072 — Modul und Gerät nachgelesen; Dienste, Knoten im Cluster; Paketstand und Modul; boot_id, Kernel, Dienste, Quorum
+    'watchdog_modul', 'cluster_dienste', 'os_aktualisieren', 'knoten_neustart']),
   // Owner 27.11. — Portainer: image_setzen liest Datei und Container (Config.Image, running) zurück; zurücksetzen prüft Datei-Hash und Container
   portainer: new Set(['image_setzen', 'stack_zuruecksetzen']),
   // v2059 — Namen, Laufzeit, Kette und Schlüssel vor dem Ablegen geprüft, Hashes am Ziel nachgelesen; Entfernen bestätigt das Ziel
@@ -332,6 +341,7 @@ const RUECKWEG_PFLICHT_JE_SKILL: Readonly<Record<string, ReadonlyMap<string, { s
     ['ag_failover', { skill: 'linux_ha', aktion: 'ag_failover', text: 'linux_ha.ag_failover (zugang = Ziel, ziel = bisheriger Primär)', parameter: failoverZurueck }],
     // I8e Folge-Etappe — Standby: Rückweg genau knoten_standby mit umgekehrtem an auf demselben Zugang
     ['knoten_standby', { skill: 'linux_ha', aktion: 'knoten_standby', text: 'linux_ha.knoten_standby (zugang, an umgekehrt)', parameter: schalterZurueck('knoten_standby') }],
+    ['cluster_dienste', { skill: 'linux_ha', aktion: 'cluster_dienste', text: 'linux_ha.cluster_dienste (zugang, an umgekehrt)', parameter: schalterZurueck('cluster_dienste') }],
   ]),
   // I8e Etappe 3 Task 4 — Domänenbeitritt: Rückweg genau linux_sql.ad_verlassen auf demselben Zugang (auch beim Neuaufbau)
   linux_sql: new Map([
@@ -421,7 +431,11 @@ function failoverZurueck(hin: Record<string, unknown>, rueck: Record<string, unk
  * Text gleich FENCING_OHNE_RUECKWEG_GRUND in linux-ha-skill.ts.
  */
 const OHNE_RUECKWEG_NUR_MIT_GRUND: Readonly<Record<string, ReadonlyMap<string, string>>> = {
-  linux_ha: new Map([['fencing_pruefen', 'Testknoten setzt sich selbst zurück; Beleg folgt mit fencing_belegen']]),
+  linux_ha: new Map([['fencing_pruefen', 'Testknoten setzt sich selbst zurück; Beleg folgt mit fencing_belegen'],
+    // v2072 — Texte gleich linux-ha-pflege.ts
+    ['watchdog_modul', 'nur Kernel-Pakete ergänzt, nichts entfernt und kein Dienst neu gestartet — der laufende Kernel bleibt'],
+    ['os_aktualisieren', 'Paketstand nicht zurücknehmbar, ein VM-Snapshot drehte das AG-Replikat zurück — Absicherung: Knoten im Standby, nie der Primär, SQL- und Cluster-Pakete unverändert, der andere Datenknoten bleibt unangetastet'],
+    ['knoten_neustart', 'ein Neustart ist nicht zurücknehmbar — Absicherung: Knoten im Standby, nie der Primär, Watchdog-Modul für den Boot-Kernel belegt; kommt er nicht wieder, bleibt er im Standby']]),
   // I8e Etappe 3 Task 6 — tls_anfordern ändert keine Konfiguration (Text gleich TLS_ANFORDERN_GRUND in linux-sql-tls.ts). Ein Rückweg
   // tls_entfernen wäre falsch: bei einer Erneuerung nähme er das laufende Zertifikat weg
   // Owner 23./24.11. — aktualisieren (CU): ein Downgrade wird nicht unterstützt; ein VM-Snapshot als Rückweg drehte das AG-Replikat zurück
@@ -827,7 +841,7 @@ export function aktionsArt(skill: string, aktion: string, parameter?: Record<str
   // I8e — linux_sql: nur status liest; alle Aufbau-Bausteine ändern
   if (skill === 'linux_sql') return aktion === 'status' || aktion === 'sicherungen' ? 'lesen' : 'aendern';
   // I8e Paket 2 — linux_ha: nur status liest; alle Bausteine (HA-Grundlage, später Cluster, Fencing, AG, Failover) ändern
-  if (skill === 'linux_ha') return aktion === 'status' ? 'lesen' : 'aendern';
+  if (skill === 'linux_ha') return ['status', 'kernel_status', 'ag_datenstand'].includes(aktion) ? 'lesen' : 'aendern';
   if (skill === 'sql_server') return ['status', 'pruefdaten_lesen', 'listener_testen', 'zertifikat_status', 'tls_testen'].includes(aktion) ? 'lesen' : 'aendern';
   if (SICHERUNGS_AKTIONEN.has(aktion)) return 'sicherung';
   if (LOESCH_MUSTER.test(aktion)) return 'loeschen';

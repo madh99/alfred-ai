@@ -22,12 +22,16 @@ import {
 import { linuxSqlKennwort, saName, type LinuxSqlDeps } from './linux-sql-skill.js';
 import { waehleAnmeldung, sqlAnmeldung, type SqlLogin } from './linux-sql-anmeldung.js';
 import { pruefeKnotenStandby } from './linux-ha-standby.js';
+import {
+  kernelStatusText, leseDatenstand, vergleicheDatenstand, datenstandText, neustartMaengel, pruefeAn,
+  WATCHDOG_MODUL_OHNE_RUECKWEG, OS_UPDATE_OHNE_RUECKWEG, KNOTEN_NEUSTART_OHNE_RUECKWEG, type KernelStatus, type Datenstand,
+} from './linux-ha-pflege.js';
 
 const sek = (ms: number) => Math.ceil(ms / 1000);
 /** Mindest-zeitlimitS je Aktion: Baustein-Zeitgrenze + 60 s Puffer */
 export const LINUX_HA_MIN_ZEITLIMIT_S: Readonly<Record<string, number>> = {
   status: sek(LINUX_HA_ZEIT_MS.status) + 60,
-  ha_vorbereiten: sek(LINUX_HA_ZEIT_MS.vorbereiten) + 60,
+  ha_vorbereiten: sek(LINUX_HA_ZEIT_MS.kernelStatus + LINUX_HA_ZEIT_MS.vorbereiten) + 60,
   cluster_anlegen: sek(LINUX_HA_ZEIT_MS.cluster) + 60,
   cluster_entfernen: sek(LINUX_HA_ZEIT_MS.clusterEntfernen) + 60,
   fencing_pruefen: sek(LINUX_HA_ZEIT_MS.fencingPruefen) + 60,
@@ -38,12 +42,21 @@ export const LINUX_HA_MIN_ZEITLIMIT_S: Readonly<Record<string, number>> = {
   // Task 6: Status ×3 (Gate), Failover-Baustein auf dem Ziel — je Baustein 60 s Puffer
   ag_failover: sek(3 * LINUX_HA_ZEIT_MS.status + LINUX_HA_ZEIT_MS.agFailover) + 4 * 60,
   knoten_standby: sek(LINUX_HA_ZEIT_MS.knotenStandby) + 60,
+  kernel_status: sek(LINUX_HA_ZEIT_MS.kernelStatus) + 60,
+  watchdog_modul: sek(LINUX_HA_ZEIT_MS.watchdogModul) + 60,
+  // Lage ×3, Datenstand ×2, Sperre setzen/aufheben, Start
+  cluster_dienste: sek(3 * LINUX_HA_ZEIT_MS.kernelStatus + 2 * LINUX_HA_ZEIT_MS.agDatenstand + 2 * LINUX_HA_ZEIT_MS.promotionSperre + LINUX_HA_ZEIT_MS.clusterDienste) + 120,
+  ag_datenstand: sek(2 * LINUX_HA_ZEIT_MS.agDatenstand) + 60,
+  os_aktualisieren: sek(LINUX_HA_ZEIT_MS.osAktualisieren) + 60,
+  knoten_neustart: sek(LINUX_HA_ZEIT_MS.knotenNeustart) + 15 * 60 + 120,
 };
 
 export type LinuxHaDeps = LinuxSqlDeps;
 
-export const LINUX_HA_LESEND = new Set(['status']);
-export const LINUX_HA_NUR_IM_CHANGE = new Set(['ha_vorbereiten', 'cluster_anlegen', 'cluster_entfernen', 'fencing_pruefen', 'fencing_belegen', 'ag_anlegen', 'ag_entfernen', 'ag_failover', 'knoten_standby']);
+export const LINUX_HA_LESEND = new Set(['status', 'kernel_status', 'ag_datenstand']);
+/** v2072 — so lange wartet knoten_neustart auf den vollständig zurückgekehrten Knoten */
+const NEUSTART_WARTEN_S = 15 * 60;
+export const LINUX_HA_NUR_IM_CHANGE = new Set(['ha_vorbereiten', 'cluster_anlegen', 'cluster_entfernen', 'fencing_pruefen', 'fencing_belegen', 'ag_anlegen', 'ag_entfernen', 'ag_failover', 'knoten_standby', 'watchdog_modul', 'cluster_dienste', 'os_aktualisieren', 'knoten_neustart']);
 /** Task 4 — fencing_pruefen hat keinen Rückweg; nur mit genau diesem Grund (change-schritte.ts, OHNE_RUECKWEG_NUR_MIT_GRUND) */
 export const FENCING_OHNE_RUECKWEG_GRUND = 'Testknoten setzt sich selbst zurück; Beleg folgt mit fencing_belegen';
 const ZUGANG = /^[a-z0-9][a-z0-9.-]{0,62}$/i;
@@ -329,6 +342,19 @@ function agBesetzung(zugang: string, input: Record<string, unknown>): HaAgBesetz
   return b;
 }
 
+/** v2072 — Zugang muss ein Clusterknoten sein (Zugangsname = Knotenname) */
+function clusterZugang(zugang: string): string {
+  const z = zugang.trim().toLowerCase();
+  if (!HA_KNOTEN.some(k => k.name === z)) throw new Error(`zugang: nur ${HA_KNOTEN.map(k => k.name).join(', ')}`);
+  return z;
+}
+/** v2072 — beide Datenknoten; der Zugang muss einer davon sein */
+function datenZugang(zugang: string): string[] {
+  const daten = HA_KNOTEN.map(k => k.name).filter(n => n !== HA_AG_KONFIG_KNOTEN);
+  if (!daten.includes(clusterZugang(zugang))) throw new Error(`zugang: ein Datenknoten (${daten.join(', ')})`);
+  return daten;
+}
+
 const agName = (input: Record<string, unknown>) => (input.ag === undefined ? HA_AG_NAME : typeof input.ag === 'string' ? input.ag.trim() : input.ag) as string;
 
 /** Planbare Eingabe von ag_anlegen → Parameter des Abschluss-Bausteins (prüft ag, Besetzung, Datenbanken, VIP) */
@@ -409,7 +435,7 @@ export class LinuxHaSkill extends Skill {
       + `hosts-Block der drei Knoten („<ip> <name>.ad.3033.at <name>“, FQDN zuerst — hostname -f liefert den FQDN; ein alter Block nur mit Kurznamen wird ersetzt und als „hosts-Block auf FQDN umgestellt“ gemeldet), Pakete fest und gehalten (${HA_PAKETE.map(([s, n]) => s === 'mssqlHa' ? `${n} = Version von mssql-server` : `${n} ${HA_VERSIONEN[s]}`).join(', ')}, linux-modules-extra des laufenden Kernels), i6300esb laden, softdog gesperrt, systemd-RuntimeWatchdog aus, `
       + `hacluster-Kennwort aus dem Tresor (${HA_HACLUSTER_TRESOR}, erzeugt Alfred einmalig), HADR an (SQL-Neustart nur bei Änderung), nft-Tabelle inet alfred_ha (alfred-hostfw.service: nur die drei Knoten dürfen TCP 1433, 2224, 3121, 5022, 21064 und UDP 5405, TCP 1433 zusätzlich ${HA_SQL_ZUSATZQUELLEN.join(', ')}, sonst unverändert, SSH bleibt), pcsd läuft, Cluster-Dienste bleiben bis zur Cluster-Einrichtung aus. `
       + 'Bricht VOR jeder Änderung ab, wenn die VM keinen i6300ESB hat (vorher proxmox set_vm_watchdog model i6300esb bzw. provision_vm watchdog i6300esb, dann Kaltstart stop_vm/start_vm), ein Watchdog-Gerät nicht von i6300esb stammt oder ein anderer Prozess als sbd /dev/watchdog offen hält — kein softdog-Ersatz. '
-      + 'sbd startet erst, wenn das Watchdog-Gerät da ist (Drop-in sbd.service, Wartezeit 60 s). Ist der Cluster eingerichtet, muss sbd laufen: ein am fehlenden Watchdog-Gerät gescheitertes sbd (failed, letzte Ausführung) holt ha_vorbereiten nur auf diesem Knoten zurück; auf einem Knoten, dessen Cluster absichtlich gestoppt ist, bricht ha_vorbereiten sichtbar ab (nichts still). '
+      + 'sbd startet erst, wenn das Watchdog-Gerät da ist (Drop-in sbd.service, Wartezeit 60 s). Ist der Cluster eingerichtet, muss sbd laufen: ein am fehlenden Watchdog-Gerät gescheitertes sbd (failed) weist ha_vorbereiten ab — zuerst watchdog_modul, dann cluster_dienste an=true; auf einem Knoten, dessen Cluster absichtlich gestoppt ist, bricht ha_vorbereiten sichtbar ab (nichts still). '
       + `Wiederholbar („nichts zu tun“), prüft sich selbst. Mindest-zeitlimitS: ${Object.entries(LINUX_HA_MIN_ZEITLIMIT_S).map(([a, s]) => `${a} ${s} s`).join(', ')}. `
       + `cluster_anlegen (zugang = EIN Knoten, auf dem es läuft; cluster Standard ${HA_CLUSTER_NAME}; knoten optional, nur ${HA_KNOTEN.map(k => k.name).join(', ')}; sbd_timeout_s Standard ${HA_SBD_TIMEOUT_S}; stonith_timeout_s Standard ${HA_STONITH_WD_TIMEOUT_S}, mindestens 2 × sbd_timeout_s) — nach ha_vorbereiten auf allen drei Knoten: `
       + `pcs-Anmeldung als hacluster (Kennwort aus dem Tresor, nur über die Standardeingabe), pcs cluster setup mit knet über die festen IPs, diskless SBD (Watchdog ${HA_WATCHDOG_DEV}, kein SBD-Device), Cluster auf allen aktiviert und gestartet, stonith-enabled=true, stonith-watchdog-timeout; `
@@ -430,6 +456,13 @@ export class LinuxHaSkill extends Skill {
       + 'Ergebnis Dauer (s), neuer Primär, VIP-Ort. Ziel schon Primär → nichts zu tun (eine liegengebliebene cli-prefer wird sichtbar freigegeben). Rückweg ist immer ag_failover zurück (zugang und ziel vertauscht). '
       + 'Status zeigt dazu „AG <name>: Promoted …, VIP …, required_sync Ressource 0 / SQL 0, Replikate … SYNCHRONIZED …, Standort-Bedingungen 0“ (offen: „Standort-Bedingungen OFFEN: …“ — Prüfung nichtEnthalten „OFFEN“). '
       + 'knoten_standby (nur im Change; zugang, an true/false) — setzt den Pacemaker-Knoten DES ZUGANGS in Standby (pcs node standby) bzw. zurück; vorher ohne Änderung: Quorum, alle Knoten online, nie der Primär (Promoted ag_cluster); Selbstprüfung standby-Attribut in crm_mon; Rückweg Pflicht knoten_standby mit an umgekehrt; warte_ag true (nur an=false, Replikat-Knoten) wartet bis die ag_cluster-Instanz wieder aktiv ist („Standby aus, AG-Instanz aktiv“). linux_ha status nennt Knoten im Standby („Standby sqllnx02“). Nötig vor linux_sql sa_kennwort_setzen (Dienst wird gestoppt). '
+      + 'PFLEGE: kernel_status (lesend, zugang) — laufender und nächster Boot-Kernel, i6300esb für beide, Neustart ausstehend, Dienste, Cluster-Kurzlage; „WATCHDOG_MODUL_OK“, „WATCHDOG_MODUL_FEHLT“ oder „BOOT_KERNEL_UNKLAR“. VOR JEDEM Neustart eines Knotens prüfen: ohne Modul starten sbd und Pacemaker nicht. '
+      + `watchdog_modul (nur im Change, zugang) — ergänzt linux-modules-extra für laufenden und nächsten Kernel und dauerhaft linux-image-generic (bringt das Modul mit jedem neuen Kernel mit), lädt i6300esb; startet keinen Cluster-Dienst. Rückweg keiner: „${WATCHDOG_MODUL_OHNE_RUECKWEG}“. `
+      + 'ag_datenstand (lesend, zugang = ein Datenknoten, liest beide) — vergleicht sequence_number, Log-Historie und Protokollende je Datenbank: „DATENSTAND_GLEICH“, „DATENSTAND_NEUER <knoten>“, „DATENSTAND_PRIMAER <knoten>“ oder „DATENSTAND_UNEINDEUTIG“ (auch wenn ein Datenknoten nicht erreichbar ist). '
+      + 'cluster_dienste (nur im Change; zugang, an true/false) — startet bzw. stoppt corosync, sbd und Pacemaker NUR dieses Knotens. Gibt es keinen Primär, vergleicht an=true zuerst selbst den Datenstand und verweigert bei UNEINDEUTIG; Reihenfolge nach einem Ausfall: neuerer Datenknoten, sqllnxcfg, zuletzt der ältere (er darf bis zum Primär nicht befördert werden). Kein erzwungenes Failover, kein Neu-Seeding. Rückweg Pflicht cluster_dienste mit an umgekehrt. '
+      + `os_aktualisieren (nur im Change, zugang) — Betriebssystem-Updates auf einem Knoten im Standby, nie auf dem Primär; SQL- und Cluster-Pakete bleiben unverändert, Watchdog-Modul für den neuen Kernel wird mitinstalliert. Rückweg keiner: „${OS_UPDATE_OHNE_RUECKWEG}“. `
+      + `knoten_neustart (nur im Change, zugang) — startet den Knoten im Standby neu und wartet auf neue boot_id, erwarteten Kernel, Watchdog, alle Dienste und Quorum. Rückweg keiner: „${KNOTEN_NEUSTART_OHNE_RUECKWEG}“. `
+      + 'Cluster patchen, ein Knoten nach dem anderen: knoten_standby an → os_aktualisieren → knoten_neustart → knoten_standby aus (Datenknoten mit warte_ag) → status „SECONDARY SYNCHRONIZED“; Reihenfolge sqllnxcfg, Sekundär, ag_failover, bisheriger Primär. Scheitert ein Knoten, bleibt er im Standby und die übrigen werden nicht angefasst. '
       + 'Sonst ohne Rückweg nur beim Neuaufbau (derselbe Change stellt die VM vorher mit proxmox.provision_vm bereit) oder mit ohneSicherungGrund — sonst vorher sichern und rueckweg angeben.',
     riskLevel: 'admin',
     version: '1.0.0',
@@ -439,7 +472,7 @@ export class LinuxHaSkill extends Skill {
       properties: {
         action: { type: 'string', enum: [...LINUX_HA_LESEND, ...LINUX_HA_NUR_IM_CHANGE] },
         zugang: { type: 'string', description: 'Name des Linux-Fernzugangs (z. B. sqllnx02)' },
-        an: { type: 'boolean', description: 'knoten_standby: true = Knoten des Zugangs in Standby, false = zurückholen (Rückweg)' },
+        an: { type: 'boolean', description: 'knoten_standby: true = Knoten des Zugangs in Standby, false = zurückholen (Rückweg); cluster_dienste: true = starten, false = stoppen' },
         warte_ag: { type: 'boolean', description: 'knoten_standby mit an=false: erst Erfolg, wenn die ag_cluster-Instanz auf dem Knoten wieder aktiv ist (bis 300 s) — für Replikat-Knoten im Rückweg' },
         rolle: { type: 'string', enum: ['daten', 'konfig'], description: 'ha_vorbereiten: daten (Datenreplikat) oder konfig (CONFIGURATION_ONLY, sqllnxcfg)' },
         version: { type: 'string', description: 'ha_vorbereiten: apt-Version von mssql-server, z. B. 17.0.5065.9-3 — muss installiert sein; ohne = installierte Version (mssql-server-ha immer gleich)' },
@@ -460,7 +493,7 @@ export class LinuxHaSkill extends Skill {
     },
   };
 
-  constructor(private readonly d: LinuxHaDeps) { super(); }
+  constructor(private readonly d: LinuxHaDeps, private readonly warte: (ms: number) => Promise<void> = ms => new Promise(r => setTimeout(r, ms))) { super(); }
 
   mindestZeitlimitS(aktion: string): number | undefined { return LINUX_HA_MIN_ZEITLIMIT_S[aktion]; }
 
@@ -479,6 +512,8 @@ export class LinuxHaSkill extends Skill {
       if (action === 'ag_entfernen') agEntfernenBesetzung(String(input.zugang), input);
       if (action === 'ag_failover') agFailoverParameter(String(input.zugang), input);
       if (action === 'knoten_standby') { const f = pruefeKnotenStandby(input); if (f) throw new Error(f); }
+      if (action === 'cluster_dienste') { const f = pruefeAn(input, 'Cluster-Dienste dieses Knotens'); if (f) throw new Error(f); clusterZugang(String(input.zugang)); }
+      if (action === 'ag_datenstand') datenZugang(String(input.zugang));
     } catch (err) { return (err as Error).message.slice(0, 200); }
     return undefined;
   }
@@ -502,6 +537,12 @@ export class LinuxHaSkill extends Skill {
         case 'ag_entfernen': return await this.agEntfernen(zugang, input, geheim);
         case 'ag_failover': return await this.agFailover(zugang, input, geheim);
         case 'knoten_standby': return await this.knotenStandby(zugang, input);
+        case 'kernel_status': { const s = await this.kernelStatus(zugang); return { success: true, data: s, display: kernelStatusText(zugang, s) }; }
+        case 'ag_datenstand': { const d = await this.datenstand(datenZugang(zugang), geheim); return { success: true, data: d, display: datenstandText(d) }; }
+        case 'watchdog_modul': return await this.watchdogModul(zugang, geheim);
+        case 'cluster_dienste': return await this.clusterDienste(zugang, input, geheim);
+        case 'os_aktualisieren': return await this.osAktualisieren(zugang, geheim);
+        case 'knoten_neustart': return await this.knotenNeustart(zugang, geheim);
       }
     } catch (err) {
       const daten = err instanceof AgFehler ? err.daten : undefined;
@@ -562,6 +603,8 @@ export class LinuxHaSkill extends Skill {
   private async vorbereitenLauf(zugang: string, input: Record<string, unknown>, geheim: string[], spur: AgSpur): Promise<SkillResult> {
     const p = vorbereitenParameter(input);
     const t = this.tresor();
+    // v2072: ein gescheitertes sbd holte der Baustein bisher mit pcs cluster start zurück — ohne Blick auf den Datenstand
+    if ((await this.kernelStatus(zugang)).dienste.sbd === 'failed') throw new Error(`ha_vorbereiten ${zugang}: sbd ist gescheitert, der Knoten steht außerhalb des Clusters — zuerst linux_ha watchdog_modul, dann cluster_dienste an=true (vergleicht den Datenstand); nichts geändert`);
     const neu = !(await t.namen()).has(HA_HACLUSTER_TRESOR);
     const kw = neu ? linuxSqlKennwort() : await t.lies(HA_HACLUSTER_TRESOR, `HA-Grundlage ${zugang}`);
     geheim.push(kw);
@@ -832,6 +875,118 @@ export class LinuxHaSkill extends Skill {
     this.d.protokoll?.('I8e Knoten-Standby', { zugang, knoten: r.knoten, an, zustand: r.zustand });
     const text = `Knoten ${r.knoten ?? zugang}: Standby ${an ? 'an' : 'aus'}${warteAg ? ', AG-Instanz aktiv' : ''}`;
     return { success: true, data: r, display: r.zustand === 'schon' ? `${text} — nichts zu tun` : `✅ ${text}` };
+  }
+
+  // ── v2072: Pflege ──
+  private kernelStatus(zugang: string): Promise<KernelStatus & Record<string, unknown>> {
+    return this.lauf<KernelStatus & Record<string, unknown>>(zugang, LINUX_HA_BAUSTEINE.kernelStatus, {}, 'Kernel-Status', LINUX_HA_ZEIT_MS.kernelStatus);
+  }
+
+  /** Datenstand beider Datenknoten; ein nicht lesbarer Knoten ergibt UNEINDEUTIG (er kann neuere Buchungen haben) */
+  private async datenstand(knoten: string[], geheim: string[]): Promise<Datenstand> {
+    const sa = await this.saKennwoerter(knoten, 'AG-Datenstand', geheim);
+    const r = await Promise.allSettled(knoten.map(async z => {
+      const e = await this.pruefeLauf<{ zustand: string; knoten: string; zeilen: string[] }>(z, 'Datenstand lesen', await this.d.skript(z, LINUX_HA_BAUSTEINE.agDatenstand, {}, JSON.stringify(sa[z]!), LINUX_HA_ZEIT_MS.agDatenstand, 'Datenstand lesen'));
+      if (e.knoten !== z) throw new Error(`${z}: Antwort kam von ${e.knoten}`);
+      return leseDatenstand(e, HA_AG_NAME);
+    }));
+    const fehler = r.flatMap((x, i) => (x.status === 'rejected' ? [`${knoten[i]} nicht lesbar: ${schwaerze(String((x.reason as Error).message ?? x.reason), geheim).slice(0, 200)}`] : []));
+    const ok = r.flatMap(x => (x.status === 'fulfilled' ? [x.value] : []));
+    return fehler.length || ok.length !== 2 ? { urteil: 'UNEINDEUTIG', gruende: fehler } : vergleicheDatenstand(ok[0]!, ok[1]!);
+  }
+
+  private async watchdogModul(zugang: string, geheim: string[]): Promise<SkillResult> {
+    return this.mitAenderungsSpur('Watchdog-Modul', zugang, geheim, async () => {
+      const r = await this.laufAendernd<{ zustand: string; laufend: string; naechster: string; pakete: string; geladen: boolean }>(zugang, LINUX_HA_BAUSTEINE.watchdogModul, {}, 'Watchdog-Modul', LINUX_HA_ZEIT_MS.watchdogModul, {}, 'der Paketinstallation');
+      const s = await this.kernelStatus(zugang);
+      const text = kernelStatusText(zugang, s);
+      if (!text.startsWith('WATCHDOG_MODUL_OK ') || !s.geraet) throw new Error(`watchdog_modul ${zugang}: Nachprüfung fehlgeschlagen — ${text}`);
+      this.d.protokoll?.('Linux-HA Watchdog-Modul', { zugang, zustand: r.zustand, pakete: r.pakete, naechster: r.naechster });
+      const hinweis = s.dienste.pacemaker === 'active' ? '' : ' — ACHTUNG: beim nächsten Systemstart startet der Cluster auf diesem Knoten von selbst; vorher ag_datenstand lesen';
+      return { success: true, data: { ...r, status: s }, display: `${r.zustand === 'schon' ? '' : '✅ '}${text}${r.pakete ? `; installiert: ${r.pakete}` : r.zustand === 'schon' ? ' — nichts zu tun' : '; Modul geladen'}${hinweis}` };
+    });
+  }
+
+  /**
+   * Darf auf diesem Knoten Pacemaker starten? Mit Primär (samt Quorum) ja. Ohne Primär entscheidet der Datenstand, denn der nächste
+   * Start kann das Quorum bringen und Pacemaker befördert dann einen Datenknoten. Der ältere Datenknoten darf erst dazukommen, wenn
+   * die übrigen Quorum haben, und nur mit Beförderungssperre (`sperreAuf` = Knoten, auf dem sie gesetzt wird).
+   */
+  private async startFreigabe(zugang: string, geheim: string[]): Promise<{ grund: string; sperreAuf?: string; loesenAuf?: string }> {
+    const namen = HA_KNOTEN.map(k => k.name);
+    const lage = Object.fromEntries(await Promise.all(namen.map(async z => [z, await this.kernelStatus(z).catch(() => undefined)] as const)));
+    const andere = namen.filter(z => z !== zugang);
+    const mitPrimaer = andere.find(z => lage[z]?.cluster?.quorum && lage[z]!.cluster!.promoted);
+    if (mitPrimaer) {
+      const primaer = lage[mitPrimaer]!.cluster!.promoted!;
+      // eine Sperre aus einem abgebrochenen früheren Lauf wird jetzt aufgehoben
+      return { grund: `Primär ${primaer}`, ...(zugang !== HA_AG_KONFIG_KNOTEN && primaer !== zugang ? { loesenAuf: mitPrimaer } : {}) };
+    }
+    const daten = datenZugang(namen.find(z => z !== HA_AG_KONFIG_KNOTEN)!);
+    const d = await this.datenstand(daten, geheim);
+    const text = datenstandText(d);
+    if (d.urteil === 'UNEINDEUTIG') throw new Error(`cluster_dienste ${zugang}: kein Primär und kein belegter Datenstand, nichts geändert — ${text}`);
+    if (d.urteil === 'GLEICH' || d.fuehrend === zugang) return { grund: text };
+    const fuehrend = d.fuehrend!; const alt = daten.find(z => z !== fuehrend)!;
+    if (zugang === HA_AG_KONFIG_KNOTEN) {
+      if (lage[alt]?.dienste.pacemaker !== 'inactive' && lage[alt]?.dienste.pacemaker !== 'failed') throw new Error(`cluster_dienste ${zugang}: auf ${alt} (älterer Datenstand) läuft Pacemaker oder ist nicht lesbar; mit ${zugang} bekäme ${alt} Quorum — zuerst dort cluster_dienste an=false; nichts geändert — ${text}`);
+      return { grund: text };
+    }
+    const c = lage[fuehrend]?.cluster;
+    if (!c?.quorum || lage[fuehrend]?.dienste.pacemaker !== 'active') throw new Error(`cluster_dienste ${zugang}: ${fuehrend} hat den neueren Stand — zuerst dort und auf ${HA_AG_KONFIG_KNOTEN} starten; nichts geändert — ${text}`);
+    return { grund: text, sperreAuf: fuehrend, loesenAuf: fuehrend };
+  }
+
+  private async clusterDienste(zugangRoh: string, input: Record<string, unknown>, geheim: string[]): Promise<SkillResult> {
+    const f = pruefeAn(input, 'Cluster-Dienste dieses Knotens'); if (f) throw new Error(f);
+    const an = input.an as boolean; const zugang = clusterZugang(zugangRoh);
+    const frei = an ? await this.startFreigabe(zugang, geheim) : undefined;
+    return this.mitAenderungsSpur('Cluster-Dienste', zugang, geheim, async spur => {
+      const sperre = async (z: string, setzen: boolean) => {
+        const r = await this.laufAendernd<{ zustand: string; primaer?: string | null }>(z, LINUX_HA_BAUSTEINE.promotionSperre, { knoten: zugang, an: setzen }, 'Beförderungssperre', LINUX_HA_ZEIT_MS.promotionSperre, {}, 'der Beförderungssperre');
+        spur.laeufe.push({ z, zustand: r.zustand, aenderungen: r.zustand === 'geaendert' ? [`sperre-${setzen ? 'gesetzt' : 'aufgehoben'}-${zugang}`] : [] });
+        return r;
+      };
+      if (frei?.sperreAuf) await sperre(frei.sperreAuf, true);
+      const r = await this.laufAendernd<{ zustand: string; an: boolean; online: number }>(zugang, LINUX_HA_BAUSTEINE.clusterDienste, { an }, `Cluster-Dienste ${an ? 'starten' : 'stoppen'}`, LINUX_HA_ZEIT_MS.clusterDienste, {}, 'von pcs cluster start/stop');
+      if (r.an !== an) throw new Error(`cluster_dienste ${zugang}: Nachprüfung fehlgeschlagen`);
+      spur.laeufe.push({ z: zugang, zustand: r.zustand, aenderungen: r.zustand === 'geaendert' ? [an ? 'gestartet' : 'gestoppt'] : [] });
+      // der Baustein hebt erst auf, wenn der andere Datenknoten Primär ist
+      const auf = frei?.loesenAuf; const primaer = auf ? (await sperre(auf, false)).primaer : undefined;
+      this.d.protokoll?.('Linux-HA Cluster-Dienste', { zugang, an, zustand: r.zustand, grund: frei?.grund });
+      const text = an ? `CLUSTER_DIENSTE_AKTIV ${zugang}: corosync, sbd und pacemaker aktiv, ${r.online} Knoten online; Freigabe: ${frei!.grund}${primaer ? `; Primär ${primaer}` : ''}` : `CLUSTER_DIENSTE_GESTOPPT ${zugang}`;
+      return { success: true, data: { ...r, grund: frei?.grund }, display: r.zustand === 'schon' ? `${text} — nichts zu tun` : `✅ ${text}` };
+    });
+  }
+
+  private async osAktualisieren(zugang: string, geheim: string[]): Promise<SkillResult> {
+    return this.mitAenderungsSpur('Betriebssystem-Update', zugang, geheim, async () => {
+      const r = await this.laufAendernd<{ zustand: string; anzahl: number; laufend: string; naechster: string; neustartNoetig: boolean; gehalten: string }>(zugang, LINUX_HA_BAUSTEINE.osAktualisieren, {}, 'Betriebssystem-Update', LINUX_HA_ZEIT_MS.osAktualisieren, {}, 'von apt-get upgrade');
+      this.d.protokoll?.('Linux-HA Betriebssystem-Update', { zugang, zustand: r.zustand, anzahl: r.anzahl, naechster: r.naechster });
+      const text = `OS_AKTUALISIERT ${zugang}: ${r.anzahl} Pakete, SQL- und Cluster-Pakete unverändert, nächster Boot-Kernel ${r.naechster} mit i6300esb, ${r.neustartNoetig ? 'Neustart AUSSTEHEND' : 'kein Neustart offen'}`;
+      return { success: true, data: r, display: r.zustand === 'schon' ? `${text} — nichts zu tun` : `✅ ${text}` };
+    });
+  }
+
+  private async knotenNeustart(zugang: string, geheim: string[]): Promise<SkillResult> {
+    return this.mitAenderungsSpur('Knoten-Neustart', zugang, geheim, async spur => {
+      const r = await this.laufAendernd<{ zustand: string; bootId: string; naechster: string }>(zugang, LINUX_HA_BAUSTEINE.knotenNeustart, {}, 'Knoten-Neustart', LINUX_HA_ZEIT_MS.knotenNeustart, {}, 'des Neustarts');
+      if (r.zustand === 'schon') return { success: true, data: r, display: `KNOTEN_NEU_GESTARTET ${zugang}: kein Neustart offen, Kernel ${r.naechster} läuft — nichts zu tun` };
+      spur.laeufe.push({ z: zugang, zustand: 'geaendert', aenderungen: ['neustart-ausgeloest'] });
+      let offen = ['noch keine Antwort'];
+      const ende = Date.now() + NEUSTART_WARTEN_S * 1000;
+      // zusätzlich durch die Rundenzahl begrenzt (Tests mit stehender Uhr)
+      for (let i = 0; i < NEUSTART_WARTEN_S / 15 && Date.now() < ende; i++) {
+        await this.warte(15_000);
+        const s = await this.kernelStatus(zugang).catch((e: Error) => e);
+        offen = s instanceof Error ? [`nicht erreichbar (${s.message.slice(0, 120)})`] : neustartMaengel(s, r.bootId, r.naechster);
+        if (!offen.length) {
+          this.d.protokoll?.('Linux-HA Knoten-Neustart', { zugang, kernel: r.naechster });
+          return { success: true, data: s as KernelStatus, display: `✅ KNOTEN_NEU_GESTARTET ${zugang}: Kernel ${r.naechster}, Watchdog-Gerät da, corosync, sbd, pacemaker und mssql-server aktiv, Quorum ja, weiter im Standby` };
+        }
+      }
+      throw new Error(`knoten_neustart ${zugang}: nach ${NEUSTART_WARTEN_S / 60} min nicht vollständig zurück — ${offen.join('; ')}; der Knoten bleibt im Standby, die übrigen Knoten wurden nicht angefasst`);
+    });
   }
 
   private async agFailover(zugang: string, input: Record<string, unknown>, geheim: string[]): Promise<SkillResult> {

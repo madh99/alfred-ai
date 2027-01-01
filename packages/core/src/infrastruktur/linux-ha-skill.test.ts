@@ -21,6 +21,8 @@ function welt(antworten: Record<string, Array<Record<string, unknown> | { code: 
   const skill = new LinuxHaSkill({
     protokoll: (msg, daten) => { protokolle.push({ msg, daten }); },
     skript: async (zugang, baustein, parameter, eingabe, timeoutMs, zweck) => {
+      // v2072: ha_vorbereiten liest zuerst den Kernel-Status — hier immer ein gesunder Knoten (die Ablehnung prüft linux-ha-pflege.test.ts)
+      if (baustein === LINUX_HA_BAUSTEINE.kernelStatus && !antworten[baustein]) return { code: 0, stdout: `ALFRED-HA ${JSON.stringify({ zustand: 'ok', knoten: zugang, dienste: { corosync: 'active', sbd: 'active', pacemaker: 'active', sql: 'active' }, cluster: null })}\n`, stderr: '' };
       aufrufe.push({ zugang, baustein, parameter, ...(eingabe !== undefined ? { eingabe } : {}), timeoutMs, zweck });
       const liste = antworten[baustein] ?? [];
       const a = liste.length > 1 ? liste.shift()! : liste[0];
@@ -190,7 +192,7 @@ describe('I8e Paket 2 — Change „sqllnx02 aufbauen“', () => {
     { titel: 'SQL Server installieren', art: 'aktion', skill: 'linux_sql', aktion: 'installieren', parameter: { zugang: 'sqllnx02', version: '17.0.4006.2-1' }, zeitlimitS: 1800, rueckweg: keiner },
     { titel: 'Konfigurieren', art: 'aktion', skill: 'linux_sql', aktion: 'konfigurieren', parameter: { zugang: 'sqllnx02', speicher_limit_mb: 12288, max_server_memory_mb: 10240 }, zeitlimitS: 1200, rueckweg: keiner },
   ];
-  const vorbereiten = { titel: 'HA-Grundlage', art: 'aktion', skill: 'linux_ha', aktion: 'ha_vorbereiten', parameter: { zugang: 'sqllnx02', rolle: 'daten' }, zeitlimitS: 1600, rueckweg: keiner, pruefung: haStatus('Pakete fest') };
+  const vorbereiten = { titel: 'HA-Grundlage', art: 'aktion', skill: 'linux_ha', aktion: 'ha_vorbereiten', parameter: { zugang: 'sqllnx02', rolle: 'daten' }, zeitlimitS: 1700, rueckweg: keiner, pruefung: haStatus('Pakete fest') };
   const abschluss = { titel: 'Abschluss', art: 'pruefung', pruefung: haStatus('Firewall alfred_ha aktiv') };
   const plan = (schritte: unknown[], extra: Record<string, unknown> = {}) => ({ titel: 'sqllnx02 aufbauen', begruendung: 'I8e Paket 2 — zweites Datenreplikat', typ: 'normal', risiko: 'mittel', ausfallMinuten: 0, betroffen: ['pve3'], schritte, ...extra });
   const NEU = { ohneSicherungGrund: 'neue VM sqllnx02, nichts Bestehendes betroffen' };

@@ -5,6 +5,15 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Linux-SQL-Cluster sicher pflegen (v2072)
+- **Watchdog-Modul vor jedem Neustart belegt**: `linux_ha kernel_status` zeigt, ob der Treiber i6300esb für den laufenden und den nächsten Kernel vorhanden ist. `watchdog_modul` ergänzt ihn und sorgt dafür, dass ihn künftige Kernel mitbringen. Realfall 01.01.: Automatische Updates installierten neue Kernel ohne dieses Modul, nach dem Neustart blieben auf zwei Knoten SBD und Pacemaker aus.
+- **Datenstand vergleichen, bevor eine Seite führt**: `ag_datenstand` vergleicht auf beiden Datenknoten Konfigurationsstand, Log-Historie und Protokollende je Datenbank. Was sich nicht eindeutig lesen lässt, gilt als uneindeutig, auch ein nicht erreichbarer Knoten.
+- **Cluster-Dienste je Knoten starten**: Ohne Primär startet `cluster_dienste` nur mit belegtem Datenstand, zuerst den neueren Datenknoten, dann den Konfigurationsknoten. Der ältere kommt zuletzt dazu und kann bis dahin nicht befördert werden. Nichts wird erzwungen oder neu aufgebaut.
+- **Knoten einzeln aktualisieren**: `os_aktualisieren` und `knoten_neustart` arbeiten nur auf einem Knoten im Standby, nie auf dem Primär. SQL- und Cluster-Pakete bleiben unverändert. Kommt ein Knoten nicht vollständig zurück, bleibt er im Standby und die übrigen werden nicht angefasst.
+
+### Changed — Kein Cluster-Start am Datenvergleich vorbei (v2072)
+- **`ha_vorbereiten` startet einen gescheiterten Knoten nicht mehr selbst**: Es verweist auf `watchdog_modul` und `cluster_dienste`.
+
 ### Added — Sicherung der Domänencontroller unter Beobachtung (v2071)
 - **Alte oder gescheiterte Systemstatus-Sicherung wird gemeldet**: Auf Rechnern mit der täglichen Sicherungsaufgabe prüft Alfred stündlich den letzten Erfolg und den letzten Fehler. Nach 48 Stunden ohne Erfolg ist es ein hoher Befund. Realfall 01.01.: Die Sicherung zweier Domänencontroller scheiterte wochenlang, auffällig war nur ein einzelner Fehler im Ereignisprotokoll.
 - **Sicherungsstand lesen**: `windows_ad sicherung_status` zeigt Versionen, letzten Erfolg und Fehler, Aufgabe samt Ergebnis, Abstürze des Sicherungsdienstes, VSS-Writer und Sicherungsdateien, ohne etwas zu ändern.

@@ -188,6 +188,9 @@ export const LINUX_HA_BAUSTEINE = {
   agFailover: 'ha.ag_failover',
   // I8e Folge-Etappe — Knoten des Zugangs in Pacemaker-Standby und zurück (Erzeuger in linux-ha-standby.ts)
   knotenStandby: 'ha.knoten_standby',
+  // v2072 — Kernel/Watchdog-Modul, Cluster-Dienste je Knoten, Datenstand, OS-Update, Neustart (Erzeuger in linux-ha-pflege.ts)
+  kernelStatus: 'ha.kernel_status', watchdogModul: 'ha.watchdog_modul', clusterDienste: 'ha.cluster_dienste', promotionSperre: 'ha.promotion_sperre',
+  agDatenstand: 'ha.ag_datenstand', osAktualisieren: 'ha.os_aktualisieren', knotenNeustart: 'ha.knoten_neustart',
 } as const;
 /** Zeitgrenzen für `linuxSkript(…, timeoutMs, …)` — am Host läuft das Skript bis timeoutMs − 20 s */
 export const LINUX_HA_ZEIT_MS = {
@@ -199,6 +202,8 @@ export const LINUX_HA_ZEIT_MS = {
   agFailover: 600_000,
   // I8e Folge-Etappe: crm_mon, pcs node standby/unstandby, bis 120 s Warten auf das Attribut; 23.11.: mit warte_ag weitere bis 300 s auf die AG-Instanz
   knotenStandby: 540_000, // Mindest-Zeitlimit im Change damit 600 s (wie bisher geplante Schritte)
+  // v2072: Pakete laden; pcs cluster start (180 s) + 120 s Warten; Sperre aufheben wartet bis 240 s auf einen Primär; Neustart nur Auslöser
+  kernelStatus: 60_000, watchdogModul: 1_200_000, clusterDienste: 480_000, promotionSperre: 360_000, agDatenstand: 180_000, osAktualisieren: 1_800_000, knotenNeustart: 60_000,
 } as const;
 
 // ── Hilfen ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
