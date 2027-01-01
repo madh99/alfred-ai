@@ -7,7 +7,7 @@ import { Skill } from '@alfred/skills';
 import type { SkillMetadata, SkillContext, SkillResult } from '@alfred/types';
 import {
   adStatusSkript, adStatusText, adErgebnis, dcBereit, mitgliedBereit, kodiert, pruefeWald, pruefeDns, waldSkript, dcSkript, beitrittSkript,
-  grundstrukturSkript, pruefeGrundstruktur, clixmlFehler, sicherungSkript, sicherungJetztSkript, papierkorbSkript, dnsEintragSkript, dnsEintragLoeschenSkript,
+  grundstrukturSkript, pruefeGrundstruktur, clixmlFehler, sicherungSkript, papierkorbSkript, dnsEintragSkript, dnsEintragLoeschenSkript,
   pruefeDnsEintrag, dnsClientSkript, pruefeAufloesen, dnsAufloesenSkript, aufloesenText, AD_OUS_STANDARD, NTP_STANDARD, AD_NETBIOS, KONTO_FREI, type AdStatus,
   pruefeDienstkonto, dienstkontoSkript, dienstkontoEntfernenSkript, dienstkontoTresorName, dienstkontoGehaertet, type Anmeldesperre,
 } from './windows-ad.js';
@@ -17,6 +17,7 @@ import {
   pruefeSqlServer, SQL_PROBE_ZUGAENGE, SQL_PROBE_TRESOR, sqlAnmeldungSkript, sqlAnmeldungAuswerten, type SqlAnmeldung,
   pruefeAdminAnmeldung, adminAnmeldungSkript, adminAnmeldungEntfernenSkript, adminAnmeldungText, type AdminAnmeldung,
 } from './windows-ad-linux.js';
+import { sicherungStatusSkript, sicherungJetztSkript, katalogWiederherstellenSkript, sicherungStatusText, neueSicherung, leseSicherungsVersionen, type SicherungStatusRoh } from './windows-ad-sicherung.js';
 
 export interface WindowsAdDeps {
   /** Fernzugriff: festes Skript auf einem Windows-Zugang (Geheimnisse per Standardeingabe) */
@@ -27,7 +28,7 @@ export interface WindowsAdDeps {
   schlafe?: (ms: number) => Promise<void>;
 }
 
-const NUR_IM_CHANGE = new Set(['wald_anlegen', 'dc_hinzufuegen', 'beitreten', 'grundstruktur', 'sicherung_einrichten', 'sicherung_jetzt', 'papierkorb_beweis', 'dns_eintrag', 'dns_eintrag_loeschen', 'dns_client',
+const NUR_IM_CHANGE = new Set(['wald_anlegen', 'dc_hinzufuegen', 'beitreten', 'grundstruktur', 'sicherung_einrichten', 'sicherung_jetzt', 'sicherung_katalog_wiederherstellen', 'papierkorb_beweis', 'dns_eintrag', 'dns_eintrag_loeschen', 'dns_client',
   // I8e Task 4 — Domänen-Dienstkonto (z. B. svc-sqllnx-backup für die Sicherung nach fs01)
   'dienstkonto_anlegen', 'dienstkonto_entfernen',
   // I8e Etappe 3 — AD-Objekte für Kerberos der Linux-SQL-Instanzen (je mit Rückweg)
@@ -40,7 +41,7 @@ const NUR_IM_CHANGE = new Set(['wald_anlegen', 'dc_hinzufuegen', 'beitreten', 'g
  */
 export const WINDOWS_AD_MIN_ZEITLIMIT_S: Readonly<Record<string, number>> = { dns_ptr: 960 };
 /** v1783 — lesende Aktionen (auch außerhalb eines Changes); I8e Etappe 3: spn_lesen, sql_anmeldung_pruefen */
-export const LESEND = new Set(['status', 'dns_aufloesen', 'spn_lesen', 'sql_anmeldung_pruefen']);
+export const LESEND = new Set(['status', 'sicherung_status', 'dns_aufloesen', 'spn_lesen', 'sql_anmeldung_pruefen']);
 const ZUGANG = /^[a-z0-9][a-z0-9.-]{0,62}$/i;
 const KENNWORT_ZEICHEN = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
 /** wie die Windows-Fabrik: erfüllt die Komplexitätsregeln (groß, klein, Ziffer, Sonderzeichen) */
@@ -67,7 +68,8 @@ export class WindowsAdSkill extends Skill {
       + 'dc_hinzufuegen (zugang, domaene, netbios, dns = IPs vorhandener DCs, konto_tresor = Tresor-Eintrag mit dem Kennwort von <NETBIOS>\\alfred, z. B. win-dc01-admin) — weiterer DC mit DNS/GC, vorher grundstruktur am ersten DC (alfred in Domänen-Admins). '
       + 'beitreten (zugang, domaene, netbios, dns, konto_tresor, ou optional z. B. Server) — Mitgliedsserver, Neustart, wartet bis beigetreten. '
       + 'grundstruktur (zugang = PDC, ous Standard Server/Clients/Dienstkonten/Admins, ntp Standard at.pool.ntp.org, weiterleiter = DNS-Weiterleiter, z. B. Gateway des AD-Netzes, konto_tresor optional, Standard win-<zugang>-admin = Kennwort des Domänen-Administrators) —OUs mit Löschschutz, AD-Papierkorb (nicht abschaltbar), alfred in Domänen-Admins, NTP am PDC, Weiterleiter, KDS-Schlüssel für gMSA; wiederholbar. '
-      + 'sicherung_einrichten (zugang, laufwerk z. B. S, groesse_gb der leeren Zusatzplatte, uhrzeit z. B. 02:30) — Windows-Server-Sicherung, Platte einrichten, tägliche Systemstatus-Sicherung; sicherung_jetzt (zugang, laufwerk) — sofort sichern und Version belegen. '
+      + 'sicherung_einrichten (zugang, laufwerk z. B. S, groesse_gb der leeren Zusatzplatte, uhrzeit z. B. 02:30) — Windows-Server-Sicherung, Platte einrichten, tägliche Systemstatus-Sicherung; sicherung_jetzt (zugang, laufwerk, katalog_neu_bei_absturz optional) — sofort sichern; Erfolg „SYSTEMSTATUS_GESICHERT“ nur mit neuer Version samt Systemstatus. Mit katalog_neu_bei_absturz: true wird NUR bei einem Absturz von wbengine.exe der lokale Sicherungskatalog entfernt (Sicherungsdateien bleiben, vorher/nachher verglichen) und einmal erneut gesichert; Rückweg dafür: sicherung_katalog_wiederherstellen (zugang, laufwerk). '
+      + 'sicherung_status (lesend, auch außerhalb von Changes; zugang, laufwerk) — Versionen, letzter Erfolg/Fehler, Aufgabe, Abstürze, VSS-Writer, Dateien; beginnt mit „SICHERUNG_OK“, „SICHERUNG_ALT“ (über 48 h) oder „SICHERUNG_GESCHEITERT“. '
       + 'papierkorb_beweis (zugang, konto_tresor optional wie grundstruktur) — Testkonto anlegen, löschen, wiederherstellen, prüfen, wieder entfernen. '
       + 'dns_eintrag (zugang = DC, zone, name, ip) / dns_eintrag_loeschen (zugang, zone, name) — A-Eintrag, z. B. frischer Name für den DNS-Ausfalltest (kein Cache kennt ihn). '
       + 'dns_client (zugang, dns = Liste, Reihenfolge = Bevorzugung) — DNS-Server eines Windows-Rechners setzen, z. B. DCs gegenseitig; Ergebnis nennt die vorherigen (Rückweg: dns_client mit diesen). '
@@ -103,6 +105,7 @@ export class WindowsAdSkill extends Skill {
         laufwerk: { type: 'string', description: 'Laufwerksbuchstabe der Sicherungsplatte, z. B. S' },
         groesse_gb: { type: 'number' },
         uhrzeit: { type: 'string', description: 'HH:MM' },
+        katalog_neu_bei_absturz: { type: 'boolean', description: 'sicherung_jetzt: bei Absturz von wbengine.exe Sicherungskatalog neu anlegen und einmal wiederholen' },
         zone: { type: 'string' }, name: { type: 'string' }, ip: { type: 'string' },
         konto: { type: 'string', description: 'dienstkonto_anlegen/-entfernen: sAMAccountName des Dienstkontos, z. B. svc-sqllnx-backup' },
         fqdn: { type: 'string', description: 'dns_aufloesen/dns_ptr: vollständiger Name' }, server: { type: 'string', description: 'dns_aufloesen: IPv4 des DNS-Servers; sql_anmeldung_pruefen: SQL-Instanz, z. B. sqllnx01.ad.3033.at' }, ohne_cache: { type: 'boolean' },
@@ -149,6 +152,18 @@ export class WindowsAdSkill extends Skill {
         case 'grundstruktur': return await this.grundstruktur(zugang, input);
         case 'sicherung_einrichten': return await this.sicherung(zugang, input);
         case 'sicherung_jetzt': return await this.sicherungJetzt(zugang, input);
+        case 'sicherung_status': {
+          const r = await this.lauf<SicherungStatusRoh>(zugang, sicherungStatusSkript({ laufwerk: this.laufwerk(input) }), 'Sicherungsstand lesen', 300_000);
+          const t = sicherungStatusText(zugang, r);
+          return { success: true, data: { urteil: t.urteil, erfolg: r.erfolg, fehler: r.fehler, abstuerze: r.abstuerze, aufgabe: r.aufgabe, dateien: r.dateien, freiGb: r.freiGb, versionen: leseSicherungsVersionen(r.versionen) }, display: t.text };
+        }
+        case 'sicherung_katalog_wiederherstellen': {
+          const laufwerk = this.laufwerk(input);
+          const r = await this.lauf<{ versionen: string }>(zugang, katalogWiederherstellenSkript({ laufwerk }), 'Sicherungskatalog wiederherstellen', 900_000);
+          const v = leseSicherungsVersionen(r.versionen);
+          if (!v.length) return { success: false, error: `Katalog auf ${zugang} wiederhergestellt, aber keine Version lesbar` };
+          return { success: true, data: { versionen: v }, display: `✅ KATALOG_WIEDERHERGESTELLT ${zugang}: ${v.length} Version(en), neueste ${v[v.length - 1]!.id} UTC` };
+        }
         case 'papierkorb_beweis': return await this.papierkorb(zugang, input);
         case 'dns_eintrag': case 'dns_eintrag_loeschen': return await this.dnsEintrag(zugang, action, input);
         case 'dienstkonto_anlegen': return await this.dienstkonto(zugang, input);
@@ -318,11 +333,20 @@ export class WindowsAdSkill extends Skill {
     return { success: true, data: r, display: `✅ Systemstatus-Sicherung auf ${zugang}: Laufwerk ${laufwerk}: (${String(r.groesseGb)} GB, ${String(r.freiGb)} GB frei), täglich ${uhrzeit}, Aufgabe ${String(r.aufgabe)}` };
   }
 
+  private laufwerk(input: Record<string, unknown>): string {
+    const l = String(input.laufwerk ?? '').trim().toUpperCase().replace(/:$/, '');
+    if (!/^[D-Z]$/.test(l)) throw new Error('laufwerk: ein Buchstabe D–Z');
+    return l;
+  }
+
   private async sicherungJetzt(zugang: string, input: Record<string, unknown>): Promise<SkillResult> {
-    const laufwerk = String(input.laufwerk ?? '').trim().toUpperCase();
-    if (!/^[D-Z]$/.test(laufwerk)) throw new Error('laufwerk: ein Buchstabe D–Z');
-    const r = await this.lauf<Record<string, unknown>>(zugang, sicherungJetztSkript({ laufwerk }), 'Systemstatus-Sicherung', 3_600_000);
-    return { success: true, data: r, display: `✅ Systemstatus gesichert auf ${zugang} ${laufwerk}: — ${String(r.versionen)} Version(en), neueste ${String(r.neueste)}, ${String(r.freiGb)} GB frei` };
+    const laufwerk = this.laufwerk(input);
+    const r = await this.lauf<{ beginn: string; katalogNeu: boolean; unveraendert: number; versionen: string; versionenCode: number; freiGb: number }>(zugang, sicherungJetztSkript({ laufwerk, katalogNeu: input.katalog_neu_bei_absturz === true }), 'Systemstatus-Sicherung', 3_600_000);
+    // v2071 — bisher galt jede gelistete Version als Beleg, auch eine alte
+    const neu = neueSicherung(r.versionen, r.beginn); const alle = leseSicherungsVersionen(r.versionen);
+    if (!neu) return { success: false, data: { versionen: alle }, error: `Sicherung auf ${zugang} ohne Fehler beendet, aber keine neue Version mit Systemstatus (${alle.length ? `neueste ${alle[alle.length - 1]!.id} UTC` : `Versionsliste leer, wbadmin Exit ${r.versionenCode}`})` };
+    this.d.protokoll?.('v2071 Systemstatus-Sicherung', { zugang, version: neu.id, katalogNeu: r.katalogNeu });
+    return { success: true, data: { versionen: alle.length, neueste: neu.id, freiGb: r.freiGb, katalogNeu: r.katalogNeu }, display: `✅ SYSTEMSTATUS_GESICHERT ${zugang} ${laufwerk}: neue Version ${neu.id} UTC, ${alle.length} Version(en), ${r.freiGb} GB frei${r.katalogNeu ? `; Sicherungskatalog neu angelegt, ${r.unveraendert} vorhandene Sicherungsdateien unverändert` : ''}` };
   }
 
   private async papierkorb(zugang: string, input: Record<string, unknown>): Promise<SkillResult> {

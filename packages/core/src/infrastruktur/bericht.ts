@@ -121,6 +121,7 @@ export interface WinUeberwachung {
   dienste?: Array<{ name: string; anzeige: string; zustand: string; exitCode: number }>;
   ereignisse?: Array<{ quelle: string; anzahl: number; kritisch: number; id: number; zuletzt?: string }>;
   zertifikate?: Array<{ betreff: string; fingerabdruck: string; ablauf?: string }>;
+  systemsicherung?: { erfolg?: string; fehler?: string };
   dc?: { dcdiagFehler: string[]; replikation: Array<{ quelle: string; kontext: string; fehler: number; letzterFehler?: string; status?: string }> };
 }
 
@@ -174,6 +175,13 @@ export function ueberwachungsBefunde(zugang: string, u: WinUeberwachung, jetzt =
     const tage = Math.floor((Date.parse(z.ablauf) - jetzt.getTime()) / 86_400_000);
     if (tage > ZERTIFIKAT_WARN_TAGE) continue;
     a.push({ schwere: tage <= 7 ? 'hoch' : 'mittel', text: `Zertifikat ${z.betreff || z.fingerabdruck.slice(0, 12)} ${tage < 0 ? `seit ${-tage} Tagen abgelaufen` : `läuft in ${tage} Tagen ab`} (${z.ablauf.slice(0, 10)}, Fingerabdruck ${z.fingerabdruck.slice(0, 12)}…)`, ...k(`zertifikat:${z.fingerabdruck}`) });
+  }
+  // v2071 — tägliche Systemstatus-Sicherung: zu alt, nie belegt oder zuletzt gescheitert
+  if (u.systemsicherung) {
+    const { erfolg, fehler } = u.systemsicherung; const wien = (z: string) => new Date(z).toLocaleString('de-AT', { timeZone: 'Europe/Vienna', dateStyle: 'short', timeStyle: 'short' });
+    const stunden = erfolg ? (jetzt.getTime() - Date.parse(erfolg)) / 3_600_000 : Infinity; const scheitert = !!fehler && (!erfolg || fehler > erfolg);
+    const text = erfolg ? `letzte erfolgreiche am ${wien(erfolg)}` : 'keine erfolgreiche im Ereignisprotokoll';
+    if (stunden > 48 || scheitert) a.push({ schwere: stunden > 48 && (scheitert || erfolg) ? 'hoch' : 'mittel', text: `Systemstatus-Sicherung: ${text}${scheitert ? `, zuletzt gescheitert ${wien(fehler!)}` : ''}`, ...k('systemsicherung') });
   }
   // I8c — Domänencontroller: fehlgeschlagene dcdiag-Tests (mittel), Replikationsfehler (hoch)
   for (const t of u.dc?.dcdiagFehler ?? []) a.push({ schwere: 'mittel', text: `Domänencontroller: dcdiag-Test ${t} fehlgeschlagen`, ...k(`ad-dcdiag:${t}`) });

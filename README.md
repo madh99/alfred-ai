@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2070-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2071-blue" alt="Version">
   <img src="https://img.shields.io/badge/node-%3E%3D20-green" alt="Node">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/typescript-5.7+-blue" alt="TypeScript">
@@ -319,7 +319,7 @@ SSH "accesses" to Linux and Windows hosts, linked to CMDB entries. Host keys are
 
 Fixed, tested PowerShell/Bash building blocks over SSH (secrets via stdin only, one result line per script, code-signed):
 
-- **Active Directory** — forest setup, Kerberos SPNs, computer accounts; Linux hosts joined to AD.
+- **Active Directory** — forest setup, Kerberos SPNs, computer accounts; Linux hosts joined to AD. Domain controller system-state backups are checked for age and failures, and a crashed backup catalog can be rebuilt inside an approved change.
 - **Failover cluster** — including gMSA and file-share witness.
 - **SQL Server** — install, availability groups with listener, planned failover (never with data loss), backups and restore tests with `DBCC CHECKDB`; SQL Server 2025 on Ubuntu with TLS, AD login and Pacemaker/SBD.
 - **PKI** — offline root + enterprise issuing CA, daily read-only check of certificate expiry (90/60/30/14 days), CRL availability and CA backup age.

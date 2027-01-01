@@ -371,7 +371,14 @@ export const WIN_UEBERWACHUNG_ZERTIFIKATE = 'ConvertTo-Json -Compress -InputObje
  */
 export const WIN_DC_GESUNDHEIT = 'if (Get-Command -Name dcdiag -ErrorAction SilentlyContinue) { [pscustomobject]@{Dc=$true;Dcdiag=(dcdiag /q | Out-String);Repl=(repadmin /showrepl /csv | Out-String)} | ConvertTo-Json -Compress }'
   + ' else { [pscustomobject]@{Dc=$false} | ConvertTo-Json -Compress }';
-const WIN_LESE_FEST = new Set([WIN_GRUNDLINIE_REGISTRY, WIN_UEBERWACHUNG_DIENSTE, WIN_UEBERWACHUNG_EREIGNISSE, WIN_UEBERWACHUNG_ZERTIFIKATE, WIN_DC_GESUNDHEIT]);
+/**
+ * v2071 — Stand der täglichen Systemstatus-Sicherung (nur wo die Aufgabe „Alfred Systemstatus-Sicherung“ existiert). Realfall 01.01.2027: Auf
+ * beiden DCs scheiterte sie wochenlang, das Ereignisprotokoll meldete einen einzelnen Fehler unter vielen.
+ */
+const WIN_SICHERUNG_EREIGNIS = (f: string) => `@(Get-WinEvent -FilterHashtable @{ProviderName=(Write-Output Microsoft-Windows-Backup);${f}} -MaxEvents 1 -ErrorAction SilentlyContinue | ForEach-Object { Get-Date -Date $_.TimeCreated.ToUniversalTime() -Format s })[0]`;
+export const WIN_SICHERUNG = 'if (Get-ScheduledTask | Where-Object TaskName -like Alfred*Sicherung) { [pscustomobject]@{Da=$true;Erfolg=' + WIN_SICHERUNG_EREIGNIS('Id=4') + ';Fehler=' + WIN_SICHERUNG_EREIGNIS('Level=1,2')
+  + '} | ConvertTo-Json -Compress } else { [pscustomobject]@{Da=$false} | ConvertTo-Json -Compress }';
+const WIN_LESE_FEST = new Set([WIN_SICHERUNG, WIN_GRUNDLINIE_REGISTRY, WIN_UEBERWACHUNG_DIENSTE, WIN_UEBERWACHUNG_EREIGNISSE, WIN_UEBERWACHUNG_ZERTIFIKATE, WIN_DC_GESUNDHEIT]);
 const WIN_FILTER: RegExp[] = [
   /^Select-Object( -Property)? [\w*]+( ?, ?[\w*]+)*$/i, /^Select-Object -(First|Last) \d{1,4}$/i,
   /^Format-List( [\w*]+( ?, ?[\w*]+)*)?$/i, /^Format-Table( -AutoSize)?( [\w*]+( ?, ?[\w*]+)*)?$/i,

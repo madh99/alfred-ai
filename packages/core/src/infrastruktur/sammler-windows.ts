@@ -5,7 +5,7 @@
  * derselbe Host-Bestand wie bei Linux (CMDB, Bericht, Standard-Changes) plus Windows-Angaben (Rollen, Updates, Domäne).
  */
 import type { HostBestand } from './sammler.js';
-import { WIN_GRUNDLINIE_REGISTRY, WIN_UEBERWACHUNG_DIENSTE, WIN_UEBERWACHUNG_EREIGNISSE, WIN_UEBERWACHUNG_ZERTIFIKATE, WIN_DC_GESUNDHEIT } from '../fernzugriff/regeln.js';
+import { WIN_GRUNDLINIE_REGISTRY, WIN_UEBERWACHUNG_DIENSTE, WIN_UEBERWACHUNG_EREIGNISSE, WIN_UEBERWACHUNG_ZERTIFIKATE, WIN_DC_GESUNDHEIT, WIN_SICHERUNG } from '../fernzugriff/regeln.js';
 
 export const WINDOWS_BEFEHLE = {
   os: 'Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, TotalVisibleMemorySize, FreePhysicalMemory | ConvertTo-Json -Compress',
@@ -33,6 +33,7 @@ export const WINDOWS_BEFEHLE = {
   zertifikate: WIN_UEBERWACHUNG_ZERTIFIKATE,
   // I8c — Domänencontroller: dcdiag (nur Fehler) und Replikation; auf anderen Hosts {Dc:false}
   dcGesundheit: WIN_DC_GESUNDHEIT,
+  sicherung: WIN_SICHERUNG,
 } as const;
 
 /** I8 3b-4 — Überwachungsstand eines Windows-Hosts; fehlt ein Teil (Befehl gescheitert), bleibt das Feld leer (Erfassungslücke). */
@@ -44,6 +45,8 @@ export interface WindowsUeberwachung {
   zertifikate?: Array<{ betreff: string; fingerabdruck: string; ablauf?: string }>;
   /** I8c — nur auf Domänencontrollern: von dcdiag gemeldete fehlgeschlagene Tests, Replikationsverbindungen mit Fehlern */
   dc?: { dcdiagFehler: string[]; replikation: Array<{ quelle: string; kontext: string; fehler: number; letzterFehler?: string; status?: string }> };
+  /** v2071 — letzte erfolgreiche und letzte gescheiterte Systemstatus-Sicherung (UTC) */
+  systemsicherung?: { erfolg?: string; fehler?: string };
   /** Owner 24.11. — Windows-Lizenz auch stündlich (Kulanzfrist ohne Aktivierung → Windows fährt sich herunter) */
   lizenz?: WindowsLizenz;
 }
@@ -62,6 +65,15 @@ export function leseWinDcGesundheit(t: string): WindowsUeberwachung['dc'] | unde
     ...(f[iZ] && !/^0$/.test(f[iZ]!) ? { letzterFehler: f[iZ] } : {}), ...(f[iS] ? { status: f[iS] } : {}),
   }));
   return { dcdiagFehler, replikation };
+}
+
+/** v2071 — ohne eingerichtete Aufgabe undefined */
+export function leseWinSicherung(t: string): WindowsUeberwachung['systemsicherung'] | undefined {
+  const j = JSON.parse(t.trim().replace(/^\uFEFF/, '') || '{}') as { Da?: boolean; Erfolg?: string | null; Fehler?: string | null };
+  if (!j.Da) return undefined;
+  const z = (x?: string | null) => (x && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(x) ? `${x}Z` : undefined);
+  const erfolg = z(j.Erfolg), fehler = z(j.Fehler);
+  return { ...(erfolg ? { erfolg } : {}), ...(fehler ? { fehler } : {}) };
 }
 
 export function leseWinDienstGestoppt(t: string): NonNullable<WindowsUeberwachung['dienste']> {
@@ -95,6 +107,7 @@ export async function sammleWindowsUeberwachung(lesen: (befehl: string) => Promi
   const e = await versuch('ereignisse', WINDOWS_BEFEHLE.ereignisse, leseWinEreignisse); if (e) u.ereignisse = e;
   const z = await versuch('zertifikate', WINDOWS_BEFEHLE.zertifikate, leseWinZertifikate); if (z) u.zertifikate = z;
   const dc = await versuch('dc', WINDOWS_BEFEHLE.dcGesundheit, leseWinDcGesundheit); if (dc) u.dc = dc;
+  const si = await versuch('sicherung', WINDOWS_BEFEHLE.sicherung, leseWinSicherung); if (si) u.systemsicherung = si;
   const l = await versuch('lizenz', WINDOWS_BEFEHLE.lizenz, t => leseWinLizenz(t)); if (l) u.lizenz = l;
   return { ...(dateisysteme ? { dateisysteme } : {}), ueberwachung: u, fehler };
 }

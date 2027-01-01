@@ -815,7 +815,7 @@ export function aktionsArt(skill: string, aktion: string, parameter?: Record<str
   if (skill === 'gitlab') return 'lesen';
   // I8c — windows_ad: nur status liest; alle Bausteine ändern
   // I8e Etappe 3 — spn_lesen und die SQL-Anmeldeprobe (geplante Aufgabe wird wieder entfernt) lesen
-  if (skill === 'windows_ad') return ['status', 'dns_aufloesen', 'spn_lesen', 'sql_anmeldung_pruefen'].includes(aktion) ? 'lesen' : 'aendern';
+  if (skill === 'windows_ad') return ['status', 'sicherung_status', 'dns_aufloesen', 'spn_lesen', 'sql_anmeldung_pruefen'].includes(aktion) ? 'lesen' : 'aendern';
   // I8d — windows_cluster: status und gmsa_pruefen lesen; alle Bausteine ändern
   if (skill === 'windows_cluster') return ['status', 'gmsa_pruefen', 'verbindung_pruefen', 'firewall_lesen', 'spn_lesen', 'verzeichnis_lesen', 'ereignisse_status', 'stabilitaet_pruefen', 'defender_status', 'defender_protokoll'].includes(aktion) ? 'lesen' : 'aendern';
   // v1810 — windows_pki: status liest; alle späteren Bausteine ändern

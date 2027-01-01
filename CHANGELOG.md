@@ -5,6 +5,14 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Sicherung der Domänencontroller unter Beobachtung (v2071)
+- **Alte oder gescheiterte Systemstatus-Sicherung wird gemeldet**: Auf Rechnern mit der täglichen Sicherungsaufgabe prüft Alfred stündlich den letzten Erfolg und den letzten Fehler. Nach 48 Stunden ohne Erfolg ist es ein hoher Befund. Realfall 01.01.: Die Sicherung zweier Domänencontroller scheiterte wochenlang, auffällig war nur ein einzelner Fehler im Ereignisprotokoll.
+- **Sicherungsstand lesen**: `windows_ad sicherung_status` zeigt Versionen, letzten Erfolg und Fehler, Aufgabe samt Ergebnis, Abstürze des Sicherungsdienstes, VSS-Writer und Sicherungsdateien, ohne etwas zu ändern.
+- **Sicherungskatalog neu anlegen**: Nur als Schritt eines freigegebenen Changes und nur, wenn der Sicherungsdienst beim Sichern abstürzt. Vorhandene Sicherungsdateien werden davor und danach verglichen, danach folgt genau ein neuer Versuch. Der Rückweg stellt den Katalog vom Sicherungslaufwerk wieder her.
+
+### Fixed — Sicherung gilt erst mit neuer Version als gelungen (v2071)
+- **Keine alte Version als Beleg**: `sicherung_jetzt` meldete Erfolg, sobald irgendeine Version gelistet war. Jetzt zählt nur eine Version aus diesem Lauf, die den Systemstatus enthält.
+
 ### Added — Geheimnis-Suche vor jedem Push vom Gerät (v2070)
 - **Nichts verlässt das Gerät ungeprüft**: Vor dem Push eines Projekts von Mac oder Linux-Gerät prüft der Satellit alle neuen Dateistände auf Anbieter-Token, private Schlüssel, Schlüsseldateien und Zugangswerte. Auch Zwischenstände zählen, denn ein später entferntes Geheimnis bleibt in der Historie.
 - **Rückfrage statt Abbruch**: Bei einem Fund bleibt der Push stehen, und eine Bestätigung nennt Regel, Datei und Zeile, nie den Wert. Mit „Ja“ gelten genau diese Werte für das Projekt als geprüft, und der Push wird nachgeholt.

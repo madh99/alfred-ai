@@ -230,22 +230,6 @@ export function sicherungSkript(p: { laufwerk: string; groesseGb: number; uhrzei
   ].join('\n');
 }
 
-/** Sicherung jetzt ausführen und belegen (wbadmin get versions) */
-export function sicherungJetztSkript(p: { laufwerk: string }): string {
-  return [
-    ...kopf(p, false),
-    "$ziel = $p.laufwerk + ':'",
-    '$aus = & wbadmin.exe start systemstatebackup ("-backupTarget:" + $ziel) -quiet 2>&1 | Out-String',
-    "if ($LASTEXITCODE -ne 0) { throw ('wbadmin Exit ' + $LASTEXITCODE + ': ' + $aus.Substring([math]::Max(0, $aus.Length - 400))) }",
-    '$ver = & wbadmin.exe get versions ("-backupTarget:" + $ziel) 2>&1 | Out-String',
-    "$ids = @([regex]::Matches($ver, 'Version identifier: (\\S+)') | ForEach-Object { $_.Groups[1].Value })",
-    "if (-not $ids.Count) { $ids = @([regex]::Matches($ver, 'Versions-ID: (\\S+)') | ForEach-Object { $_.Groups[1].Value }) }",
-    "if (-not $ids.Count) { throw 'nach der Sicherung keine Version lesbar' }",
-    '$v = Get-Volume -DriveLetter $p.laufwerk',
-    'Ergebnis @{ versionen = $ids.Count; neueste = $ids[-1]; freiGb = [math]::Round($v.SizeRemaining / 1GB, 1) }',
-  ].join('\n');
-}
-
 /** Beweis AD-Papierkorb: Testkonto anlegen, löschen, aus dem Papierkorb wiederherstellen, prüfen, danach wieder entfernen */
 export function papierkorbSkript(p: { kennung: string; ausKonto?: string }): string {
   return [
