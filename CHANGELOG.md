@@ -5,6 +5,13 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Sicherung der Domänencontroller und Datenstand im Linux-SQL-Cluster (v2073)
+
+- **Die Statusabfrage bringt den Sicherungsdienst nicht mehr zum Absturz**: Jede Abfrage der Versionsliste startet den Dienst. Ist er seit dem letzten Erfolg abgestürzt, liest `sicherung_status` nur noch Protokoll, Aufgabe und Dateien und sagt, dass die Versionsliste nicht abgefragt wurde. Realfall 01.01.: Die Abfrage im Plan ließ den Dienst 16 Sekunden vor dem Sicherungsversuch abstürzen.
+- **Jede Sicherung beginnt mit gestopptem Dienst**: Ein abgestürzter Dienst blieb rund zehn Minuten bestehen und ließ die nächste Sicherung ohne neues Absturzereignis scheitern. Läuft bereits eine Sicherung, bricht der Schritt vorher ab.
+- **Neuer Weg `ablage_neu_bei_absturz`**: Stürzt der Dienst auch ohne lokalen Katalog ab, wird die Ablage auf dem Sicherungslaufwerk umbenannt (nie gelöscht) und einmal in eine leere Ablage gesichert. Scheitert auch das, wird die alte Ablage von selbst zurückbenannt und mit dem vorherigen Stand verglichen.
+- **`linux_ha ag_datenstand` läuft bei abweichender Sortierung**: Systemsichten und Datenbanknamen haben verschiedene Sortierungen, die Abfrage scheiterte mit Meldung 451. Alle Textwerte werden jetzt ausdrücklich angeglichen.
+
 ### Added — Linux-SQL-Cluster sicher pflegen (v2072)
 - **Watchdog-Modul vor jedem Neustart belegt**: `linux_ha kernel_status` zeigt, ob der Treiber i6300esb für den laufenden und den nächsten Kernel vorhanden ist. `watchdog_modul` ergänzt ihn und sorgt dafür, dass ihn künftige Kernel mitbringen. Realfall 01.01.: Automatische Updates installierten neue Kernel ohne dieses Modul, nach dem Neustart blieben auf zwei Knoten SBD und Pacemaker aus.
 - **Datenstand vergleichen, bevor eine Seite führt**: `ag_datenstand` vergleicht auf beiden Datenknoten Konfigurationsstand, Log-Historie und Protokollende je Datenbank. Was sich nicht eindeutig lesen lässt, gilt als uneindeutig, auch ein nicht erreichbarer Knoten.

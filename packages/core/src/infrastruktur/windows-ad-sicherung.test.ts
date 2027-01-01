@@ -20,12 +20,37 @@ describe('v2071 Systemstatus-Sicherung', () => {
   it('Katalog wird nur mit Schalter, nur nach Absturz und mit Dateivergleich entfernt', () => {
     const s = sicherungJetztSkript({ laufwerk: 'S', katalogNeu: true });
     const pos = (t: string) => { const i = s.indexOf(t); expect(i, t).toBeGreaterThan(-1); return i; };
-    expect(pos('$p.katalogNeu -and $ab -gt 0')).toBeLessThan(pos('delete catalog'));
+    expect(pos('(($p.katalogNeu -or $p.zielNeu) -and $ab -gt 0)')).toBeLessThan(pos('delete catalog'));
     expect(pos('$vorher = @(Dateien)')).toBeLessThan(pos('delete catalog'));
-    expect(pos('delete catalog')).toBeLessThan(pos('$nachher = @(Dateien)'));
+    // ohne zielNeu: eigener Zweig, Katalog entfernen, dann Dateivergleich, dann erneut sichern
+    const zweig = s.slice(pos('\n  } else {\n')); const folge = ['delete catalog', '$nachher = @(Dateien)', '-cne', '$s = Sichere'].map(t => zweig.indexOf(t));
+    expect(folge.every((x, i) => x > (i ? folge[i - 1]! : -1)), String(folge)).toBe(true);
     expect(s).not.toMatch(/Remove-Item|delete (backup|systemstatebackup)|-deleteOldest/i);
     expect(sicherungStatusSkript({ laufwerk: 'S' })).not.toMatch(/delete|restore|start systemstatebackup|Register-|Stop-/i);
     expect(katalogWiederherstellenSkript({ laufwerk: 'S' })).toContain('restore catalog');
+  });
+
+  it('v2073 Ablage neu: nur nach Absturz, umbenennen statt löschen, bei Misserfolg zurück', () => {
+    const s = sicherungJetztSkript({ laufwerk: 'S', zielNeu: true });
+    const pos = (t: string, ab = 0) => { const i = s.indexOf(t, ab); expect(i, t).toBeGreaterThan(-1); return i; };
+    expect(pos('\nEngineAus')).toBeLessThan(pos('\n$s = Sichere'));
+    const um = pos('Rename-Item -LiteralPath $w -NewName $abgelegt');
+    expect(pos('-lt 15GB')).toBeLessThan(um); expect(pos('$vorher = @(Dateien)')).toBeLessThan(um);
+    expect(pos('} catch {', um)).toBeLessThan(pos("-NewName 'WindowsImageBackup'", um));
+    expect(s).not.toMatch(/Remove-Item|delete (backup|systemstatebackup)|-deleteOldest/i);
+    const status = sicherungStatusSkript({ laufwerk: 'S' });
+    expect(status.indexOf('if ($offen)')).toBeGreaterThan(-1);
+    expect(status.indexOf('if ($offen)')).toBeLessThan(status.indexOf('get versions'));
+  });
+
+  it('v2073 Skill: Zustand der Ablage kommt im Fehler und im Erfolg an; beide Schalter zusammen abgelehnt', async () => {
+    const skill = (roh: unknown) => new WindowsAdSkill({ skript: async () => ({ code: 0, stdout: `ALFRED-AD ${JSON.stringify(roh)}`, stderr: '' }) } as never);
+    const ruf = (roh: unknown, mehr: object = {}) => skill(roh).execute({ action: 'sicherung_jetzt', zugang: 'dc02', laufwerk: 'S', ablage_neu_bei_absturz: true, ...mehr }, { ausChange: true } as never);
+    const f = await ruf({ fehler: 'auch mit leerer Ablage gescheitert; alte Ablage zurückbenannt, 28 Dateien unverändert' });
+    expect(f.success).toBe(false); expect(f.error).toContain('28 Dateien unverändert');
+    const ok = await ruf({ beginn: '2027-01-01T19:10:30Z', katalogNeu: true, unveraendert: 28, abgelegt: 'WindowsImageBackup-alt-20270101-191000', versionen: liste, versionenCode: 0, freiGb: 30 });
+    expect(ok.display).toContain('S:\\WindowsImageBackup-alt-20270101-191000');
+    expect((await ruf({}, { katalog_neu_bei_absturz: true })).success).toBe(false);
   });
 
   it('Skill: alte Version gilt nicht als Beleg, Katalog-Rückweg nur im Change, Status ist lesend', async () => {
@@ -51,6 +76,8 @@ describe('v2071 Systemstatus-Sicherung', () => {
     expect(sicherungStatusText('dc02', { ...roh, fehler: { id: 546, zeit: '2027-01-01T19:40:00Z' } }).urteil).toBe('SICHERUNG_GESCHEITERT');
     expect(sicherungStatusText('dc02', { ...roh, jetzt: '2027-01-05T20:00:00Z' }).urteil).toBe('SICHERUNG_ALT');
     expect(sicherungStatusText('dc02', { ...roh, versionen: '', abstuerze: { anzahl: 9 } }).urteil).toBe('SICHERUNG_GESCHEITERT');
+    const offen = sicherungStatusText('dc02', { ...roh, versionen: '', versionenCode: null, abstuerze: { anzahl: 9 }, abgelegt: ['WindowsImageBackup-alt-1'] });
+    expect(offen.urteil).toBe('SICHERUNG_GESCHEITERT'); expect(offen.text).toContain('Versionsliste: nicht abgefragt'); expect(offen.text).toContain('beiseitegelegt: WindowsImageBackup-alt-1');
   });
 
   it('Überwachung: fester Lesebefehl, kein Befund ohne Aufgabe, hoch bei altem oder gescheitertem Stand', () => {

@@ -68,7 +68,7 @@ export class WindowsAdSkill extends Skill {
       + 'dc_hinzufuegen (zugang, domaene, netbios, dns = IPs vorhandener DCs, konto_tresor = Tresor-Eintrag mit dem Kennwort von <NETBIOS>\\alfred, z. B. win-dc01-admin) — weiterer DC mit DNS/GC, vorher grundstruktur am ersten DC (alfred in Domänen-Admins). '
       + 'beitreten (zugang, domaene, netbios, dns, konto_tresor, ou optional z. B. Server) — Mitgliedsserver, Neustart, wartet bis beigetreten. '
       + 'grundstruktur (zugang = PDC, ous Standard Server/Clients/Dienstkonten/Admins, ntp Standard at.pool.ntp.org, weiterleiter = DNS-Weiterleiter, z. B. Gateway des AD-Netzes, konto_tresor optional, Standard win-<zugang>-admin = Kennwort des Domänen-Administrators) —OUs mit Löschschutz, AD-Papierkorb (nicht abschaltbar), alfred in Domänen-Admins, NTP am PDC, Weiterleiter, KDS-Schlüssel für gMSA; wiederholbar. '
-      + 'sicherung_einrichten (zugang, laufwerk z. B. S, groesse_gb der leeren Zusatzplatte, uhrzeit z. B. 02:30) — Windows-Server-Sicherung, Platte einrichten, tägliche Systemstatus-Sicherung; sicherung_jetzt (zugang, laufwerk, katalog_neu_bei_absturz optional) — sofort sichern; Erfolg „SYSTEMSTATUS_GESICHERT“ nur mit neuer Version samt Systemstatus. Mit katalog_neu_bei_absturz: true wird NUR bei einem Absturz von wbengine.exe der lokale Sicherungskatalog entfernt (Sicherungsdateien bleiben, vorher/nachher verglichen) und einmal erneut gesichert; Rückweg dafür: sicherung_katalog_wiederherstellen (zugang, laufwerk). '
+      + 'sicherung_einrichten (zugang, laufwerk z. B. S, groesse_gb der leeren Zusatzplatte, uhrzeit z. B. 02:30) — Windows-Server-Sicherung, Platte einrichten, tägliche Systemstatus-Sicherung; sicherung_jetzt (zugang, laufwerk, katalog_neu_bei_absturz optional) — sofort sichern; Erfolg „SYSTEMSTATUS_GESICHERT“ nur mit neuer Version samt Systemstatus. Mit katalog_neu_bei_absturz: true wird NUR bei einem Absturz von wbengine.exe der lokale Sicherungskatalog entfernt (Sicherungsdateien bleiben, vorher/nachher verglichen) und einmal erneut gesichert; Rückweg dafür: sicherung_katalog_wiederherstellen (zugang, laufwerk). Mit ablage_neu_bei_absturz: true wird bei einem Absturz die Ablage WindowsImageBackup auf dem Ziel umbenannt (nie gelöscht), der lokale Katalog entfernt und einmal in eine leere Ablage gesichert; scheitert auch das, wird von selbst zurückbenannt — Rückweg im Plan daher „keiner“ mit dieser Begründung. '
       + 'sicherung_status (lesend, auch außerhalb von Changes; zugang, laufwerk) — Versionen, letzter Erfolg/Fehler, Aufgabe, Abstürze, VSS-Writer, Dateien; beginnt mit „SICHERUNG_OK“, „SICHERUNG_ALT“ (über 48 h) oder „SICHERUNG_GESCHEITERT“. '
       + 'papierkorb_beweis (zugang, konto_tresor optional wie grundstruktur) — Testkonto anlegen, löschen, wiederherstellen, prüfen, wieder entfernen. '
       + 'dns_eintrag (zugang = DC, zone, name, ip) / dns_eintrag_loeschen (zugang, zone, name) — A-Eintrag, z. B. frischer Name für den DNS-Ausfalltest (kein Cache kennt ihn). '
@@ -105,6 +105,7 @@ export class WindowsAdSkill extends Skill {
         laufwerk: { type: 'string', description: 'Laufwerksbuchstabe der Sicherungsplatte, z. B. S' },
         groesse_gb: { type: 'number' },
         uhrzeit: { type: 'string', description: 'HH:MM' },
+        ablage_neu_bei_absturz: { type: 'boolean', description: 'sicherung_jetzt: bei Absturz von wbengine.exe Ablage auf dem Ziel umbenennen und einmal in eine leere Ablage sichern (statt katalog_neu_bei_absturz)' },
         katalog_neu_bei_absturz: { type: 'boolean', description: 'sicherung_jetzt: bei Absturz von wbengine.exe Sicherungskatalog neu anlegen und einmal wiederholen' },
         zone: { type: 'string' }, name: { type: 'string' }, ip: { type: 'string' },
         konto: { type: 'string', description: 'dienstkonto_anlegen/-entfernen: sAMAccountName des Dienstkontos, z. B. svc-sqllnx-backup' },
@@ -341,12 +342,14 @@ export class WindowsAdSkill extends Skill {
 
   private async sicherungJetzt(zugang: string, input: Record<string, unknown>): Promise<SkillResult> {
     const laufwerk = this.laufwerk(input);
-    const r = await this.lauf<{ beginn: string; katalogNeu: boolean; unveraendert: number; versionen: string; versionenCode: number; freiGb: number }>(zugang, sicherungJetztSkript({ laufwerk, katalogNeu: input.katalog_neu_bei_absturz === true }), 'Systemstatus-Sicherung', 3_600_000);
+    if (input.katalog_neu_bei_absturz === true && input.ablage_neu_bei_absturz === true) throw new Error('nur eines angeben: katalog_neu_bei_absturz oder ablage_neu_bei_absturz');
+    const r = await this.lauf<{ fehler?: string; beginn: string; katalogNeu: boolean; unveraendert: number; abgelegt?: string | null; versionen: string; versionenCode: number; freiGb: number }>(zugang, sicherungJetztSkript({ laufwerk, katalogNeu: input.katalog_neu_bei_absturz === true, zielNeu: input.ablage_neu_bei_absturz === true }), 'Systemstatus-Sicherung', 3_600_000);
+    if (r.fehler) return { success: false, error: `Systemstatus-Sicherung auf ${zugang}: ${r.fehler}` };
     // v2071 — bisher galt jede gelistete Version als Beleg, auch eine alte
     const neu = neueSicherung(r.versionen, r.beginn); const alle = leseSicherungsVersionen(r.versionen);
     if (!neu) return { success: false, data: { versionen: alle }, error: `Sicherung auf ${zugang} ohne Fehler beendet, aber keine neue Version mit Systemstatus (${alle.length ? `neueste ${alle[alle.length - 1]!.id} UTC` : `Versionsliste leer, wbadmin Exit ${r.versionenCode}`})` };
-    this.d.protokoll?.('v2071 Systemstatus-Sicherung', { zugang, version: neu.id, katalogNeu: r.katalogNeu });
-    return { success: true, data: { versionen: alle.length, neueste: neu.id, freiGb: r.freiGb, katalogNeu: r.katalogNeu }, display: `✅ SYSTEMSTATUS_GESICHERT ${zugang} ${laufwerk}: neue Version ${neu.id} UTC, ${alle.length} Version(en), ${r.freiGb} GB frei${r.katalogNeu ? `; Sicherungskatalog neu angelegt, ${r.unveraendert} vorhandene Sicherungsdateien unverändert` : ''}` };
+    this.d.protokoll?.('v2071 Systemstatus-Sicherung', { zugang, version: neu.id, katalogNeu: r.katalogNeu, abgelegt: r.abgelegt });
+    return { success: true, data: { versionen: alle.length, neueste: neu.id, freiGb: r.freiGb, katalogNeu: r.katalogNeu }, display: `✅ SYSTEMSTATUS_GESICHERT ${zugang} ${laufwerk}: neue Version ${neu.id} UTC, ${alle.length} Version(en), ${r.freiGb} GB frei${r.abgelegt ? `; neue Ablage, die alte mit ${r.unveraendert} Dateien liegt unter ${laufwerk}:\\${r.abgelegt}` : r.katalogNeu ? `; Sicherungskatalog neu angelegt, ${r.unveraendert} vorhandene Sicherungsdateien unverändert` : ''}` };
   }
 
   private async papierkorb(zugang: string, input: Record<string, unknown>): Promise<SkillResult> {

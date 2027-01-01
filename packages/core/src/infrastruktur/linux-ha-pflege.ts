@@ -221,12 +221,13 @@ export function promotionSperreSkript(p: { knoten: string; an: boolean }): strin
 }
 
 // ── ag_datenstand (lesend) ───────────────────────────────────────────────────────────────────────────────────────────────────
-const t = (x: string) => `ISNULL(CAST(${x} AS nvarchar(60)), N'-')`;
+// COLLATE bei JEDEM Textwert: Systemsichten liefern *_desc in fester, Namen in Instanz-Sortierung (Msg 451, Realfall sqllnx01 01.01.2027)
+const t = (x: string, n = 60) => `ISNULL(CAST(${x} AS nvarchar(${n})) COLLATE DATABASE_DEFAULT, N'-')`;
 export const DATENSTAND_TSQL = [
   'SET NOCOUNT ON; -- ALFRED-AG-DATENSTAND',
-  `SELECT N'ALFRED|G|' + g.name + N'|' + ${t('g.group_id')} + N'|' + ${t('g.sequence_number')} + N'|' + ${t('g.required_synchronized_secondaries_to_commit')} + N'|' + ISNULL((SELECT UPPER(rs.role_desc) FROM sys.dm_hadr_availability_replica_states rs WHERE rs.group_id = g.group_id AND rs.is_local = 1), N'-') FROM sys.availability_groups g;`,
-  `SELECT N'ALFRED|D|' + c.database_name + N'|' + ${t('d.state_desc')} + N'|' + ${t('UPPER(x.synchronization_state_desc)')} + N'|' + ${t('b.recovery_fork_guid')} + N'|' + ${t('x.end_of_log_lsn')} + N'|' + ${t('x.last_hardened_lsn')} + N'|' + ISNULL(CONVERT(nvarchar(30), x.last_commit_time, 126), N'-') + N'|' + ${t('x.is_suspended')}`,
-  '  FROM sys.availability_databases_cluster c LEFT JOIN sys.databases d ON d.name = c.database_name',
+  `SELECT N'ALFRED|G|' + ${t('g.name', 128)} + N'|' + ${t('g.group_id')} + N'|' + ${t('g.sequence_number')} + N'|' + ${t('g.required_synchronized_secondaries_to_commit')} + N'|' + ISNULL((SELECT UPPER(rs.role_desc) COLLATE DATABASE_DEFAULT FROM sys.dm_hadr_availability_replica_states rs WHERE rs.group_id = g.group_id AND rs.is_local = 1), N'-') FROM sys.availability_groups g;`,
+  `SELECT N'ALFRED|D|' + ${t('c.database_name', 128)} + N'|' + ${t('d.state_desc')} + N'|' + ${t('UPPER(x.synchronization_state_desc)')} + N'|' + ${t('b.recovery_fork_guid')} + N'|' + ${t('x.end_of_log_lsn')} + N'|' + ${t('x.last_hardened_lsn')} + N'|' + ISNULL(CONVERT(nvarchar(30), x.last_commit_time, 126), N'-') + N'|' + ${t('x.is_suspended')}`,
+  '  FROM sys.availability_databases_cluster c LEFT JOIN sys.databases d ON d.name COLLATE DATABASE_DEFAULT = c.database_name COLLATE DATABASE_DEFAULT',
   '  LEFT JOIN sys.dm_hadr_database_replica_states x ON x.database_id = d.database_id AND x.group_id = c.group_id AND x.is_local = 1',
   '  LEFT JOIN sys.database_recovery_status b ON b.database_id = d.database_id ORDER BY c.database_name;',
 ].join('\n');

@@ -234,6 +234,12 @@ describe('Datenstand-Vergleich', () => {
     expect(s).toMatchObject({ gruppe: 'g1', sequenz: '42', rolle: 'SECONDARY', dbs: [{ name: 'pruefdb01', fork: 'f1', ende: '4500', letzteBuchung: '2026-12-14T09:00:00' }] });
     expect(() => leseDatenstand({ knoten: 'sqllnx01', zeilen: [] }, 'sqllnxag01')).toThrow('nicht lesbar');
     expect(DATENSTAND_TSQL).toContain('x.is_local = 1');
+    // Msg 451 (Realfall 01.01.2027): jede Textspalte aus Systemsichten braucht eine ausdrückliche Sortierung
+    const zeilen = DATENSTAND_TSQL.split('\n').filter(z => z.startsWith('SELECT'));
+    expect(zeilen).toHaveLength(2);
+    for (const z of zeilen) for (const spalte of z.matchAll(/CAST\([^]*?AS nvarchar\(\d+\)\)(.{0,25})/g)) expect(spalte[1]).toMatch(/^ COLLATE DATABASE_DEFAULT/);
+    expect(DATENSTAND_TSQL).not.toMatch(/\+ (?:g\.name|c\.database_name)/);
+    expect(DATENSTAND_TSQL).toContain('d.name COLLATE DATABASE_DEFAULT = c.database_name COLLATE DATABASE_DEFAULT');
     expect(DATENSTAND_TSQL).not.toMatch(/\b(ALTER|CREATE|DROP|UPDATE|INSERT|DELETE|EXEC)\b/i);
     expect(agDatenstandSkript()).toContain('login_lesen');
   });
