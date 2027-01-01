@@ -5,6 +5,12 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Lesezugriff übersteht einen startenden Host (v2069)
+- **Nicht erreichbar ist nicht defekt**: War ein Host beim ersten Lesezugriff nach einem Neustart von Alfred noch nicht per SSH erreichbar, galt sein Lese-Käfig einen Tag lang als gescheitert. Ohne Verbindung fällt Alfred jetzt kein Urteil, der nächste Aufruf prüft neu. Realfall 01.01.: Ein Change startete eine Test-VM und wartete danach vergeblich auf deren Antwort.
+
+### Fixed — Ehrliche Meldung bei mehreren Freigaben auf einmal (v2069)
+- **Keine scheinbar gestellte Freigabe-Frage**: Werden mehrere Changes zusammen zur Freigabe gestellt und einer davon wird beanstandet, entsteht für keinen eine Frage. Die Meldung nennt jetzt auch die fehlerfreien Changes ausdrücklich. Realfall 01.01.: Ein Probelauf wurde als „zur Freigabe gestellt“ gemeldet, obwohl es keine Bestätigung gab.
+
 ### Fixed — Beantwortete Einwände reichen den Change wieder ein (v2068)
 - **Change nach der Gegenprüfung ohne Umweg freigebbar**: Wurden alle Einwände nur beantwortet und der Plan nicht geändert, blieb der Change im Entwurf, und die Freigabe-Anfrage scheiterte ohne erkennbaren Grund (Realfall 272cbb54). Mit der letzten Antwort wird derselbe Plan jetzt erneut geprüft und eingereicht, der Fingerabdruck bleibt gleich. Besteht er die Prüfung nicht mehr, bleibt er Entwurf und der Grund wird genannt.
 

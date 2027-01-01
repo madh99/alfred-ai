@@ -134,6 +134,8 @@ export function lesebuendelFehler(befehle: unknown): string | undefined {
 
 /** v2056 — so lange gilt ein gescheiterter Selbsttest des Lese-Käfigs */
 const KAEFIG_NEUTEST_MS = 24 * 3_600_000;
+/** ssh selbst kam nicht durch (Exit 255) — der Befehl lief nie */
+const SSH_OHNE_VERBINDUNG = /^ssh: |Connection (?:refused|timed out|closed|reset)|No route to host|kex_exchange_identification/im;
 
 export class FernzugriffSkill extends Skill {
   readonly metadata: SkillMetadata = {
@@ -1182,6 +1184,8 @@ export class FernzugriffSkill extends Skill {
     let w = { ok: false, grund: 'kein Selbsttest' }; let r = { code: -1, stdout: '', stderr: '' } as SshErgebnis; const versucht: string[] = [];
     for (const stufe of KAEFIG_STUFEN) {
       r = await this.lauf(owner, z, kaefigBefehl(KAEFIG_SELBSTTEST, z.benutzer, 30, stufe), 45_000);
+      // v2069 — Realfall 01.01. (32b27208): Die VM startete gerade, ssh wurde abgelehnt. Das sagt nichts über den Käfig. Gespeicherter Stand bleibt, der nächste Aufruf prüft neu.
+      if (r.code === 255 && !/PROBE_/.test(r.stdout) && SSH_OHNE_VERBINDUNG.test(r.stderr)) return { ok: false, grund: `Host nicht erreichbar: ${r.stderr.trim().slice(-150)}` };
       w = werteSelbsttest(`${r.stdout}\n${r.stderr}`, r.code, stufe);
       if (w.ok) { this.kaefigStufe.set(z.id, stufe); break; }
       versucht.push(`${stufe.lesen}/${stufe.ausgabe}: ${w.grund}`);

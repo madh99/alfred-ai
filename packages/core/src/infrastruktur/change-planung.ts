@@ -501,7 +501,8 @@ export class ChangePlanung {
       if (einwaende) teile.push(einwaende);
       teile.push(freigabeText({ id: c.id, titel: c.title, risiko: RISIKO_TEXT[c.riskLevel] ?? c.riskLevel, typ: c.type === 'emergency' ? 'Notfall-Change' : 'Normal-Change', ...(c.ausfallMinuten !== undefined ? { ausfallMinuten: c.ausfallMinuten } : {}), ...(c.scheduledAt ? { geplantAb: c.scheduledAt } : {}), schritte: c.schritte as ChangeSchritt[], auswirkung: b.auswirkung, hinweise: b.hinweise, fingerabdruck: c.fingerabdruck! }));
     }
-    if (fehler.length) return { ok: false, fehler };
+    // v2069 — Realfall 01.01. (32b27208): Eine Frage gilt dem ganzen Paket. Der fehlerfreie Change galt als angefragt, obwohl keine Frage entstand.
+    if (fehler.length) return { ok: false, fehler: [...fehler, ...(titel.length ? [`Auch für ${titel.join(' und ')} wurde KEINE Freigabe-Frage gestellt, obwohl alles in Ordnung ist. Nach dem Beheben freigabe_anfragen wieder mit allen IDs aufrufen oder diese einzeln anfragen`] : [])] };
     const params = { action: 'freigeben', changes };
     // Einmal-Freigabe: der Wert geht nur in die Bestätigungs-Queue, am Change steht nur sein Hash (übersteht Neustarts)
     const nonce = randomUUID();

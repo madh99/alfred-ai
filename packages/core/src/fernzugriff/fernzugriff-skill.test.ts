@@ -259,6 +259,23 @@ describe('v1549 S1–S3 Lese-Käfig, Geheimnisse, Seiten', () => {
     expect(t.zeilen.get('z1')!.kaefig).toBe('aktiv');
   });
 
+  it('v2069 — Host beim Selbsttest nicht erreichbar: kein Urteil über den Käfig, nächster Aufruf prüft sofort neu', async () => {
+    let wach = false;
+    const t = aufbau(b => wach ? kaefigSsh('PROBE_LESEN_OK\nPROBE_ENDE\n', () => 'inhalt')(b) : { code: 255, stdout: '', stderr: 'ssh: connect to host 10.0.0.1 port 22: Connection refused' });
+    await aktiv(t);
+    for (const stand of ['aktiv', 'ungeprueft'] as const) {
+      wach = false;
+      t.zeilen.get('z1')!.kaefig = stand;
+      const r = await t.skill.execute({ action: 'lesen', name: 'pve', befehl: 'cat /etc/nginx/nginx.conf' }, ctx);
+      expect(r.success).toBe(false);
+      expect(r.error).toContain('Host nicht erreichbar');
+      expect(t.zeilen.get('z1')!.kaefig).toBe(stand);
+    }
+    wach = true;
+    expect((await t.skill.execute({ action: 'lesen', name: 'pve', befehl: 'cat /etc/nginx/nginx.conf' }, ctx)).success).toBe(true);
+    expect(t.zeilen.get('z1')!.kaefig).toBe('aktiv');
+  });
+
   it('Schreibversuch im Käfig scheitert mit Hinweis auf ausfuehren', async () => {
     const t = aufbau(kaefigSsh('PROBE_LESEN_OK\nPROBE_ENDE\n', () => 'x'));
     await aktiv(t);

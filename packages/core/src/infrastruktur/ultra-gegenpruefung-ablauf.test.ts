@@ -105,6 +105,17 @@ describe('Spec Stufe ultra U2.2 — Gegenprüfung in freigabe_anfragen', () => {
     expect(a.fragen[0]).toContain('nicht umgesetzt: list_vms zeigt');
   });
 
+  it('v2069 Paket mit einem beanstandeten Change: keine Frage, und der fehlerfreie wird ausdrücklich genannt', async () => {
+    const a = aufbau([{ befunde: [] }, { befunde: [{ bezug: 'Schritt 2', text: 'Beleg nicht eindeutig' }] }]);
+    const ids: string[] = [];
+    for (let i = 0; i < 2; i++) { const r = await a.pl.planen('o', [plan('hoch')]); if (!r.ok) throw new Error(r.fehler.join('\n')); ids.push(r.changes[0]!.id); }
+    const f = await a.pl.freigabeAnfragen('o', ids);
+    expect(a.fragen).toHaveLength(0);
+    expect(f.ok).toBe(false);
+    if (!f.ok) { expect(f.fehler[0]).toContain(ids[1]!.slice(0, 8)); expect(f.fehler.at(-1)).toMatch(new RegExp(`Auch für .*${ids[0]!.slice(0, 8)}.* KEINE Freigabe-Frage`)); }
+    expect((await a.pl.freigabeAnfragen('o', [ids[0]!])).ok).toBe(true);
+  });
+
   it('v2068 nur Antworten, ohne den Plan zu ändern: erst mit der letzten Antwort wieder eingereicht und freigebbar', async () => {
     const a = aufbau([{ befunde: [{ bezug: 'Schritt 2', text: 'Beleg nicht eindeutig' }, { bezug: 'gesamt', text: 'Probelauf fehlt im Plan' }] }]);
     const r = await a.pl.planen('o', [plan('hoch')]);
