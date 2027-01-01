@@ -105,6 +105,36 @@ describe('Spec Stufe ultra U2.2 — Gegenprüfung in freigabe_anfragen', () => {
     expect(a.fragen[0]).toContain('nicht umgesetzt: list_vms zeigt');
   });
 
+  it('v2068 nur Antworten, ohne den Plan zu ändern: erst mit der letzten Antwort wieder eingereicht und freigebbar', async () => {
+    const a = aufbau([{ befunde: [{ bezug: 'Schritt 2', text: 'Beleg nicht eindeutig' }, { bezug: 'gesamt', text: 'Probelauf fehlt im Plan' }] }]);
+    const r = await a.pl.planen('o', [plan('hoch')]);
+    if (!r.ok) throw new Error(r.fehler.join('\n'));
+    const id = r.changes[0]!.id;
+    const abdruck = a.db.get(id)!.fingerabdruck;
+    await a.pl.freigabeAnfragen('o', [id]);
+    const antworte = (i: number) => a.pl.beantworten('o', id, [{ einwand: a.einwaende[i]!.id, art: 'abgelehnt', text: 'am Quelltext geprüft, kein Mangel' }]);
+    expect(await antworte(0)).toMatchObject({ ok: true, offen: 1 });
+    expect(a.db.get(id)!.status).toBe('draft');
+    expect(await antworte(1)).toMatchObject({ ok: true, offen: 0 });
+    expect(a.db.get(id)).toMatchObject({ status: 'submitted', fingerabdruck: abdruck });
+    expect((await a.pl.freigabeAnfragen('o', [id])).ok).toBe(true);
+    expect(a.aufrufe()).toBe(1);
+  });
+
+  it('v2068 besteht der Plan die Prüfung nicht mehr, bleibt er Entwurf und der Grund steht da', async () => {
+    const liste = [...assets];
+    const a = aufbau([{ befunde: [{ bezug: 'Schritt 2', text: 'Beleg nicht eindeutig' }] }], liste);
+    const r = await a.pl.planen('o', [plan('hoch')]);
+    if (!r.ok) throw new Error(r.fehler.join('\n'));
+    const id = r.changes[0]!.id;
+    await a.pl.freigabeAnfragen('o', [id]);
+    liste.length = 0;
+    const ae = await a.pl.beantworten('o', id, [{ einwand: a.einwaende[0]!.id, art: 'abgelehnt', text: 'am Quelltext geprüft, kein Mangel' }]);
+    expect(ae.ok).toBe(false);
+    if (!ae.ok) expect(ae.fehler[0]).toContain('Die Antworten sind gespeichert');
+    expect(a.db.get(id)!.status).toBe('draft');
+  });
+
   it('v1980 ein Lauf je Change: geänderter Plan → keine neue Prüfung, offen ausgewiesen; Stand für den Dialog', async () => {
     const a = aufbau([{ befunde: [] }, { befunde: [] }]);
     const r = await a.pl.planen('o', [plan('hoch')]);

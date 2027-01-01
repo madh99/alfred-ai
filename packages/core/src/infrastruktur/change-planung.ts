@@ -422,6 +422,12 @@ export class ChangePlanung {
     if (ew.fehler.length) return { ok: false, fehler: ew.fehler };
     await this.d.einwand.speichereAntworten(owner, ew.antworten);
     this.d.protokoll?.('I3 Einwände beantwortet', { id: alt.id, gespeichert: ew.antworten.length, offen: ew.offenNach.length });
+    // v2068 — Realfall 01.01. (272cbb54): die Befunde hatten den Change auf Entwurf gesetzt, nur beantwortet blieb er dort und war nicht freigebbar.
+    // Sind alle beantwortet, denselben Plan erneut prüfen und speichern; besteht er die Prüfung nicht mehr, bleibt er mit dem Grund Entwurf.
+    if (alt.status === 'draft' && alt.schritte?.length && !ew.offenNach.length) {
+      const r = await this.aendern(owner, alt.id, planAusChange(alt));
+      if (!r.ok) return { ok: false, fehler: ['Die Antworten sind gespeichert, aber der Plan besteht die Prüfung nicht mehr:', ...r.fehler] };
+    }
     return { ok: true, gespeichert: ew.antworten.length, offen: ew.offenNach.length, ...(ew.offenNach.length ? { hinweis: EinwandDienst.offenText(ew.offenNach) } : {}) };
   }
 

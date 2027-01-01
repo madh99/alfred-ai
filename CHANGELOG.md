@@ -5,6 +5,9 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Beantwortete Einwände reichen den Change wieder ein (v2068)
+- **Change nach der Gegenprüfung ohne Umweg freigebbar**: Wurden alle Einwände nur beantwortet und der Plan nicht geändert, blieb der Change im Entwurf, und die Freigabe-Anfrage scheiterte ohne erkennbaren Grund (Realfall 272cbb54). Mit der letzten Antwort wird derselbe Plan jetzt erneut geprüft und eingereicht, der Fingerabdruck bleibt gleich. Besteht er die Prüfung nicht mehr, bleibt er Entwurf und der Grund wird genannt.
+
 ### Fixed — Projektläufe warten ein Nutzungslimit ab (v2067)
 - **Ein gescheiterter Auftrag gilt nie als abgenommen**: Endet der Auftrag am Gerät mit einem Fehler, folgt ein Fix-Versuch oder eine Rückfrage, auch wenn die Prüfbefehle grün sind. Realfall 01.01.: Nach Erreichen des Wochenlimits wurden neun Etappen abgenommen, in denen nichts gemacht worden war.
 - **Nutzungslimit**: Die Etappe bleibt offen und startet von selbst wieder, sobald das Limit frei ist. Dazwischen versucht Alfred es alle sechs Stunden, falls inzwischen ein anderes Konto angemeldet oder Guthaben da ist. Folgeaufträge bleiben so lange in der Reihe.
