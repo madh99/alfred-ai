@@ -254,9 +254,31 @@ export function leseDatenstand(r: { knoten: string; zeilen: string[] }, ag: stri
     dbs: z.filter(x => x[1] === 'D').map(x => ({ name: x[2]!, zustand: x[3]!, sync: x[4]!, fork: x[5]!, ende: x[6]!, letzteBuchung: x[8]! })) };
 }
 
-export interface Datenstand { urteil: 'PRIMAER' | 'GLEICH' | 'NEUER' | 'UNEINDEUTIG'; fuehrend?: string; gruende: string[] }
+/** nurLuecken: kein Messwert widerspricht, es fehlen nur welche — dann darf der Plan den führenden Knoten festlegen */
+export interface Datenstand { urteil: 'PRIMAER' | 'GLEICH' | 'NEUER' | 'FESTGELEGT' | 'UNEINDEUTIG'; fuehrend?: string; gruende: string[]; nurLuecken?: boolean }
+const werteText = (k: KnotenStand) => `Werte ${k.knoten}: ${k.rolle}, sequence_number ${k.sequenz}${k.dbs.map(d => `, ${d.name} ${d.zustand}/${d.sync} Protokollende ${d.ende} letzte Buchung ${d.letzteBuchung} Log-Historie ${d.fork}`).join('')}`;
+
+/**
+ * Datenstand mit optional festgelegtem führendem Knoten (v2074). Realfall 01.01.2027: Ohne Primär sind die AG-Datenbanken nicht geöffnet,
+ * sys.database_recovery_status liefert dann keine recovery_fork_guid — der strenge Vergleich allein käme nie zu einem Ergebnis.
+ * Die Festlegung steht im freigegebenen Plan, ersetzt nur FEHLENDE Werte und gilt nie gegen einen lesbaren Widerspruch.
+ */
+export function vergleicheDatenstand(a: KnotenStand, b: KnotenStand, fuehrend?: string): Datenstand {
+  const r = messeDatenstand(a, b);
+  const werte = [werteText(a), werteText(b)];
+  if (r.urteil === 'UNEINDEUTIG' && !r.nurLuecken) return { ...r, gruende: [...r.gruende, ...werte] };
+  if (fuehrend === undefined) return r.urteil === 'UNEINDEUTIG' ? { ...r, gruende: [...r.gruende, ...werte] } : r;
+  const f = [a, b].find(k => k.knoten === fuehrend); const n = f === a ? b : a;
+  const nein = (grund: string): Datenstand => ({ urteil: 'UNEINDEUTIG', gruende: [`Festlegung ${fuehrend} abgelehnt: ${grund}`, ...r.gruende, ...werte] });
+  if (!f) return nein('kein Datenknoten dieses Vergleichs');
+  if (r.fuehrend && r.fuehrend !== fuehrend) return nein(`die lesbaren Werte sprechen für ${r.fuehrend}`);
+  if (r.fuehrend && !r.nurLuecken) return r;
+  if (n.rolle === 'PRIMARY') return nein(`${n.knoten} meldet PRIMARY`);
+  return { urteil: 'FESTGELEGT', fuehrend, gruende: [`im Plan festgelegt, kein Messwert widerspricht`, ...r.gruende, ...werte] };
+}
+
 /** Welche Kopie darf führen? Fail-closed: jede Lücke und jeder Widerspruch ergibt UNEINDEUTIG */
-export function vergleicheDatenstand(a: KnotenStand, b: KnotenStand): Datenstand {
+function messeDatenstand(a: KnotenStand, b: KnotenStand): Datenstand {
   const unklar = (...gruende: string[]): Datenstand => ({ urteil: 'UNEINDEUTIG', gruende });
   const zahl = (x: string) => (/^\d{1,30}$/.test(x) ? BigInt(x) : undefined);
   if (a.knoten === b.knoten) return unklar('beide Angaben stammen vom selben Knoten');
@@ -270,26 +292,28 @@ export function vergleicheDatenstand(a: KnotenStand, b: KnotenStand): Datenstand
   if (sa === undefined || sb === undefined) return unklar('sequence_number nicht lesbar');
   const namen = (x: KnotenStand) => x.dbs.map(d => d.name).sort().join(',');
   if (!a.dbs.length || namen(a) !== namen(b)) return unklar(`AG-Datenbanken verschieden (${a.knoten}: ${namen(a) || 'keine'}; ${b.knoten}: ${namen(b) || 'keine'})`);
-  const luecken: string[] = []; const gruende: string[] = [`sequence_number ${a.knoten} ${a.sequenz}, ${b.knoten} ${b.sequenz}`]; const vor = new Set<string>();
+  const luecken: string[] = []; let widerspruch = false; const gruende: string[] = [`sequence_number ${a.knoten} ${a.sequenz}, ${b.knoten} ${b.sequenz}`]; const vor = new Set<string>();
   if (sa !== sb) vor.add(sa > sb ? a.knoten : b.knoten);
   for (const da of a.dbs) {
     const db = b.dbs.find(d => d.name === da.name)!;
     const [ea, eb] = [zahl(da.ende), zahl(db.ende)];
     const kaputt = [[a, da], [b, db]].filter(([, d]) => ['SUSPECT', 'EMERGENCY', 'OFFLINE', '-'].includes((d as DbStand).zustand)).map(([k, d]) => `${(k as KnotenStand).knoten} ${(d as DbStand).zustand}`);
-    if (kaputt.length) { luecken.push(`${da.name}: nicht nutzbar (${kaputt.join(', ')})`); continue; }
-    if (da.fork === '-' || db.fork === '-') { luecken.push(`${da.name}: Log-Historie (recovery_fork_guid) nicht lesbar`); continue; }
-    if (da.fork !== db.fork) { luecken.push(`${da.name}: verschiedene Log-Historien — beide Seiten haben eigene Buchungen`); continue; }
+    if (kaputt.length) { widerspruch = true; luecken.push(`${da.name}: nicht nutzbar (${kaputt.join(', ')})`); continue; }
+    const ohneFork = [[a, da], [b, db]].filter(([, d]) => (d as DbStand).fork === '-').map(([k]) => (k as KnotenStand).knoten);
+    if (ohneFork.length) luecken.push(`${da.name}: Log-Historie (recovery_fork_guid) nicht lesbar auf ${ohneFork.join(' und ')}`);
+    else if (da.fork !== db.fork) { widerspruch = true; luecken.push(`${da.name}: verschiedene Log-Historien — beide Seiten haben eigene Buchungen`); continue; }
     if (!ea || !eb) { luecken.push(`${da.name}: Protokollende nicht lesbar`); continue; }
     gruende.push(`${da.name}: Protokollende ${a.knoten} ${da.ende}, ${b.knoten} ${db.ende}`);
     if (ea !== eb) vor.add(ea > eb ? a.knoten : b.knoten);
   }
-  if (luecken.length) return unklar(...luecken);
-  if (vor.size > 1) return unklar('widersprüchlich: nicht in allen Merkmalen führt derselbe Knoten', ...gruende);
+  if (vor.size > 1) return unklar(...luecken, 'widersprüchlich: nicht in allen Merkmalen führt derselbe Knoten', ...gruende);
+  // fuehrend hier = der Knoten, für den die lesbaren Werte sprechen; eine Festlegung auf den anderen wird abgelehnt
+  if (luecken.length) return { urteil: 'UNEINDEUTIG', gruende: luecken, ...(widerspruch ? {} : { nurLuecken: true, ...(vor.size ? { fuehrend: [...vor][0]! } : {}) }) };
   if (!vor.size) return { urteil: 'GLEICH', gruende };
   if (prim[0] && !vor.has(prim[0].knoten)) return unklar(`${prim[0].knoten} meldet PRIMARY, der neuere Stand liegt aber auf ${[...vor][0]}`, ...gruende);
   return { urteil: 'NEUER', fuehrend: [...vor][0]!, gruende };
 }
-export const datenstandText = (d: Datenstand) => `DATENSTAND_${d.urteil}${d.fuehrend ? ` ${d.fuehrend}` : ''} — ${d.gruende.join('; ')}`;
+export const datenstandText = (d: Datenstand) => `DATENSTAND_${d.urteil}${d.fuehrend ? (d.urteil === 'UNEINDEUTIG' ? ` (lesbare Werte sprechen für ${d.fuehrend})` : ` ${d.fuehrend}`) : ''} — ${d.gruende.join('; ')}`;
 
 // ── os_aktualisieren ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 export function osAktualisierenSkript(): string {

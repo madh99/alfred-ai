@@ -226,6 +226,22 @@ describe('Datenstand-Vergleich', () => {
       stand('sqllnx01', { zustand: 'SUSPECT' }), stand('sqllnx02'), stand('sqllnx01', { sequenz: '4294967301', ende: '1' }), stand('sqllnx01', { rolle: 'PRIMARY', ende: '1' })]) expect(v(a, b).urteil, JSON.stringify(a)).toBe('UNEINDEUTIG');
     expect(v(stand('sqllnx01', { rolle: 'PRIMARY' }), stand('sqllnx02', { rolle: 'PRIMARY' })).urteil).toBe('UNEINDEUTIG');
   });
+  it('v2074 Festlegung im Plan ersetzt fehlende Werte, nie einen Widerspruch', () => {
+    const ohne = (k: string, o: Parameters<typeof stand>[1] = {}) => stand(k, { fork: '-', ...o });
+    // Realfall 01.01.2027: ohne Primär ist die Log-Historie nirgends lesbar
+    const offen = v(ohne('sqllnx01', { ende: '45000000999900001' }), ohne('sqllnx02'));
+    expect(offen).toMatchObject({ urteil: 'UNEINDEUTIG', nurLuecken: true, fuehrend: 'sqllnx01' });
+    expect(datenstandText(offen)).toMatch(/^DATENSTAND_UNEINDEUTIG \(lesbare Werte sprechen für sqllnx01\).*nicht lesbar auf sqllnx01 und sqllnx02.*Protokollende 45000000999900001/);
+    const fest = v(ohne('sqllnx01', { ende: '45000000999900001' }), ohne('sqllnx02'), 'sqllnx01');
+    expect(datenstandText(fest)).toMatch(/^DATENSTAND_FESTGELEGT sqllnx01 /);
+    expect(v(ohne('sqllnx01'), ohne('sqllnx02'), 'sqllnx02')).toMatchObject({ urteil: 'FESTGELEGT', fuehrend: 'sqllnx02' });
+    expect(v(stand('sqllnx01', { ende: '-' }), stand('sqllnx02'), 'sqllnx01').urteil).toBe('FESTGELEGT');
+    // gegen lesbare Werte: abgelehnt
+    for (const [a, b] of [[ohne('sqllnx01'), ohne('sqllnx02', { ende: '45000000999900001' })], [ohne('sqllnx01'), ohne('sqllnx02', { sequenz: '4294967301' })], [stand('sqllnx01'), stand('sqllnx02', { fork: 'f2' })],
+      [ohne('sqllnx01'), ohne('sqllnx02', { zustand: 'SUSPECT' })], [ohne('sqllnx01'), ohne('sqllnx02', { rolle: 'PRIMARY' })], [stand('sqllnx01'), stand('sqllnx02', { ende: '45000000999900001' })], [ohne('sqllnx01', { gruppe: 'g2' }), ohne('sqllnx02')],
+      [ohne('sqllnx01', { sequenz: '4294967301', ende: '1' }), ohne('sqllnx02')]] as const) expect(v(a, b, 'sqllnx01').urteil, JSON.stringify([a, b])).toBe('UNEINDEUTIG');
+    expect(v(stand('sqllnx01', { ende: '45000000999900001' }), stand('sqllnx02'), 'sqllnx01').urteil).toBe('NEUER');
+  });
   it('Primär nur, wenn die Gegenseite von ihm synchronisiert', () => {
     expect(v(stand('sqllnx01', { rolle: 'PRIMARY' }), stand('sqllnx02', { rolle: 'SECONDARY', sync: 'SYNCHRONIZED', ende: '45000000999900001' }))).toMatchObject({ urteil: 'PRIMAER', fuehrend: 'sqllnx01' });
   });
@@ -306,6 +322,19 @@ describe('cluster_dienste — wer darf starten', () => {
     const r = await an(alt, 'sqllnx01');
     expect(r.success, r.error).toBe(true);
     expect(alt.rufe()).toEqual(['sqllnx02 promotion_sperre {"knoten":"sqllnx01","an":true}', 'sqllnx01 cluster_dienste {"an":true}', 'sqllnx02 promotion_sperre {"knoten":"sqllnx01","an":false}']);
+  });
+  it('v2074 Log-Historie nicht lesbar: nur mit Festlegung; der andere bleibt gesperrt, bis der festgelegte führt', async () => {
+    const ohne = { sqllnx01: z('200').map(x => x.replace('|f1|', '|-|')), sqllnx02: z('100').map(x => x.replace('|f1|', '|-|')) };
+    const mit = (s: ReturnType<typeof skill>, zugang: string, fuehrend: string) => s.sk.execute({ action: 'cluster_dienste', zugang, an: true, fuehrend }, imChange);
+    const aus = () => skill({ sqllnx01: AUS, sqllnx02: AUS, sqllnxcfg: AUS }, ohne);
+    const s0 = aus(); expect((await an(s0, 'sqllnx01')).error).toContain('DATENSTAND_UNEINDEUTIG'); expect(s0.rufe()).toEqual([]);
+    const s1 = aus(); expect((await mit(s1, 'sqllnx02', 'sqllnx02')).error).toContain('Festlegung sqllnx02 abgelehnt'); expect(s1.rufe()).toEqual([]);
+    const s2 = aus(); expect((await mit(s2, 'sqllnx02', 'sqllnx01')).error).toContain('zuerst dort'); expect(s2.rufe()).toEqual([]);
+    const s3 = aus(); expect((await mit(s3, 'sqllnx01', 'sqllnx01')).success).toBe(true);
+    const s4 = skill({ sqllnx01: ks({ promoted: null }), sqllnx02: AUS, sqllnxcfg: ks({ promoted: null }) }, ohne);
+    expect((await mit(s4, 'sqllnx02', 'sqllnx01')).success).toBe(true); expect(s4.rufe()[0]).toBe('sqllnx01 promotion_sperre {"knoten":"sqllnx02","an":true}');
+    expect(s4.sk.pruefeEingabe({ action: 'cluster_dienste', zugang: 'sqllnx02', an: true, fuehrend: 'sqllnxcfg' })).toContain('Datenknoten');
+    expect((await aus().sk.execute({ action: 'ag_datenstand', zugang: 'sqllnx01', fuehrend: 'sqllnx01' }, {} as never)).display).toContain('DATENSTAND_FESTGELEGT sqllnx01');
   });
   it('Konfig-Knoten bringt dem älteren Datenknoten kein Quorum', async () => {
     const s = skill({ sqllnx01: ks({ promoted: null, quorum: false }), sqllnx02: AUS, sqllnxcfg: AUS }, zeilen);

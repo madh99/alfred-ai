@@ -5,6 +5,11 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — Führender Datenknoten im Linux-SQL-Cluster festlegbar (v2074)
+
+- **`ag_datenstand` zeigt alle Messwerte**: Konfigurationsstand, Rolle, Protokollende, letzte Buchung und Log-Historie je Knoten stehen in jeder unklaren Antwort, samt Angabe, auf welchem Knoten ein Wert fehlt.
+- **Festlegung im Plan statt Sackgasse**: Ohne Primär ist die Log-Historie der Datenbanken nicht lesbar, der Vergleich blieb deshalb immer uneindeutig. `ag_datenstand` und `cluster_dienste` nehmen jetzt `fuehrend` an. Der Knoten wird mit der belegten Rollenhistorie begründet und mit dem Change freigegeben. Die Festlegung ersetzt nur fehlende Werte. Spricht ein lesbarer Wert dagegen, startet weiterhin nichts.
+
 ### Fixed — Sicherung der Domänencontroller und Datenstand im Linux-SQL-Cluster (v2073)
 
 - **Die Statusabfrage bringt den Sicherungsdienst nicht mehr zum Absturz**: Jede Abfrage der Versionsliste startet den Dienst. Ist er seit dem letzten Erfolg abgestürzt, liest `sicherung_status` nur noch Protokoll, Aufgabe und Dateien und sagt, dass die Versionsliste nicht abgefragt wurde. Realfall 01.01.: Die Abfrage im Plan ließ den Dienst 16 Sekunden vor dem Sicherungsversuch abstürzen.
