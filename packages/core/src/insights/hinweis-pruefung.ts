@@ -117,6 +117,9 @@ export function istMetaText(text: string): boolean {
   const t = text.replace(/\*\*/g, '').replace(/^[\s#>\-*•]+/, '').replace(/^\d{1,2}[.)]\s+/, '').trim();
   if (t.length === 0) return true;
   const erste = t.split('\n')[0]!.trim();
+  // v2075 — Ausgabemarken statt Inhalt (20.11.–01.01. 46-mal zugestellt: „---AUSGABE---“, „---AUSGABE (Insights)---“, „---ENTFÄLLT---“)
+  if (istAusgabeMarke(text.split('\n').find(z => z.trim()) ?? '')) return true;
+  if (ARBEITSSPRACHE.test(ersterSatz(erste))) return true;
   // reine Überschrift: eine Zeile, endet auf Doppelpunkt oder ist nur ein Abschnittswort
   if (!t.includes('\n') && (/:\s*$/.test(erste) && erste.length <= 140)) return true;
   if (/^(insights?|aktionen|actions?|hinweise?|zusammenfassung)\s*:?\s*$/i.test(erste)) return true;
@@ -135,6 +138,18 @@ export function istMetaText(text: string): boolean {
   return false;
 }
 
+/** v2075 — Zeile, die mit einer Marke in Großbuchstaben zwischen Strichen beginnt; Modelle erfinden eigene (ANTWORT, ANDERE, ANALYSE-START). */
+export function istAusgabeMarke(zeile: string): boolean {
+  return /^[\s*#>]*-{2,}\s*[A-ZÄÖÜ][A-ZÄÖÜ -]{2,}(\s*\([^)]{0,40}\))?\s*(:|-{2,})/.test(zeile);
+}
+
+/**
+ * v2075 — Wörter, die nur in Alfreds Arbeitsanweisung vorkommen. Steht eines im ersten Satz, spricht das Modell über seine
+ * Ausgabe und nicht mit dem Owner (Realfälle 22.12.–01.01.: „Ich gebe hier die Insights im geforderten Format aus“, „Zur
+ * Begründung: Die beiden Vorab-Auffälligkeiten …“). Echter Inhalt dahinter bleibt über ohneMetaVorsatz erhalten.
+ */
+const ARBEITSSPRACHE = /(\bvorab-(analyse|auffälligkeit|liste|punkt)|\bAUSGELASSEN\b|\binsight-(output|ausgabe|format|liste)|\bim insight-tracking\b.{0,20}\b(offen|erfasst|seit)\b|\bim kontext steht\b|\binsight-tracking-eintr|^AUSGABE\b|^zur begründung:|\b(deshalb|daher) formulier|-{3}[A-ZÄÖÜ]{4,}|\b(geforderten?|vorgegebenen?) format\b|\bprotokoll-?(notiz|block)|\barbeitsregeln\b|\baktionsblock\b|\bdenk-modul\b|\bhier (sind |folgen )?(nur )?die insights\b|\bich (formuliere|arbeite|erzeuge|schreibe|gebe)\b.{0,60}\b(insights?|daten|analyse)\b|\b(laut|zu den|durch|der|die) korrekturen\b.{0,60}\b(passen|erledigt|abgedeckt|markiert|festlegen|im kontext)\b|\bbelastbare insights\b|\bkein(e|en)? [^.]{0,40}\binsights?\b|\bals insight (ableiten|aufgenommen|gelistet)\b|^(kein|dringend|hoch|normal)\w*\s*[—–-]\s*handlungsbedarf$)/i;
+
 /** v1365 — Selbstauskunft über Weggelassenes oder die eigene Auswertung, irgendwo im ersten Satz. */
 // v1428 — Realfälle 13.10.: „Ausgelassen habe ich unter anderem …", „Die beiden Vorab-Auffälligkeiten (…) habe ich …"
 const META_SATZ = /\b((ausgelassen|weggelassen|übersprungen|nicht (aufgenommen|übernommen|gemeldet)) habe ich|habe ich (bewusst |daher |deshalb )?(weggelassen|ausgelassen|nicht (aufgenommen|gemeldet|übernommen))|lasse (ich )?(diesen punkt|das|sie|ihn) (daher |deshalb )?weg|hier (ist |folgt )?meine auswertung|(daher|deshalb|darum) (ausgelassen|weggelassen|übersprungen|nicht (aufgenommen|übernommen|gemeldet))|ich halte mich (strikt |streng )?an|(streng|strikt) nach den regeln|daher kein (insight|hinweis))\b/i; // v1489 „… keine Treffer, daher ausgelassen“
@@ -150,6 +165,17 @@ function ersterSatz(zeile: string): string {
  * behalten. Ohne genug Inhalt danach bleibt der Text unverändert — dann verwirft ihn istMetaText.
  */
 export function ohneMetaVorsatz(text: string): string {
+  // v2075 — mehrere Selbstauskünfte hintereinander („Hinweis: Die Vorab-Analyse nennt … Beide sind bereits …“)
+  let aktuell = text;
+  for (let i = 0; i < 5; i++) {
+    const naechster = ohneErstenMetaSatz(aktuell);
+    if (naechster === aktuell) break;
+    aktuell = naechster;
+  }
+  return aktuell;
+}
+
+function ohneErstenMetaSatz(text: string): string {
   const t = text.trim().replace(/\*\*/g, '').replace(/^[\s#>\-*•]+/, '');
   const satz = ersterSatz(t.split('\n')[0]!);
   if (!istMetaText(satz)) return text;

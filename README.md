@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2074-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2075-blue" alt="Version">
   <img src="https://img.shields.io/badge/node-%3E%3D20-green" alt="Node">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/typescript-5.7+-blue" alt="TypeScript">
@@ -709,6 +709,7 @@ Alfred thinks autonomously every 30 minutes — analyzing 20+ data sources and p
 - **Autonomy Levels:** `confirm_all` (default), `proactive`, `autonomous` — configurable, learned from feedback
 - **BMW Ladeplanung:** Automatische SoC-Berechnung vor Fahrten, Wallbox-Ladefenster-Vorschlag, Schnelllader-Fallback
 - **Delivery Scheduling:** Activity-profil-basiert, Deferred Queue für Nachtruhe
+- **Quiet by design:** one message per topic (device + problem) within seven days, at most six hints per day (`notifications.maxProTag`, safety and urgent exempt), outdated hints expire, and each hint shows what became of its proposed action
 - **Event-Triggered:** Watches, Kalender-Events, externe Webhooks können Reasoning-Passes auslösen
 
 ### Autonomous Multi-Step Planning

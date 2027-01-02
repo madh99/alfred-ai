@@ -331,6 +331,17 @@ export function InterestsPage() {
                 {URGENCIES.map(u => <option key={u} value={u}>{URGENCY_LABEL[u]}</option>)}
               </select>
             </label>
+            <label className="text-xs text-gray-400 flex items-center gap-2">
+              Hinweise pro Tag:
+              <select
+                value={settings.maxProTag ?? 6}
+                onChange={e => saveSettings({ maxProTag: Number(e.target.value) })}
+                disabled={busy === 'settings'}
+                className="bg-[#0a0a0a] border border-[#2a2a2a] rounded px-2 py-1 text-xs text-gray-200"
+              >
+                {[...new Set([3, 6, 10, 15, 0, settings.maxProTag ?? 6])].map(n => <option key={n} value={n}>{n === 0 ? 'keine Grenze' : `höchstens ${n}`}</option>)}
+              </select>
+            </label>
             <label className="text-xs text-gray-400 flex items-center gap-2 cursor-pointer">
               <input type="checkbox" checked={settings.devMode}
                 onChange={e => saveSettings({ devMode: e.target.checked })}

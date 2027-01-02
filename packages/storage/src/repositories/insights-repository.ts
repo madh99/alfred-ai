@@ -251,6 +251,30 @@ export class InsightsRepository {
     await this.db.execute(`UPDATE alfred_insights SET reaktion = ?, reaktion_am = ?, updated_at = ? WHERE id = ? AND user_id = ?`, [reaktion, now, now, id, userId]);
   }
 
+  /** v2075 — alle Einträge einer Kategorie seit `seit`, jeder Status (Themen-Sperre, Tagesgrenze). Neueste zuerst. */
+  async seit(userId: string, kategorie: string, seit: string, limit = 500): Promise<Insight[]> {
+    const rows = await this.db.query(
+      `SELECT * FROM alfred_insights WHERE user_id = ? AND category = ? AND created_at >= ? ORDER BY created_at DESC LIMIT ?`,
+      [userId, kategorie, seit, limit],
+    ) as Record<string, unknown>[];
+    return rows.map(r => this.mapRow(r));
+  }
+
+  /** v2075 — Quelldaten ergänzen (Aktionen am Hinweis); Status und Text bleiben. */
+  async ergaenzeQuelldaten(userId: string, id: string, patch: Record<string, unknown>): Promise<void> {
+    const i = await this.getById(userId, id);
+    if (!i) return;
+    await this.db.execute(`UPDATE alfred_insights SET source_data = ? WHERE id = ? AND user_id = ?`, [JSON.stringify({ ...(i.sourceData ?? {}), ...patch }), id, userId]);
+  }
+
+  /** v2075 — einzelne offene Hinweise ablaufen lassen (überholt); entschiedene bleiben unberührt. */
+  async laufAb(userId: string, ids: string[]): Promise<number> {
+    const now = new Date().toISOString();
+    let n = 0;
+    for (const id of ids) n += (await this.db.execute(`UPDATE alfred_insights SET status = 'expired', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'`, [now, id, userId])).changes ?? 0;
+    return n;
+  }
+
   /** v1364 — Hinweise mit einer der Reaktionen seit `seit` (Beobachtung „bekannt", Präzision). */
   async mitReaktion(userId: string, reaktionen: string[], seit: string): Promise<Insight[]> {
     if (reaktionen.length === 0) return [];

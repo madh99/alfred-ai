@@ -781,6 +781,7 @@ export const AlfredConfigSchema = z.object({
     minUrgency: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
     perSource: z.record(z.string(), z.enum(['low', 'normal', 'high', 'urgent'])).optional(),
     devMode: z.boolean().optional(),
+    maxProTag: z.number().int().min(0).max(100).optional(),
   }).optional(),
   // v939 — Social-Media-Modul (enabled=false schaltet Skill+Engine+Studio+API ab)
   social: z.object({

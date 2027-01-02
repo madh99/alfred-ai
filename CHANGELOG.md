@@ -5,6 +5,20 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — Weniger und bessere Hinweise (v2075)
+
+- **Ein Thema, eine Meldung**: Alfred erkennt Gerät oder Anlage zusammen mit dem Problem (Speicher, Platte, Ausfall …) und meldet dasselbe binnen sieben Tagen nicht noch einmal in neuen Worten. Ein deutlich schlechterer Füllstand, ein geänderter Vorgang oder eine nahe Frist kommen weiter durch. Realfall 27.12.–01.01.: ein fast voller Sicherungsspeicher in 13 Formulierungen.
+- **Höchstens sechs Hinweise am Tag**: Weitere landen still in der Sammlung. Termine und Aufgaben gehen vor Haus, Haus vor Technik. Dringendes sowie Rauch, Wasser, Gas und Einbruch sind ausgenommen. Einstellbar in der Web-Oberfläche oder mit `notifications.maxProTag` (0 = keine Grenze).
+- **Die Sammlung räumt sich auf**: Kommt ein neuerer Stand zum selben Thema, läuft der ältere offene Hinweis ab. Gelöscht wird nichts.
+
+### Added — Stand der Aktion am Hinweis (v2075)
+
+- **Was wurde daraus?** Unter einem Hinweis steht, ob die vorgeschlagene Aktion erledigt ist, auf die Bestätigung wartet, abgelehnt wurde oder gescheitert ist.
+
+### Fixed — Arbeitsnotizen des Modells als Hinweis (v2075)
+
+- **Ausgabemarken und Selbstauskünfte werden verworfen**: Zeilen wie „---AUSGABE---“ oder „Die Vorab-Analyse nennt …“ wurden als Hinweis zugestellt, ebenso ein zweiter Block mit ausgelassenen Punkten.
+
 ### Changed — Führender Datenknoten im Linux-SQL-Cluster festlegbar (v2074)
 
 - **`ag_datenstand` zeigt alle Messwerte**: Konfigurationsstand, Rolle, Protokollende, letzte Buchung und Log-Historie je Knoten stehen in jeder unklaren Antwort, samt Angabe, auf welchem Knoten ein Wert fehlt.

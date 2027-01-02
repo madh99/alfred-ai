@@ -9560,7 +9560,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
     if (this.reasoningEngine && this.insightsRepo && this.ownerMasterUserId) {
       const { NotificationRouter } = await import('./notification-router.js');
       // v930 — UI-Einstellungen (skill_state notifications/router-override) gewinnen über YAML
-      let routerOverride: { minUrgency?: 'urgent' | 'high' | 'normal' | 'low'; perSource?: Record<string, 'urgent' | 'high' | 'normal' | 'low'>; devMode?: boolean } = {};
+      let routerOverride: { maxProTag?: number; minUrgency?: 'urgent' | 'high' | 'normal' | 'low'; perSource?: Record<string, 'urgent' | 'high' | 'normal' | 'low'>; devMode?: boolean } = {};
       if (this.database) {
         try {
           const raw = await new SkillStateRepository(this.database.getAdapter())
@@ -9574,11 +9574,16 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
           minUrgency: routerOverride.minUrgency ?? this.config.notifications?.minUrgency ?? 'high',
           perSource: routerOverride.perSource ?? this.config.notifications?.perSource,
           devMode: routerOverride.devMode ?? this.config.notifications?.devMode ?? false,
+          maxProTag: routerOverride.maxProTag ?? this.config.notifications?.maxProTag,
         },
         this.logger.child({ component: 'notification-router' }),
         this.ownerMasterUserId,
       );
       this.reasoningEngine.setNotificationRouter(this.notificationRouter);
+      // v2075 — Altbestand überholter Hinweise beim Start, danach nach jeder Zustellung
+      void this.notificationRouter.raeumeHinweiseAuf()
+        .then(e => this.logger.info({ ...e, maxProTag: this.notificationRouter?.getConfig().maxProTag }, 'v2075 Hinweise beim Start aufgeräumt'))
+        .catch(err => this.logger.warn({ err: (err as Error).message }, 'v2075 Aufräumen der Hinweise beim Start fehlgeschlagen'));
       // v1360 — Fakten-Gegenprobe der Hinweise kennt den Zustand der Modell-Anbieter (Realfall 11.10.: „Claude-API gesperrt" 9×)
       this.reasoningEngine.setAnbieterPuls(() => this.providerPuls?.alle() ?? []);
       // v1364 — K1 beobachtend: Hinweise, die der Owner als „schon bekannt" markiert hat (5 min gepuffert)
@@ -11897,6 +11902,7 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             const clean: Record<string, unknown> = {};
             if (patch.minUrgency === 'urgent' || patch.minUrgency === 'high' || patch.minUrgency === 'normal' || patch.minUrgency === 'low') clean.minUrgency = patch.minUrgency;
             if (typeof patch.devMode === 'boolean') clean.devMode = patch.devMode;
+            if (typeof patch.maxProTag === 'number' && Number.isInteger(patch.maxProTag) && patch.maxProTag >= 0 && patch.maxProTag <= 100) clean.maxProTag = patch.maxProTag; // v2075
             if (patch.perSource && typeof patch.perSource === 'object') clean.perSource = patch.perSource;
             const updated = this.notificationRouter?.updateConfig(clean as any) ?? clean;
             // Persistenz: übersteht Restarts (gewinnt über YAML beim nächsten Start)
@@ -17091,9 +17097,10 @@ A clean, idiomatic scaffold matching the stack. After this, "npm run dev" (or eq
             // (Owner 10.10.). Nur ausgeblendet — Themen, Dossiers und Content-Studio bleiben unberührt; Vorschläge
             // („interest-suggestion", mit Aktion „Thema anlegen") bleiben sichtbar.
             const l = (await this.insightsRepo.listSammlung(this.ownerMasterUserId, '2026-10-10T00:00:00.000Z', 300)).filter(i => i.category !== 'interests').slice(0, 150);
+            const staende = await this.aktionsStaende(l); // v2075 — E6: was aus der Aktion wurde, unter dem Text
             return l.map(i => {
               const sd = (i.sourceData ?? {}) as Record<string, unknown>;
-              return { id: i.id, quelle: i.category, titel: i.title, text: i.body, status: i.status, zeit: i.createdAt, dringlichkeit: sd.urgency ?? null, zugestellt: sd.zugestellt ?? (sd.router === true ? 'still' : null), aktion: i.actionSkill && hinweisAktionErlaubt(i.category) ? (typeof sd.actionLabel === 'string' ? sd.actionLabel : 'Ausführen') : null, reaktion: i.reaktion ?? null, ...(i.actionSkill && Array.isArray(sd.inputFields) && sd.inputFields.length ? { felder: hinweisFelder(sd) } : {}) }; // v1696 Felder // v1361, v1364 Reaktion
+              return { id: i.id, quelle: i.category, titel: i.title, text: `${i.body}${staende.get(i.id) ?? ''}`, status: i.status, zeit: i.createdAt, dringlichkeit: sd.urgency ?? null, zugestellt: sd.zugestellt ?? (sd.router === true ? 'still' : null), aktion: i.actionSkill && hinweisAktionErlaubt(i.category) ? (typeof sd.actionLabel === 'string' ? sd.actionLabel : 'Ausführen') : null, reaktion: i.reaktion ?? null, ...(i.actionSkill && Array.isArray(sd.inputFields) && sd.inputFields.length ? { felder: hinweisFelder(sd) } : {}) }; // v1696 Felder // v1361, v1364 Reaktion
             });
           },
           hinweisEntscheiden: async (geraetId: string, id: string, aktion: string, werte?: Record<string, string>) => {
@@ -18640,6 +18647,24 @@ Antworte auf Deutsch, fokussiert auf den hier sichtbaren Pattern. Keine generisc
         if (c.anzahl === 0) continue;
         aus.push({ faden: null, titel: kurz(c.customLabel ?? c.erste) || 'Archiv', zeit: c.updatedAt, anzahl: c.anzahl, archiv: c.chatId });
       }
+    }
+    return aus;
+  }
+
+  /** v2075 — E6: Stand der Aktionen je Hinweis als Textblock (leer, wenn keine Aktion dazugehört). */
+  private async aktionsStaende(hinweise: Array<{ id: string; sourceData?: Record<string, unknown> }>): Promise<Map<string, string>> {
+    const aus = new Map<string, string>();
+    const repo = await this.vorgangRepo(); const owner = this.ownerMasterUserId;
+    if (!repo || !owner) return aus;
+    const { aktionsStand } = await import('./insights/aktion-stand.js');
+    for (const h of hinweise) {
+      const aktionen = h.sourceData?.aktionen;
+      if (!Array.isArray(aktionen) || aktionen.length === 0) continue;
+      try {
+        const zeilen: string[] = [];
+        for (const a of aktionen as Array<{ vorgang: string; text: string }>) zeilen.push(`• ${aktionsStand(a, await repo.schritteVon(owner, a.vorgang), await repo.hole(owner, a.vorgang))}`);
+        aus.set(h.id, `\n\n**Aktion:**\n${zeilen.join('\n')}`);
+      } catch (err) { this.logger.debug({ err: (err as Error).message, id: h.id }, 'v2075 Aktionsstand nicht lesbar'); }
     }
     return aus;
   }

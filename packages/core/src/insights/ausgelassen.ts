@@ -7,15 +7,31 @@
  */
 export const AUSGELASSEN_MARKER = '---AUSGELASSEN---';
 
-/** Blockanfang: genauer Marker oder eine Überschrift „Ausgelassen“ (Modelle setzen Marker gern als Überschrift). */
-const ANFANG = /^[ \t]*(?:-{3}[ \t]*AUSGELASSEN[ \t]*-{3}|#{1,4}[ \t]*\**[ \t]*ausgelassen[ \t]*:?[ \t]*\**|\*\*[ \t]*ausgelassen[ \t]*:?[ \t]*\*\*[ \t]*:?)[ \t]*$/im;
+/**
+ * Blockanfang: Marker oder eine Überschrift „Ausgelassen“ (Modelle setzen Marker gern als Überschrift). v2075 — auch mit
+ * anderer Strichzahl, fett gesetzt und mit Text dahinter („---AUSGELASSEN-----Hinweis: …“).
+ */
+const ANFANG = /^[ \t]*(?:\**[ \t]*-{2,}[ \t]*AUSGELASSEN[ \t]*-{2,}[ \t]*\**[^\n]*|#{1,4}[ \t]*\**[ \t]*ausgelassen[ \t]*:?[ \t]*\**|\*\*[ \t]*ausgelassen[ \t]*:?[ \t]*\*\*[ \t]*:?)[ \t]*$/im;
 /** Blockende: der nächste Abschnitt (Aktionen, Topics) — der Block darf vor oder nach den Aktionen stehen. */
 const ENDE = /^[ \t]*(?:-{3}[ \t]*[A-ZÄÖÜ]+[ \t]*-{3}|#{1,4}[ \t]*\**[ \t]*(?:🔧[ \t]*)?(?:aktionen|actions)\b.*|\*\*[ \t]*(?:aktionen|actions)[ \t]*:?[ \t]*\*\*.*)[ \t]*$/im;
 
 /** Trennt den Block „Ausgelassen“ ab. `rest` ist die Antwort ohne ihn (Insights und Aktionen bleiben, wie sie waren). */
 export function trenneAusgelassen(text: string): { rest: string; ausgelassen: string[] } {
+  // v2075 — manche Antworten enthalten den Block zweimal; der zweite kam als Hinweis an (Realfälle 20.11.–31.12.)
+  const ausgelassen: string[] = [];
+  let rest = text;
+  for (let i = 0; i < 10; i++) {
+    const t = trenneBlock(rest);
+    if (!t) break;
+    rest = t.rest;
+    ausgelassen.push(...t.ausgelassen);
+  }
+  return { rest, ausgelassen };
+}
+
+function trenneBlock(text: string): { rest: string; ausgelassen: string[] } | null {
   const a = ANFANG.exec(text);
-  if (!a) return { rest: text, ausgelassen: [] };
+  if (!a) return null;
   const start = a.index + a[0].length;
   const danach = text.slice(start);
   const e = ENDE.exec(danach);

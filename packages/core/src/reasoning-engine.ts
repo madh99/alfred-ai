@@ -23,6 +23,7 @@ import { istGleicheConfirmationsIdentitaet } from './confirmation-queue.js';
 import { InsightTracker } from './insight-tracker.js';
 import { entferneWiederholungen, istMetaText, ohneMetaVorsatz, punkteAus, texteAusJson } from './insights/hinweis-pruefung.js'; // v1360, v1365
 import { AUSGELASSEN_MARKER, trenneAusgelassen } from './insights/ausgelassen.js'; // v1489
+import { THEMA_ERINNERUNG_TAGE, teileNachTagesgrenze, themaAus, themaBekannt, themenAus, type GemeldetesThema } from './insights/hinweis-thema.js'; // v2075
 import { gleicheErinnerung, gleicherGegenstand } from './vorgaenge/erinnerung-dublette.js'; // v1492
 import { hinweisKnoepfe, gezeigteIds, bekanntTreffer } from './insights/hinweis-reaktion.js'; // v1364
 import { istSicherheitsText } from './vorgaenge/regeln.js'; // v1368
@@ -1055,6 +1056,7 @@ ${this.buildTopicInstructions()}`;
                   const deferredActions = await this.digestAbtrennen(gespeicherteAktionen); // v1937
                   if (deferredActions.length > 0) {
                     this.aktuelleVorgangIds = await this.legeVorgaengeAn(deferredActions); // v1182 — auch aufgeschobene Aktionen sind Vorgänge
+                    await this.verknuepfeAktionen(this.aktuelleVorgangIds); // v2075
                     await this.processActions(deferredActions);
                     this.aktuelleVorgangIds = undefined;
                   }
@@ -1827,8 +1829,11 @@ ${this.confirmationQueue ? `\nWenn eine sinnvolle Aktion möglich ist (Skill, Wa
       return null;
     }
     // v1428 V1 — Punkte zu offenen Vorgängen nur bei Zustandswechsel (Spec „Vom Signal zur Handlung")
-    const mitObjekt = await this.objektFilter(text);
+    // v2075 — danach je Punkt die Themen-Sperre: gleicher Gegenstand und Aspekt binnen 7 Tagen nur einmal
+    const gemeldet = await this.gemeldeteThemen(imLauf);
+    const mitObjekt = await this.objektFilter(text, gemeldet);
     if (!mitObjekt) return null;
+    if (mitObjekt !== text && istMetaText(mitObjekt)) return null;
     await this.beobachteBekannt(mitObjekt);
     imLauf.push(mitObjekt);
     return mitObjekt;
@@ -1840,13 +1845,14 @@ ${this.confirmationQueue ? `\nWenn eine sinnvolle Aktion möglich ist (Skill, Wa
    * hat oder die Frist binnen 24 h fällt. Zugestellte Punkte stehen als Schritt `gemeldet` am Vorgang. Freie Information
    * (kein passender Vorgang) bleibt unverändert. Fehler → unverändert zustellen.
    */
-  private async objektFilter(text: string): Promise<string | null> {
-    if (!this.vorgaengeRepo) return text;
+  private async objektFilter(text: string, gemeldet: GemeldetesThema[]): Promise<string | null> {
+    const ohneVorgang = () => { const p = punkteAus(text).filter(x => !this.themaSchonGemeldet(x, gemeldet)); return p.length ? p.join('\n') : null; };
+    if (!this.vorgaengeRepo) return ohneVorgang();
     try {
       const userId = this.resolvedOwnerUserId || this.defaultChatId;
       const { objektTreffer, objektWechsel, vorgangSignatur } = await import('./insights/objekt-hinweis.js');
       const offene = await this.vorgaengeRepo.offene(userId, 100);
-      if (offene.length === 0) return text;
+      if (offene.length === 0) return ohneVorgang();
       const objekte = offene.map(v => ({ art: 'vorgang' as const, id: v.id, titel: v.titel, text: v.ziel, signatur: vorgangSignatur(v), frist: v.frist }));
       const letzte = new Map<string, { signatur: string; frist?: boolean }>();
       for (const s of [...await this.vorgaengeRepo.schritte(userId, 30, 1000)].reverse()) { // älteste zuerst → jüngste gewinnt
@@ -1857,8 +1863,10 @@ ${this.confirmationQueue ? `\nWenn eine sinnvolle Aktion möglich ist (Skill, Wa
       const bleiben: string[] = [];
       for (const punkt of punkteAus(text)) {
         const t = objektTreffer(punkt, objekte);
-        if (!t) { bleiben.push(punkt); continue; }
+        if (!t) { if (!this.themaSchonGemeldet(punkt, gemeldet)) bleiben.push(punkt); continue; }
         const w = objektWechsel(t.objekt, letzte.get(t.objekt.id));
+        // v2075 — „neu" ist hier nur der Vorgang, nicht das Thema; geänderter Stand und nahe Frist gehen immer durch
+        if (w === 'neu' && this.themaSchonGemeldet(punkt, gemeldet)) continue;
         if (!w) {
           this.kennzahlen.zaehle('hinweisObjektBekannt');
           zustellProtokoll.merke('wiederholung');
@@ -1877,6 +1885,62 @@ ${this.confirmationQueue ? `\nWenn eine sinnvolle Aktion möglich ist (Skill, Wa
       this.logger.debug({ err: (err as Error).message }, 'v1428 Objekt-Filter übersprungen');
       return text;
     }
+  }
+
+  /** v2075 — zugestellte Themen der letzten 7 Tage plus die dieses Laufs. Fehler → leer (zustellen wie bisher). */
+  private async gemeldeteThemen(imLauf: string[]): Promise<GemeldetesThema[]> {
+    const lauf = imLauf.flatMap(t => themenAus(t, Date.now()));
+    if (typeof this.notificationRouter?.gemeldeteThemen !== 'function') return lauf;
+    try { return [...await this.notificationRouter.gemeldeteThemen(THEMA_ERINNERUNG_TAGE), ...lauf]; } catch (err) {
+      this.logger.warn({ err: (err as Error).message }, 'v2075 Gemeldete Themen nicht lesbar — Hinweise ohne Themen-Sperre');
+      return lauf;
+    }
+  }
+
+  private themaSchonGemeldet(punkt: string, gemeldet: GemeldetesThema[]): boolean {
+    if (!themaBekannt(punkt, gemeldet, Date.now())) return false;
+    this.kennzahlen.zaehle('hinweisThemaBekannt');
+    zustellProtokoll.merke('wiederholung');
+    this.logger.info({ punkt: punkt.slice(0, 160), thema: [...themaAus(punkt)?.paare ?? []].slice(0, 8) }, 'v2075 Thema schon gemeldet, nicht schlimmer — Punkt nicht zugestellt');
+    return true;
+  }
+
+  /** v2075 — Tagesgrenze: was darüber liegt, landet still in der Sammlung. Fehler → alles zustellen. */
+  private async begrenzeProTag(insights: string[], urgency: 'urgent' | 'high' | 'normal' | 'low'): Promise<string[]> {
+    const router = this.notificationRouter;
+    if (insights.length === 0 || urgency === 'urgent' || typeof router?.tagesstand !== 'function') return insights;
+    try {
+      const { heute, grenze } = await router.tagesstand();
+      const { jetzt, still } = teileNachTagesgrenze(insights, heute, grenze);
+      for (const text of still) {
+        const abgelegt = await router.store({ source: 'reasoning', urgency, title: text.split('\n')[0]!.replace(/^[\s\-*•\d.)]+/, '').replace(/\*\*/g, '').trim().slice(0, 120) || 'Hinweis', body: text, chatId: this.defaultChatId, platform: this.defaultPlatform });
+        if (abgelegt !== 'stored') { jetzt.push(text); continue; } // nie verschlucken
+        await this.markSent(text);
+        this.kennzahlen.zaehle('hinweisTagesgrenze');
+        zustellProtokoll.merke('tagesgrenze');
+      }
+      if (still.length) this.logger.info({ heute, grenze, still: still.map(t => t.slice(0, 120)) }, 'v2075 Tagesgrenze erreicht — Hinweise still gesammelt');
+      return jetzt;
+    } catch (err) {
+      this.logger.warn({ err: (err as Error).message }, 'v2075 Tagesgrenze nicht prüfbar — zugestellt');
+      return insights;
+    }
+  }
+
+  /** v2075 — E6: Aktionen mit ihrem Vorgang am passenden Hinweis vermerken; die App zeigt dort ihren Stand. */
+  private async verknuepfeAktionen(vorgaenge: Map<ProposedAction, string>, hinweise?: Array<{ id: string; text: string }>): Promise<void> {
+    const router = this.notificationRouter;
+    if (vorgaenge.size === 0 || typeof router?.vermerkeAktionen !== 'function') return;
+    try {
+      const { hinweisZurAktion } = await import('./insights/aktion-stand.js');
+      const kandidaten = hinweise?.length ? hinweise : await router.letzteHinweise();
+      let n = 0;
+      for (const [a, vorgang] of vorgaenge) {
+        const id = hinweisZurAktion(a.description, kandidaten, !!hinweise?.length);
+        if (id) { await router.vermerkeAktionen(id, [{ vorgang, text: a.description.slice(0, 500) }]); n++; }
+      }
+      if (n) this.logger.info({ verknuepft: n, aktionen: vorgaenge.size }, 'v2075 Aktionen am Hinweis vermerkt');
+    } catch (err) { this.logger.warn({ err: (err as Error).message }, 'v2075 Aktionen nicht am Hinweis vermerkt'); }
   }
 
   /**
@@ -2394,6 +2458,8 @@ ${this.confirmationQueue ? `\nWenn eine sinnvolle Aktion möglich ist (Skill, Wa
       return;
     }
 
+    insights = await this.begrenzeProTag(insights, urgency); // v2075
+
     // Build message
     let message = '';
     let gezeigt = 0;
@@ -2423,6 +2489,7 @@ ${this.confirmationQueue ? `\nWenn eine sinnvolle Aktion möglich ist (Skill, Wa
     // Apps und Web sie gesammelt mit Status zeigen (Owner 10.10.: „in der App verschwinden sie"). router:false — die
     // stille Zusammenfassung zählt nur still abgelegte, sonst käme dieselbe Meldung zweimal.
     const hinweisIds = message ? await this.legeHinweiseAb(insights, actions, urgency, !deliver && this.deliveryScheduler ? 'aufgeschoben' : 'sofort') : [];
+    if (hinweisIds.length && typeof this.notificationRouter?.raeumeHinweiseAuf === 'function') await this.notificationRouter.raeumeHinweiseAuf().catch(err => this.logger.warn({ err: (err as Error).message }, 'v2075 Aufräumen der Hinweise fehlgeschlagen'));
     const tastatur = this.hinweisTastatur(insights, hinweisIds, gezeigt); // v1364 — 👍/👎 je Hinweis
 
     if (!deliver && this.deliveryScheduler && message) {
@@ -2481,6 +2548,7 @@ ${this.confirmationQueue ? `\nWenn eine sinnvolle Aktion möglich ist (Skill, Wa
     // Process actions
     if (actions.length > 0) {
       this.aktuelleVorgangIds = await this.legeVorgaengeAn(actions); // v1179
+      await this.verknuepfeAktionen(this.aktuelleVorgangIds, insights.flatMap((text, i) => (hinweisIds[i] ? [{ id: hinweisIds[i]!, text }] : []))); // v2075
       await this.processActions(actions);
       this.aktuelleVorgangIds = undefined;
     }

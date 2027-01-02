@@ -516,6 +516,8 @@ export interface NotificationsConfig {
   perSource?: Record<string, 'low' | 'normal' | 'high' | 'urgent'>;
   /** true = Dev-Mode: alles senden wie früher. */
   devMode?: boolean;
+  /** v2075 — höchstens so viele Hinweise je Tag zustellen (Default 6, 0 = keine Grenze); weitere liegen in der Sammlung. */
+  maxProTag?: number;
 }
 
 /**

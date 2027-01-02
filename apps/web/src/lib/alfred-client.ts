@@ -3111,6 +3111,7 @@ export interface NotificationSettings {
   minUrgency: 'urgent' | 'high' | 'normal' | 'low';
   perSource: Record<string, 'urgent' | 'high' | 'normal' | 'low'>;
   devMode: boolean;
+  maxProTag?: number;
 }
 
 // v937 — Social

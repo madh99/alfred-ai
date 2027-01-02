@@ -8,7 +8,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 
-export type ZustellGrund = 'korrektur' | 'aufgabe' | 'abgelaufen' | 'widerspruch' | 'vorrede' | 'wiederholung';
+export type ZustellGrund = 'korrektur' | 'aufgabe' | 'abgelaufen' | 'widerspruch' | 'vorrede' | 'wiederholung' | 'tagesgrenze';
 
 /** Reihenfolge = Bedeutung für den Owner: was echte Inhalte gekostet haben kann, zuerst. */
 const TEXT: Record<ZustellGrund, string> = {
@@ -18,6 +18,7 @@ const TEXT: Record<ZustellGrund, string> = {
   widerspruch: 'widersprachen Live-Daten',
   vorrede: 'Vorreden des Modells',
   wiederholung: 'Wiederholungen',
+  tagesgrenze: 'über der Tagesgrenze (in der App unter „Hinweise")',
 };
 
 const FENSTER_MS = 24 * 3_600_000;
