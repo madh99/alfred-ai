@@ -112,6 +112,7 @@ export function festerAlarmSchluessel(a: InfraAlert): string | undefined {
   // v2002 — „authProxy / 94 % belegt …“: fester Schlüssel je Host und Dateisystem (Wert und Stufe zählen nicht)
   if (a.source === 'speicher' && (t = m.match(/^(\S+) (\/\S*) \d/))) return `speicher:${t[1].toLowerCase()}:${t[2]}`;
   if (a.source === 'arbeitsspeicher' && (t = m.match(/^(\S+) RAM \d/))) return `arbeitsspeicher:${t[1].toLowerCase()}`; // v2011
+  if (a.source === 'sicherung' && (t = m.match(/^([\w.-]+) \S/))) return `sicherung:${t[1].toLowerCase()}`; // v2076
   if (a.source === 'homeassistant') {
     if ((t = m.match(/^Low battery: (.+?) at /))) return `homeassistant:battery:${slug(t[1])}`;
   }
@@ -178,8 +179,21 @@ export function gegenstandWoerter(gegenstand: string): string[] {
   return gegenstand.toLowerCase().split(/[:._\-\s/]+/).filter(w => w.length >= 4 && !/^(sensor|binary|switch|light|offline|niedrig|baseline|battery|batterie|device|unifi|proxmox|homeassistant|mikrotik|fahrzeug|usage|status|subsystem)$/.test(w));
 }
 
+/**
+ * v2076 — Gescheiterte oder hängende Proxmox-Sicherung. Realfall 02.01.2027: „Backup der workVM auf pbs-pve2 fehlgeschlagen“ galt als Teil
+ * des Speicherbefunds „pve2 /backup/store“ und verschwand damit. Füllstand und Sicherungslauf sind zwei Sachen.
+ */
+function meldetSicherungsausfall(text: string): boolean {
+  return /\b(vzdump|proxmox|pbs|pve\d*|vm \d{3,}|ct \d{3,})\b/i.test(text) && /backup|sicherung|vzdump/i.test(text)
+    && /fehlgeschlagen|gescheitert|fehler|failed|failure|error|hängt|hängen|abgebrochen|nicht (gesichert|gelaufen|funktioniert|erreichbar)/i.test(text);
+}
+
 export function passtZuBefund(text: string, befund: { gegenstand: string; titel: string }, themenGleich: (a: string, b: string) => boolean): boolean {
   if (!text) return false;
+  if (meldetSicherungsausfall(text)) {
+    if (befund.gegenstand.startsWith('sicherung:')) return true;
+    if (befund.gegenstand.startsWith('speicher:')) return false;
+  }
   if (themenGleich(text, befund.titel)) return true;
   const woerter = gegenstandWoerter(befund.gegenstand);
   if (woerter.length === 0) return false;

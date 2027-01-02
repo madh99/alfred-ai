@@ -4128,6 +4128,53 @@ export class Alfred {
           return auffaellig.map(b => ({ source: 'arbeitsspeicher', message: rm.ramMeldung(b) }));
         };
 
+        // v2076 — Proxmox-Sicherungen: Läufe, Gäste und Sicherungsserver (siehe infrastruktur/sicherungslauf.ts), ein Incident je Speicher
+        const sicherungFortschritte: import('./infrastruktur/sicherungslauf.js').Fortschritte = new Map();
+        const sicherungOhneServer = new Map<string, number>();
+        const sicherungPruefen = async (userId: string): Promise<Array<{ source: string; message: string }>> => {
+          const px = skillRegistry.get('proxmox') as unknown as import('@alfred/skills').ProxmoxSkill | undefined;
+          if (!px?.sicherungsDaten) return [];
+          const sl = await import('./infrastruktur/sicherungslauf.js');
+          const roh = await px.sicherungsDaten();
+          const daten = { ...roh, jobs: sl.jobsAus(roh.jobs) };
+          const lagen = sl.sicherungsLagen(daten, roh.erreichbar, sicherungFortschritte, Date.now());
+          const offen = (await itsmRepo.listIncidents(userId, { limit: 500 }))
+            .filter(i => i.title.startsWith('sicherung: ') && !['resolved', 'closed', 'cancelled'].includes(i.status));
+          const ab = sl.sicherungsAbgleich(lagen, offen, sicherungOhneServer);
+          // Ursache lesend auf dem Sicherungsserver suchen, wenn es dort einen Fernzugang gibt
+          const nachsehen = async (l: import('./infrastruktur/sicherungslauf.js').SicherungsLage): Promise<string | undefined> => {
+            const host = daten.server[l.storage]?.host;
+            const fz = this.fernzugriffRef;
+            const zugang = host && fz ? (await fz.aktiveZugaenge()).find(z => z.host === host && z.system !== 'windows')?.name : undefined;
+            if (!zugang || !fz) return undefined;
+            const erg: { kernel?: string; prozesse?: string; last?: string } = {}; const fehler: string[] = [];
+            for (const [k, befehl] of Object.entries(sl.SERVER_LESEN) as Array<[keyof typeof erg, string]>) {
+              try { erg[k] = await fz.lesenIntern(zugang, befehl, 30_000); } catch (err) { fehler.push(`${k}: ${(err as Error).message.slice(0, 120)}`); }
+            }
+            return sl.serverBefund(zugang, erg, fehler);
+          };
+          for (const n of ab.neu) {
+            const befund = await nachsehen(n.l).catch(() => undefined);
+            const inc = await itsmRepo.createIncident(userId, { title: n.titel, severity: n.schwere, symptoms: n.text, detectedBy: 'monitor', affectedAssetIds: [] });
+            if (befund) await itsmRepo.updateIncident(userId, inc.id, { investigationNotes: befund, status: 'investigating' });
+            this.logger.info({ incidentId: inc.id, storage: n.l.storage, haengend: n.l.haengend.length, gescheitert: n.l.gescheitert.length, veraltet: n.l.veraltet.length, umfang: n.l.umfang }, 'v2076 Sicherungs-Incident angelegt');
+            await this.meldeOhneModell(`🗄️ Sicherung gestört: ${sl.sicherungsMeldung(n.l)}\n${n.text}${befund ? `\n\n${befund}` : ''}\n\nZum Planen im Chat: „Plane die Behebung für Incident ${inc.id.slice(0, 8)}“.`)
+              .catch((err: Error) => this.logger.warn({ err: err.message, incidentId: inc.id }, 'v2076 Meldung fehlgeschlagen'));
+          }
+          for (const f of ab.fortschreiben) {
+            await itsmRepo.updateIncident(userId, f.id, { title: f.titel, symptoms: f.text, severity: f.schwere });
+            this.logger.info({ incidentId: f.id, titel: f.titel }, 'v2076 Sicherungs-Incident fortgeschrieben');
+          }
+          for (const e of ab.erledigen) {
+            await itsmRepo.updateIncident(userId, e.id, { status: 'resolved', resolution: `🔄 ${e.text}` });
+            this.logger.info({ incidentId: e.id, storage: e.storage }, 'v2076 Sicherungs-Incident erledigt');
+            await this.meldeOhneModell(`✅ ${e.text}`).catch(() => undefined);
+          }
+          const gestoert = lagen.filter(l => sl.istStoerung(l, sicherungOhneServer.get(l.storage) ?? 0));
+          this.logger.info({ speicher: lagen.map(l => ({ storage: l.storage, umfang: l.umfang, server: l.server?.erreichbar, laeuft: l.laeuft, haengend: l.haengend.length, gescheitert: l.gescheitert.length, veraltet: l.veraltet.length })), unlesbar: daten.unlesbar }, 'v2076 Proxmox-Sicherungen geprüft');
+          return gestoert.map(l => ({ source: 'sicherung', message: sl.sicherungsMeldung(l) }));
+        };
+
         // Wire monitor alert → auto-incident creation with batch-aware dedup + linking
         if (this.config.cmdb?.autoIncidentFromMonitor !== false && skillRegistry.has('monitor')) {
           const origMonitor = skillRegistry.get('monitor')!;
@@ -4148,6 +4195,8 @@ export class Alfred {
               catch (err) { this.logger.warn({ err: (err as Error).message }, 'v2002 Speicher-Prüfung fehlgeschlagen'); }
               try { speicherAlerts.push(...await ramPruefen(userId)); }
               catch (err) { this.logger.warn({ err: (err as Error).message }, 'v2011 RAM-Prüfung fehlgeschlagen'); }
+              try { speicherAlerts.push(...await sicherungPruefen(userId)); }
+              catch (err) { this.logger.warn({ err: (err as Error).message }, 'v2076 Sicherungs-Prüfung fehlgeschlagen'); }
               try {
                 const { infraDeutungAus } = await import('./ereignisse/befunde.js');
                 await this.weltmodellBeobachter?.beobachte('infra', infraDeutungAus([...alerts, ...speicherAlerts]));

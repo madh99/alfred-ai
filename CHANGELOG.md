@@ -5,6 +5,21 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Überwachung der Proxmox-Sicherungen (v2076)
+
+- **Alle betroffenen Gäste statt einer Mail**: Alfred liest bei jeder Prüfung (alle 30 Minuten) die Sicherungsläufe aller Nodes und den letzten vollständigen Stand je Gast. Ein Incident je Sicherungsspeicher nennt jeden gescheiterten Gast, nach Ursache gruppiert, und jeden Gast mit zu alter Sicherung. Realfall 02.01.: 21 Gäste auf einem Node gescheitert, gemeldet wurde eine VM.
+- **Hängende Läufe und stummer Sicherungsserver**: Antwortet der Server nicht, während gesichert wird, kommt die Meldung bei der nächsten Prüfung. Sonst zählt ein Lauf ab 20 Minuten ohne Fortschritt als hängend. Verglichen wird der Fortschrittswert, denn ein hängender Lauf schreibt jede Minute weiter ins Protokoll. Realfall 02.01.: zwei Läufe hingen über sechs Stunden und froren eine laufende VM ein.
+- **Ursache gleich dabei**: Auf dem Sicherungsserver liest Alfred Kernelfehler, blockierte Prozesse und Last und schreibt sie in den Incident, mit dem nächsten Schritt. Geändert wird dabei nichts.
+- **Erledigt nur mit Beleg**: Der Incident schließt erst, wenn der Server antwortet, kein Lauf aktiv ist und jeder Gast eine aktuelle vollständige Sicherung hat. Abgebrochene Stände zählen nicht.
+
+### Changed — Sicherungsjobs je Node (v2076)
+
+- **Ausnahmen gelten für alle Teile eines Jobs**: Ist ein Sicherungsjob je Node aufgeteilt (`<job>-<node>`), ändert `backup_job_exclude` die Ausnahmeliste in allen Teilen. So bleibt etwa ein Domänencontroller auch dann ausgenommen, wenn der ursprüngliche Job abgeschaltet ist.
+
+### Fixed — Gescheiterte Sicherung verschwand im Speicherbefund (v2076)
+
+- **Füllstand und Sicherungslauf sind getrennt**: Ein Hinweis auf eine gescheiterte Sicherung galt als Teil des Befunds „Sicherungsspeicher fast voll“ und wurde deshalb nicht eigens verfolgt. Er gehört jetzt zum Sicherungsbefund, mit eigener Entscheidungskarte.
+
 ### Changed — Weniger und bessere Hinweise (v2075)
 
 - **Ein Thema, eine Meldung**: Alfred erkennt Gerät oder Anlage zusammen mit dem Problem (Speicher, Platte, Ausfall …) und meldet dasselbe binnen sieben Tagen nicht noch einmal in neuen Worten. Ein deutlich schlechterer Füllstand, ein geänderter Vorgang oder eine nahe Frist kommen weiter durch. Realfall 27.12.–01.01.: ein fast voller Sicherungsspeicher in 13 Formulierungen.

@@ -119,6 +119,15 @@ function vorlage(b: KarteBefund): Vorlage {
     optionen: [AUFTRAG('Alfred einen Change für mehr Arbeitsspeicher planen lassen', `Prüf bitte den Arbeitsspeicher von ${zitat(t[1])} im Gast. Wenn er wirklich knapp ist, plane einen Change für mehr. Nur planen, nichts ausführen.`), SPAETER('Drei Tage weiter beobachten', 72), BEWUSST('Die Auslastung ist dort normal')],
     vorschlag: 'Zuerst die Auslastung im Gast ansehen. Proxmox zählt bei vielen Gästen auch den Zwischenspeicher mit.',
   };
+  // v2076 — Sicherungsläufe (infrastruktur/sicherungslauf.ts)
+  if ((t = g.match(/^sicherung:(.+)$/))) return {
+    frage: `Soll Alfred die Sicherung auf ${t[1]} wieder in Gang bringen?`,
+    optionen: [
+      AUFTRAG('Ja, Alfred die Behebung planen lassen', `Die Proxmox-Sicherungen auf ${zitat(t[1]!)} sind gestört: ${zitat(b.titel)}. Ermittle lesend die Ursache und plane die Behebung. Nur planen, nichts ausführen.`),
+      UNTERSUCHEN(b, 'Zuerst nur die Ursache untersuchen lassen'), BEHOBEN('Läuft wieder'),
+    ],
+    vorschlag: 'Hängende Läufe zuerst beenden, sie können VMs einfrieren. Danach den Sicherungsserver prüfen.',
+  };
   if ((t = g.match(/^(?:proxmox:(.+):disk|speicher:([^:]+):(.+))$/))) {
     const wo = t[1] ?? `${t[2]} ${t[3]}`;
     return { frage: `Aufräumen oder vergrößern: ${wo}?`, optionen: [AUFTRAG('Alfred aufschlüsseln lassen, was den Platz belegt', `Schlüssle bitte auf, was den Platz auf ${zitat(wo)} belegt. Nur lesend, nichts löschen.`), AUFTRAG('Alfred das Vergrößern planen lassen', `Plane bitte einen Change, um ${zitat(wo)} zu vergrößern. Nur planen, nichts ausführen.`), BEWUSST('Der Platz reicht')], vorschlag: 'Zuerst aufschlüsseln lassen, was den Platz belegt.' };

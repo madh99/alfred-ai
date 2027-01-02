@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2075-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.19.0--jarvis.2076-blue" alt="Version">
   <img src="https://img.shields.io/badge/node-%3E%3D20-green" alt="Node">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/typescript-5.7+-blue" alt="TypeScript">
@@ -343,6 +343,7 @@ Fixed, tested PowerShell/Bash building blocks over SSH (secrets via stdin only, 
 
 - **Health signals** — job register, LLM provider pulse, synthetic probes, degradation watcher (one message per state change), red/yellow/green status.
 - **Storage warnings** — per host and file system (85 % warning, 95 % critical), opens an incident with a cleanup proposal.
+- **Backup monitoring** — every 30 minutes Alfred checks the scheduled Proxmox backup jobs: guests that failed or have no recent complete backup, runs without progress, and a backup server that stopped answering. One incident per backup storage lists every affected guest grouped by cause, adds kernel errors and blocked processes read from the backup server, and closes only once every guest has a complete backup again.
 - **Memory warnings** — measured inside the guest during the inventory run (page cache excluded; 90 % warning, 97 % critical), because the hypervisor view counts the guest's cache as used.
 - **Self-update** — update from a checksummed tarball or npm after confirmation; start probe, waits for idle (no running change, project task or voice session), restarts, and the new version confirms itself after two minutes of healthy signals — otherwise the starter falls back to the previous version.
 - **Prometheus** — metrics at `GET /api/metrics`.

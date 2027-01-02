@@ -1067,6 +1067,81 @@ export class ProxmoxSkill extends Skill {
     return { jeVm, ohne, unerreichbar, speicher };
   }
 
+  /**
+   * v2076 — beantwortet der Sicherungsserver noch Anfragen? Jede HTTP-Antwort zählt, ohne Zugangsdaten. Zwei Versuche, damit ein einzelner
+   * Aussetzer nicht zählt.
+   */
+  private async sicherungsserverAntwortet(host: string, port: number): Promise<boolean> {
+    for (let i = 0; i < 2; i++) {
+      if (i) await new Promise(r => setTimeout(r, 5_000));
+      try { await tlsFetch(`https://${host}:${port}/`, { method: 'HEAD', signal: AbortSignal.timeout(15_000) }, true); return true; } catch { /* nächster Versuch */ }
+    }
+    return false;
+  }
+
+  /** v2076 — Logs beendeter Sicherungsläufe ändern sich nicht mehr */
+  private readonly sicherungsLogs = new Map<string, string[]>();
+
+  /**
+   * v2076 — Rohdaten zu den Sicherungsläufen der letzten `stunden` für die Überwachung (core/infrastruktur/sicherungslauf.ts). Unvollständige
+   * Stände eines abgebrochenen Laufs listet der Sicherungsserver mit Größe 1 — sie zählen nicht als Sicherung.
+   */
+  async sicherungsDaten(stunden = 30): Promise<{
+    jobs: Array<Record<string, unknown>>; gaeste: Array<{ vmid: number; name?: string; node: string }>;
+    tasks: Array<{ node: string; upid: string; start: number; ende?: number; status?: string; log: string[] }>;
+    letzte: Record<string, Record<number, number>>; server: Record<string, { host: string; port: number }>; erreichbar: Record<string, boolean>; unlesbar: string[];
+  }> {
+    const jobs = (await this.get<Array<Record<string, unknown>>>('/cluster/backup')) ?? [];
+    const ziele = new Set(jobs.filter(j => String(j.enabled ?? '1') !== '0').map(j => String(j.storage ?? '')).filter(Boolean));
+    const server: Record<string, { host: string; port: number }> = {};
+    for (const s of (await this.get<Array<{ storage: string; type?: string; server?: string; port?: number }>>('/storage')) ?? []) {
+      if (ziele.has(s.storage) && s.type === 'pbs' && s.server) server[s.storage] = { host: s.server, port: Number(s.port ?? 8007) };
+    }
+    const nodes = (await this.get<Array<{ node: string; status?: string }>>('/nodes')) ?? [];
+    const unlesbar = nodes.filter(n => n.status === 'offline').map(n => n.node);
+    const gaeste: Array<{ vmid: number; name?: string; node: string }> = [];
+    const tasks: Array<{ node: string; upid: string; start: number; ende?: number; status?: string; log: string[] }> = [];
+    const letzte: Record<string, Record<number, number>> = {};
+    const seit = Math.floor(Date.now() / 1000) - stunden * 3600;
+    const gesehen = new Set<string>();
+    for (const { node } of nodes.filter(n => n.status !== 'offline')) {
+      try {
+        const [vms, cts, liste] = await Promise.all([
+          this.get<VmEntry[]>(`/nodes/${node}/qemu`), this.get<VmEntry[]>(`/nodes/${node}/lxc`),
+          this.get<Array<{ upid: string; starttime: number; endtime?: number; status?: string }>>(`/nodes/${node}/tasks?typefilter=vzdump&source=all&since=${seit}&limit=200`),
+        ]);
+        for (const g of [...(vms ?? []), ...(cts ?? [])]) gaeste.push({ vmid: Number(g.vmid), ...(g.name ? { name: g.name } : {}), node });
+        for (const t of liste ?? []) {
+          gesehen.add(t.upid);
+          let log = this.sicherungsLogs.get(t.upid);
+          if (!log) {
+            log = ((await this.get<Array<{ t?: string }>>(`/nodes/${node}/tasks/${encodeURIComponent(t.upid)}/log?start=0&limit=50000`)) ?? []).map(z => z.t ?? '');
+            if (t.endtime) this.sicherungsLogs.set(t.upid, log);
+          }
+          tasks.push({ node, upid: t.upid, start: t.starttime, ...(t.endtime ? { ende: t.endtime } : {}), ...(t.status ? { status: t.status } : {}), log });
+        }
+      } catch { unlesbar.push(node); }
+    }
+    for (const k of [...this.sicherungsLogs.keys()]) if (!gesehen.has(k)) this.sicherungsLogs.delete(k);
+    // Sicherungsspeicher der Jobs sind im Cluster gemeinsam: der erste Node, der ihn lesen kann, reicht
+    for (const storage of ziele) {
+      for (const { node } of nodes.filter(n => n.status !== 'offline')) {
+        const inhalt = await this.get<Array<{ vmid?: number; ctime?: number; size?: number }>>(`/nodes/${node}/storage/${encodeURIComponent(storage)}/content?content=backup`).catch(() => undefined);
+        if (!inhalt) continue;
+        const je: Record<number, number> = {};
+        for (const b of inhalt) {
+          const id = Number(b.vmid);
+          if (Number.isInteger(id) && b.ctime && Number(b.size ?? 0) > 1 && !(je[id]! >= b.ctime)) je[id] = b.ctime;
+        }
+        letzte[storage] = je;
+        break;
+      }
+    }
+    const erreichbar: Record<string, boolean> = {};
+    for (const [storage, s] of Object.entries(server)) erreichbar[storage] = await this.sicherungsserverAntwortet(s.host, s.port);
+    return { jobs, gaeste, tasks, letzte, server, erreichbar, unlesbar };
+  }
+
   async backupsVmDaten(vmid: number): Promise<{ vmid: number; name?: string; backups: Array<{ speicher: string; volid: string; zeit: string; groesse?: number; format?: string; geprueft?: string }>; unerreichbar: Array<{ speicher: string; grund: string }>; speicher: string[] }> {
     const vm = (await this.getAllVms()).find(e => e.vmid === vmid);
     const nodes = (await this.get<{ node: string; status?: string }[]>('/nodes')).filter(n => n.status !== 'offline');
@@ -2444,10 +2519,28 @@ export class ProxmoxSkill extends Skill {
   private async sicherungAusnehmen(input: Record<string, unknown>): Promise<SkillResult> {
     const id = String(input.job_id ?? '').trim();
     const liste = (x: unknown) => (Array.isArray(x) ? x : x === undefined || x === '' ? [] : String(x).split(',')).map(v => Number(String(v).trim()));
-    const jobs = (await this.get<Array<{ id: string; all?: number | string; exclude?: string }>>('/cluster/backup')) ?? [];
-    const p = sicherungsAusnahme(jobs.find(j => j.id === id), liste(input.add_vmids), liste(input.remove_vmids));
+    const jobs = (await this.get<Array<{ id: string; all?: number | string; exclude?: string; node?: string }>>('/cluster/backup')) ?? [];
+    // v2076 — derselbe Job kann je Node aufgeteilt sein („<id>-<node>“, Fleecing braucht je Node einen eigenen Speicher): die Ausnahme muss in
+    // allen stehen, sonst wird ein ausgenommener Domänencontroller trotzdem gesichert
+    const teile = jobs.filter(j => j.node && j.id === `${id}-${j.node}`);
+    if (jobs.some(j => j.id === id) && teile.length) {
+      const erg: Array<{ id: string; exclude: string; vorher: string }> = [];
+      for (const j of [...teile, jobs.find(x => x.id === id)!]) {
+        const e = await this.ausnahmeSetzen(j, liste(input.add_vmids), liste(input.remove_vmids));
+        if (!e.success) return { success: false, error: `${e.error}${erg.length ? ` — bereits geändert: ${erg.map(x => x.id).join(', ')}` : ''}` };
+        erg.push(e.data as { id: string; exclude: string; vorher: string });
+      }
+      const haupt = erg.at(-1)!;
+      return { success: true, data: { ...haupt, jobs: erg }, display: `✅ ${erg.map(x => x.id).join(', ')} lassen jetzt aus: ${erg.map(x => x.exclude || '(keine)').filter((x, i, a) => a.indexOf(x) === i).join(' / ')}` };
+    }
+    return this.ausnahmeSetzen(jobs.find(j => j.id === id), liste(input.add_vmids), liste(input.remove_vmids));
+  }
+
+  private async ausnahmeSetzen(job: { id: string; all?: number | string; exclude?: string } | undefined, dazu: number[], weg: number[]): Promise<SkillResult> {
+    const id = job?.id ?? '';
+    const p = sicherungsAusnahme(job, dazu, weg);
     if (p.fehler) return { success: false, error: `backup_job_exclude: ${p.fehler}` };
-    if (p.gleich) return { success: true, data: { id, exclude: p.exclude }, display: `Ausnahmeliste von ${id} ist schon so: ${p.exclude || '(leer)'}` };
+    if (p.gleich) return { success: true, data: { id, exclude: p.exclude, vorher: p.vorher }, display: `Ausnahmeliste von ${id} ist schon so: ${p.exclude || '(leer)'}` };
     await this.api('PUT', `/cluster/backup/${encodeURIComponent(id)}`, p.exclude ? { exclude: p.exclude } : { delete: 'exclude' });
     const nach = ((await this.get<Array<{ id: string; exclude?: string }>>('/cluster/backup')) ?? []).find(j => j.id === id);
     const ist = (nach?.exclude ?? '').split(',').map(x => Number(x.trim())).filter(Number.isInteger).sort((a, b) => a - b).join(',');

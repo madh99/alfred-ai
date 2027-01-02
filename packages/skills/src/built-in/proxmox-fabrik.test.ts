@@ -606,6 +606,24 @@ describe('I8c VLAN-Bridge und Sicherungs-Ausnahme', () => {
     expect(e.error).toBeUndefined();
     expect(jobs[0]!.exclude).toBe('113,9201,9202');
   });
+  it('v2076 Ausnahme gilt auch in den je Node aufgeteilten Jobs, sonst würde ein Domänencontroller gesichert', async () => {
+    const px = new ProxmoxSkill({ baseUrl: 'https://pve:8006', tokenId: 't', tokenSecret: 's' } as never);
+    const a = px as unknown as Record<string, unknown>;
+    const job = (id: string, o: Record<string, unknown> = {}) => ({ id, all: 1, exclude: '113', ...o });
+    const jobs: Array<Record<string, unknown>> = [job('alfred-pbs-taeglich', { enabled: 0 }), job('alfred-pbs-taeglich-pve', { node: 'pve' }), job('alfred-pbs-taeglich-pve1', { node: 'pve1' }), job('alfred-pbs-taeglich-alt')];
+    let sperre = '';
+    a.get = async () => jobs;
+    a.api = async (_m: string, p: string, b?: Record<string, unknown>) => { const j = jobs.find(x => p.endsWith(`/${x.id as string}`))!; if (j.id !== sperre) j.exclude = String(b?.exclude ?? ''); return null; };
+    const imChange = { ausChange: true } as never;
+    const r = await px.execute({ action: 'backup_job_exclude', job_id: 'alfred-pbs-taeglich', add_vmids: [152] }, imChange);
+    expect(r.error).toBeUndefined();
+    expect(jobs.map(j => j.exclude)).toEqual(['113,152', '113,152', '113,152', '113']);
+    expect(r.data).toMatchObject({ id: 'alfred-pbs-taeglich', exclude: '113,152', vorher: '113' });
+    sperre = 'alfred-pbs-taeglich-pve1';
+    const f = await px.execute({ action: 'backup_job_exclude', job_id: 'alfred-pbs-taeglich', remove_vmids: [152] }, imChange);
+    expect(f.success).toBe(false);
+    expect(f.error).toContain('bereits geändert: alfred-pbs-taeglich-pve');
+  });
 });
 
 describe('I8c set_vm_resources', () => {
