@@ -4172,7 +4172,76 @@ export class Alfred {
           }
           const gestoert = lagen.filter(l => sl.istStoerung(l, sicherungOhneServer.get(l.storage) ?? 0));
           this.logger.info({ speicher: lagen.map(l => ({ storage: l.storage, umfang: l.umfang, server: l.server?.erreichbar, laeuft: l.laeuft, haengend: l.haengend.length, gescheitert: l.gescheitert.length, veraltet: l.veraltet.length })), unlesbar: daten.unlesbar }, 'v2076 Proxmox-Sicherungen geprüft');
-          return gestoert.map(l => ({ source: 'sicherung', message: sl.sicherungsMeldung(l) }));
+          const inhalt = await sicherungsserverPruefen(userId, daten.server, roh.erreichbar).catch((err: Error) => { this.logger.warn({ err: err.message }, 'v2077 Sicherungsserver-Prüfung fehlgeschlagen'); return []; });
+          return [...gestoert.map(l => ({ source: 'sicherung', message: sl.sicherungsMeldung(l) })), ...inhalt];
+        };
+
+        // v2077 — Inhalt des Sicherungsservers (defekte Stände, Prüf- und Aufräumläufe) und Replikation zwischen den Nodes, je ein Incident
+        const pbsLeser = new Map<string, import('./infrastruktur/sicherungsserver.js').PbsLeser>();
+        /** Ein Incident je festem Titelanfang: anlegen, fortschreiben, erledigen (nur mit Beleg, nie bei Lesefehler) */
+        const befundIncident = async (userId: string, b: { anfang: string; titel?: string; schwere?: 'critical' | 'medium'; text?: string; erledigt: string; meldung?: string }): Promise<void> => {
+          const offen = (await itsmRepo.listIncidents(userId, { limit: 500 })).find(i => i.title.startsWith(b.anfang) && !['resolved', 'closed', 'cancelled'].includes(i.status));
+          if (b.titel) {
+            const titel = b.titel.slice(0, 200);
+            if (!offen) {
+              const inc = await itsmRepo.createIncident(userId, { title: titel, severity: b.schwere ?? 'medium', symptoms: b.text ?? '', detectedBy: 'monitor', affectedAssetIds: [] });
+              this.logger.info({ incidentId: inc.id, titel }, 'v2077 Sicherungs-Befund angelegt');
+              await this.meldeOhneModell(`${b.meldung ?? titel}\n${b.text ?? ''}\n\nIncident ${inc.id.slice(0, 8)}`).catch((err: Error) => this.logger.warn({ err: err.message, incidentId: inc.id }, 'v2077 Meldung fehlgeschlagen'));
+            } else if (offen.title !== titel) {
+              await itsmRepo.updateIncident(userId, offen.id, { title: titel, symptoms: b.text ?? '', severity: b.schwere ?? 'medium' });
+            }
+          } else if (offen) {
+            await itsmRepo.updateIncident(userId, offen.id, { status: 'resolved', resolution: `🔄 ${b.erledigt}` });
+            this.logger.info({ incidentId: offen.id }, 'v2077 Sicherungs-Befund erledigt');
+            await this.meldeOhneModell(`✅ ${b.erledigt}`).catch(() => undefined);
+          }
+        };
+        const sicherungsserverPruefen = async (userId: string, server: Record<string, { host: string; port: number; datastore?: string; fingerprint?: string }>, erreichbar: Record<string, boolean>): Promise<Array<{ source: string; message: string }>> => {
+          const pb = await import('./infrastruktur/sicherungsserver.js');
+          const tresor = this.tresor;
+          if (!tresor) return [];
+          const out: Array<{ source: string; message: string }> = [];
+          const namen = await tresor.namen(userId);
+          for (const [storage, s] of Object.entries(server)) {
+            const eintrag = pb.pbsTresorName(storage);
+            // ohne Lesekonto keine Aussage; ohne Fingerabdruck gehen keine Zugangsdaten hinaus
+            if (!namen.has(eintrag) || !s.datastore || !s.fingerprint || erreichbar[storage] === false) {
+              this.logger.info({ storage, konto: namen.has(eintrag), fingerabdruck: !!s.fingerprint, erreichbar: erreichbar[storage] }, 'v2077 Sicherungsserver nicht gelesen');
+              continue;
+            }
+            try {
+              const fp = s.fingerprint; const schluessel = `${s.host}:${s.port}/${s.datastore}/${fp}`;
+              let leser = pbsLeser.get(schluessel);
+              if (!leser) {
+                const { pinnedFetch } = await import('@alfred/skills');
+                leser = new pb.PbsLeser({ basis: `https://${s.host}:${s.port}`, datastore: s.datastore, passwort: () => tresor.lies(userId, eintrag, 'Sicherungsserver lesen'), holen: (u, i) => pinnedFetch(u, i, fp) });
+                pbsLeser.set(schluessel, leser);
+              }
+              const l = pb.pbsLage(storage, await leser.lies(), Date.now());
+              const stoerung = pb.pbsStoerung(l);
+              await befundIncident(userId, {
+                anfang: pb.pbsTitelAnfang(storage), erledigt: `Sicherungsserver ${storage}: alle geprüften Stände in Ordnung, Prüfung und Aufräumen laufen.`,
+                ...(stoerung ? { titel: `sicherungsserver: ${pb.pbsMeldung(l)}`, schwere: pb.pbsSchwere(l), text: pb.pbsText(l), meldung: `🗄️ Sicherungsserver: ${pb.pbsMeldung(l)}` } : {}),
+              });
+              this.logger.info({ storage, staende: l.anzahl, geprueft: l.geprueft, defekt: l.defekt.length, pruefung: l.pruefung ?? 'ok', aufraeumen: l.aufraeumen ?? 'ok', belegt: l.belegtProzent }, 'v2077 Sicherungsserver gelesen');
+              if (stoerung) out.push({ source: 'sicherungsserver', message: pb.pbsMeldung(l) });
+            } catch (err) { this.logger.warn({ storage, err: (err as Error).message }, 'v2077 Sicherungsserver nicht lesbar'); }
+          }
+          return out;
+        };
+        const replikationPruefen = async (userId: string): Promise<Array<{ source: string; message: string }>> => {
+          const px = skillRegistry.get('proxmox') as unknown as import('@alfred/skills').ProxmoxSkill | undefined;
+          if (!px?.replikationsDaten) return [];
+          const pb = await import('./infrastruktur/sicherungsserver.js');
+          const d = await px.replikationsDaten();
+          const m = pb.replikationsMaengel(d.zeilen as never, d.namen, Date.now());
+          // ein nicht lesbarer Node kann den offenen Mangel verbergen — dann bleibt der Incident
+          if (m.length || !d.unlesbar.length) await befundIncident(userId, {
+            anfang: pb.REPLIKATION_TITEL, erledigt: 'Alle Replikationen zwischen den Nodes laufen wieder.',
+            ...(m.length ? { titel: `replikation: ${pb.replikationsMeldung(m)}`, schwere: pb.replikationsSchwere(m), text: pb.replikationsText(m), meldung: `🔁 Replikation gestört: ${pb.replikationsMeldung(m)}` } : {}),
+          });
+          this.logger.info({ jobs: d.zeilen.length, gestoert: m.map(x => x.id), unlesbar: d.unlesbar }, 'v2077 Replikation geprüft');
+          return m.length ? [{ source: 'replikation', message: pb.replikationsMeldung(m) }] : [];
         };
 
         // Wire monitor alert → auto-incident creation with batch-aware dedup + linking
@@ -4197,6 +4266,8 @@ export class Alfred {
               catch (err) { this.logger.warn({ err: (err as Error).message }, 'v2011 RAM-Prüfung fehlgeschlagen'); }
               try { speicherAlerts.push(...await sicherungPruefen(userId)); }
               catch (err) { this.logger.warn({ err: (err as Error).message }, 'v2076 Sicherungs-Prüfung fehlgeschlagen'); }
+              try { speicherAlerts.push(...await replikationPruefen(userId)); }
+              catch (err) { this.logger.warn({ err: (err as Error).message }, 'v2077 Replikations-Prüfung fehlgeschlagen'); }
               try {
                 const { infraDeutungAus } = await import('./ereignisse/befunde.js');
                 await this.weltmodellBeobachter?.beobachte('infra', infraDeutungAus([...alerts, ...speicherAlerts]));
@@ -8734,6 +8805,16 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
                 vmVorlagen: async () => await proxmoxDaten({ action: 'list_vorlagen' }) as never,
                 cloudImages: async (distro) => (await proxmoxDaten({ action: 'list_cloud_images', distro }) as { images: never[] }).images,
                 windowsQuellen: async (sprache) => await proxmoxDaten({ action: 'list_windows_images', sprache }) as never,
+                // Vorlage (l) — erprobbare Sicherungen, nur VMs mit Fernzugang (schließt VMs ohne Zugang wie die Arbeits-VMs des Owners aus)
+                restoreKandidaten: async () => {
+                  const px = skillRegistry.get('proxmox') as unknown as import('@alfred/skills').ProxmoxSkill | undefined;
+                  if (!px?.probeKandidaten) return [];
+                  const hosts = new Set(zugaenge.map(z => z.host));
+                  const erlaubt = new Map(vms.filter(a => a.assetType === 'vm' && a.status === 'active' && a.ipAddress && hosts.has(a.ipAddress)).map(a => { const v = vmAus(a); return [v.vmid, v.assetId] as const; }));
+                  const k = await px.probeKandidaten();
+                  this.logger.info({ geeignet: k.geeignet.filter(x => erlaubt.has(x.vmid)).map(x => x.name), ungeeignet: k.ungeeignet.length }, 'v2077 Kandidaten für die Wiederherstellungsprobe');
+                  return k.geeignet.filter(x => erlaubt.has(x.vmid)).map(x => ({ assetId: erlaubt.get(x.vmid)!, vmid: x.vmid, name: x.name, node: x.node, zeit: x.zeit, gb: x.gb }));
+                },
                 // Vorlage (f) — Zertifikat aus Nginx Proxy Manager
                 zertifikat: async (id) => {
                   const sk = skillRegistry.get('nginx_proxy_manager'); if (!sk) return undefined;
@@ -9280,6 +9361,21 @@ Bei Mock-Issues/Flaky-Tests/Infra-Problemen: {"learnable": false, "confidence": 
             const w = await standardRef.serie(o, 'windows_updates', { geplantAb: naechsteNacht(new Date()) });
             if (!w.ok && !w.fehler.some(f => f.startsWith('keine Hosts'))) await this.meldeOhneModell(`📋 Wöchentliche Windows-Updates: keine Serie angelegt — ${w.fehler.join('; ')}`).catch(() => undefined);
             return { ok: true, zaehler: { changes: (r.ok ? r.ids.length : 0) + (w.ok ? w.ids.length : 0) } };
+          },
+        });
+        // v2077 — Wiederherstellungsprobe: samstags nachsehen, ob die letzte länger als 80 Tage her ist; dann Standard-Change (l) für die Nacht
+        this.registriereJob({
+          key: 'restore-test', beschreibung: 'Vierteljährlich eine Sicherung als Wegwerf-VM ohne Netz wiederherstellen und prüfen (Standard-Vorlage l)',
+          takt: { art: 'woechentlich', tag: 6, um: '11:00' }, bereich: 'global', slot: true, timeoutMin: 15,
+          run: async () => {
+            const o = ownerFz(); if (!o || !standardRef) return { ok: true, zaehler: { changes: 0 } };
+            const seit = Date.now() - 80 * 86_400_000;
+            const letzte = (await itsmI3.listChangeRequests(o, { limit: 500 })).filter(c => c.freigegebenUeber === 'standard:restore_test');
+            if (letzte.some(c => ['draft', 'submitted', 'approved', 'in_progress'].includes(c.status) || (c.status === 'completed' && Date.parse(c.completedAt ?? c.createdAt) > seit))) return { ok: true, zaehler: { changes: 0 } };
+            const r = await standardRef.anlegen(o, 'restore_test', {});
+            this.logger.info(r.ok ? { change: r.change.id } : { fehler: r.fehler }, 'v2077 Wiederherstellungsprobe');
+            if (!r.ok) await this.meldeOhneModell(`🧪 Vierteljährliche Wiederherstellungsprobe: kein Change angelegt — ${r.fehler.join('; ')}`).catch(() => undefined);
+            return { ok: true, zaehler: { changes: r.ok ? 1 : 0 } };
           },
         });
         // v1858 — PKI Etappe 5 (Owner 14.11.): wöchentliche Sicherung der Issuing-CA aus der freigegebenen Standard-Vorlage (k)

@@ -43,6 +43,8 @@ export interface StandardKontext {
   vmVorlagen?(): Promise<{ vorlagen: VmVorlage[]; naechste: { linux: number; windows: number } }>;
   cloudImages?(distro: string): Promise<CloudImage[]>;
   windowsQuellen?(sprache: string): Promise<WindowsQuellen>;
+  /** v2077 — VMs mit erprobbarer Sicherung, auf denen Alfred einen Fernzugang hat */
+  restoreKandidaten?(): Promise<Array<{ assetId: string; vmid: number; name: string; node: string; zeit: number; gb: number }>>;
   /** S3 — vom Owner bestätigtes Prüfprofil des Assets (undefined = keins) */
   pruefprofil?(assetId: string): Promise<Pruefung[] | undefined>;
   jetzt: Date;
@@ -379,6 +381,37 @@ export const VORLAGEN: Vorlage[] = [
           { titel: 'Unabhängige Kopie nach fs01', art: 'aktion', skill: 'windows_pki', aktion: 'ca_sicherung_kopieren', parameter: { ...quelle, satz: '{{schritt1.satz}}', ziel_zugang: kopie.zugang, ziel_ziel_ordner: kopie.ziel_ordner }, pruefung: status(kopie), rueckweg: { keiner: 'additive Kopie' }, zeitlimitS: 1800 },
           { titel: 'Aufbewahrung auf pkiiss01 (12 neueste + Erstsicherung)', art: 'aktion', skill: 'windows_pki', aktion: 'ca_sicherung_aufraeumen', parameter: { ...quelle, behalten: 12, schuetzen: geschuetzt }, pruefung: status(quelle), rueckweg: { keiner: 'gelöscht werden nur ältere geprüfte Sätze über der Aufbewahrung' }, zeitlimitS: 600 },
           { titel: 'Aufbewahrung auf fs01 (12 neueste + Erstsicherung)', art: 'aktion', skill: 'windows_pki', aktion: 'ca_sicherung_aufraeumen', parameter: { ...kopie, behalten: 12, schuetzen: geschuetzt }, pruefung: status(kopie), rueckweg: { keiner: 'gelöscht werden nur ältere geprüfte Sätze über der Aufbewahrung' }, zeitlimitS: 600 },
+        ] } };
+    },
+  },
+  // v2077 — Owner 02.01.2027 (Paket „Sicherungen vollständig“): eine Sicherung gilt erst als Sicherung, wenn sie sich wiederherstellen lässt
+  {
+    key: 'restore_test', version: 1, titel: '(l) Wiederherstellung einer Sicherung erproben',
+    beschreibung: 'Vierteljährlich eine VM aus ihrer neuesten Sicherung als Wegwerf-Kopie mit eigener Nummer wiederherstellen, alle Netzwerkkarten entfernen, mit höchstens 4 GB Arbeitsspeicher starten, prüfen, dass der Gast hochfährt und sich mit seinem Namen meldet, und die Kopie löschen. Reihum jedes Mal eine andere VM; nur VMs, auf denen Alfred einen Fernzugang hat, mit Gast-Agent und höchstens 200 GiB. Start zwischen 00:30 und 01:45, Lesetempo begrenzt. Das Original wird nur gelesen, kein Ausfall. Höchstens 1× in 80 Tagen von selbst, auf Wunsch des Owners für eine bestimmte VM jederzeit.',
+    parameter: { vm: 'optional: VM-Name oder VM-Nummer; ohne Angabe die am längsten nicht erprobte' }, verfuegbar: true,
+    async erzeuge(p, k) {
+      if (!k.restoreKandidaten) return { fehler: 'Bestand der Sicherungen ist hier nicht verfügbar' };
+      const kand = await k.restoreKandidaten();
+      const wunsch = txt(p.vm) || (p.vm !== undefined && p.vm !== null ? String(p.vm) : '');
+      let w: (typeof kand)[number] | undefined;
+      if (wunsch) {
+        w = kand.find(x => String(x.vmid) === wunsch || x.name.toLowerCase() === wunsch.toLowerCase());
+        if (!w) return { fehler: `${wunsch}: keine erprobbare Sicherung (Fernzugang, Gast-Agent, höchstens 200 GiB, vollständiger Stand)` };
+      } else {
+        // reihum: die mit den wenigsten bisherigen Proben, bei Gleichstand die kleinste Nummer
+        const mitZahl = await Promise.all(kand.map(async x => ({ x, n: await k.anzahl('restore_test', `vm:${x.vmid}`, 0) })));
+        mitZahl.sort((a, b) => a.n - b.n || a.x.vmid - b.x.vmid);
+        w = mitZahl[0]?.x;
+        if (!w) return { fehler: 'keine VM mit erprobbarer Sicherung' };
+      }
+      const stand = new Date(w.zeit * 1000).toISOString().slice(0, 10);
+      return { merkmal: `vm:${w.vmid}`, plan: {
+        titel: `Standard: Wiederherstellung der Sicherung von ${w.name} erproben`, begruendung: `Standard-Change (l) — neueste Sicherung von ${w.name} (VM ${w.vmid}, Stand ${stand}, ${w.gb} GiB) als Wegwerf-Kopie ohne Netz. Das Original wird nur gelesen.`,
+        typ: 'normal', risiko: 'niedrig', ausfallMinuten: 0, betroffen: [w.assetId], ohneSicherungGrund: 'es entsteht nur eine Wegwerf-Kopie, das Original bleibt unberührt',
+        ...fensterAb(k.jetzt, { von: '00:30', bis: '01:45' }),
+        schritte: [
+          { titel: `${w.name} aus der neuesten Sicherung wiederherstellen, ohne Netz starten, prüfen und löschen`, art: 'aktion', skill: 'proxmox', aktion: 'probe_sicherung', parameter: { vmid: w.vmid, vm_name: w.name }, rueckweg: { keiner: 'die Kopie wird im Schritt selbst gelöscht, auch nach einem Fehler' }, zeitlimitS: 7200 },
+          { titel: 'Original läuft unverändert weiter', art: 'pruefung', pruefung: { typ: 'skill', skill: 'proxmox', aktion: 'vm_status', parameter: { vmid: w.vmid, node: w.node } } },
         ] } };
     },
   },

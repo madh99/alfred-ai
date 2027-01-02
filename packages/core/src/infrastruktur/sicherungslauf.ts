@@ -15,7 +15,7 @@ export interface SicherungsRohdaten {
   tasks: SicherungsTask[];
   /** je Speicher: jüngste VOLLSTÄNDIGE Sicherung je VMID (Unix-Sekunden); fehlt der Speicher, war er nicht lesbar */
   letzte: Record<string, Record<number, number>>;
-  server: Record<string, { host: string; port: number }>;
+  server: Record<string, { host: string; port: number; datastore?: string; fingerprint?: string }>;
   /** Nodes, deren Gäste oder Aufgaben nicht lesbar waren — dann wird nichts als erledigt gemeldet */
   unlesbar: string[];
 }
@@ -203,6 +203,8 @@ export function sicherungsText(l: SicherungsLage): string {
 export function sicherungsVorschlag(l: SicherungsLage): string {
   const u = new Set(l.gescheitert.map(g => g.ursache));
   if (l.haengend.length) return 'Nächster Schritt: hängende Läufe beenden, damit die VMs wieder arbeiten, dann den Sicherungsserver wieder in Gang bringen. Reste (Sperren, lokale Snapshots, unvollständige Stände) danach aufräumen.';
+  // v2077 — Server antwortet wieder: nichts mehr „in Gang bringen“
+  if (l.server?.erreichbar === true && u.has('server')) return 'Der Sicherungsserver antwortet wieder. Der nächste geplante Lauf holt die Sicherungen nach; früher geht es mit einer Probesicherung.';
   if (l.server?.erreichbar === false || u.has('server')) return 'Nächster Schritt: Sicherungsserver prüfen und wieder in Gang bringen, danach eine Probesicherung.';
   if (u.has('platz')) return 'Nächster Schritt: Platz auf dem Sicherungsspeicher schaffen (Aufbewahrung, Garbage Collection). Sicherungen werden nie automatisch gelöscht.';
   if (u.has('abbruch')) return 'Nächster Schritt: Reste des abgebrochenen Laufs prüfen (Sperren, Snapshots „vzdump“), der nächste geplante Lauf holt die Sicherung nach.';

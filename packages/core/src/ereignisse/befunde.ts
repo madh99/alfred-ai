@@ -112,6 +112,8 @@ export function festerAlarmSchluessel(a: InfraAlert): string | undefined {
   // v2002 — „authProxy / 94 % belegt …“: fester Schlüssel je Host und Dateisystem (Wert und Stufe zählen nicht)
   if (a.source === 'speicher' && (t = m.match(/^(\S+) (\/\S*) \d/))) return `speicher:${t[1].toLowerCase()}:${t[2]}`;
   if (a.source === 'arbeitsspeicher' && (t = m.match(/^(\S+) RAM \d/))) return `arbeitsspeicher:${t[1].toLowerCase()}`; // v2011
+  if (a.source === 'sicherungsserver' && (t = m.match(/^([\w.-]+) \S/))) return `sicherungsserver:${t[1].toLowerCase()}`; // v2077
+  if (a.source === 'replikation' && (t = m.match(/^([\w.-]+) \S/))) return `replikation:${t[1].toLowerCase()}`; // v2077
   if (a.source === 'sicherung' && (t = m.match(/^([\w.-]+) \S/))) return `sicherung:${t[1].toLowerCase()}`; // v2076
   if (a.source === 'homeassistant') {
     if ((t = m.match(/^Low battery: (.+?) at /))) return `homeassistant:battery:${slug(t[1])}`;

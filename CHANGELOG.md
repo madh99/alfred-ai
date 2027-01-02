@@ -5,6 +5,25 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Blick in den Sicherungsserver (v2077)
+
+- **Defekte Stände werden gemeldet**: Alfred liest alle 30 Minuten, welche Sicherungsstände die Prüfung am Proxmox Backup Server nicht bestanden haben. Der Incident nennt Gast und Datum und sagt, ob es einen neueren geprüften Stand gibt; fehlt der, gilt er als kritisch. Realfall: Ein Stand vom 29.11. war seit Wochen als defekt markiert, ohne dass eine Meldung kam.
+- **Prüfen und Aufräumen überwacht**: Ein Befund entsteht auch, wenn der wöchentliche Prüflauf länger als 9 Tage oder der Aufräumlauf länger als 3 Tage zurückliegt oder scheitert.
+- **Eigenes Lesekonto**: Der Zugang darf nur lesen, das Passwort liegt im Tresor (`<speicher>-alfred-audit`). Gesendet wird es nur, wenn der Zertifikat-Fingerabdruck aus der Proxmox-Speicherkonfiguration passt.
+
+### Added — Wiederherstellungsprobe (v2077)
+
+- **Standard-Vorlage (l)**: Vierteljährlich stellt Alfred eine VM aus ihrer neuesten Sicherung als Wegwerf-Kopie wieder her, entfernt vor dem Start alle Netzwerkkarten, startet sie, prüft Rechnername und Dateisysteme im Gast und löscht die Kopie, auch nach einem Fehler. Jedes Mal kommt eine andere VM dran. Das Original wird nur gelesen.
+- **Grenzen**: nur VMs mit Fernzugang und Gast-Agent bis 200 GiB, höchstens 4 GB Arbeitsspeicher für die Kopie, begrenztes Lesetempo. Der Node behält mindestens 4 GB Arbeitsspeicher und der Zielspeicher 15 % frei, sonst startet die Probe nicht.
+
+### Added — Replikation zwischen den Nodes überwacht (v2077)
+
+- **Zwei Fehlversuche oder zwei Stunden Verzug**: Dann entsteht ein Incident mit Gast, Ziel, Fehlertext und letztem Abgleich. Abgeschaltete Jobs und ein einzelner Fehlversuch zählen nicht.
+
+### Fixed — Nächster Schritt trotz laufendem Sicherungsserver (v2077)
+
+- Antwortet der Sicherungsserver wieder, empfiehlt der Incident nicht länger, ihn in Gang zu bringen, sondern verweist auf den nächsten geplanten Lauf.
+
 ### Added — Überwachung der Proxmox-Sicherungen (v2076)
 
 - **Alle betroffenen Gäste statt einer Mail**: Alfred liest bei jeder Prüfung (alle 30 Minuten) die Sicherungsläufe aller Nodes und den letzten vollständigen Stand je Gast. Ein Incident je Sicherungsspeicher nennt jeden gescheiterten Gast, nach Ursache gruppiert, und jeden Gast mit zu alter Sicherung. Realfall 02.01.: 21 Gäste auf einem Node gescheitert, gemeldet wurde eine VM.

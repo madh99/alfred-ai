@@ -119,6 +119,23 @@ function vorlage(b: KarteBefund): Vorlage {
     optionen: [AUFTRAG('Alfred einen Change für mehr Arbeitsspeicher planen lassen', `Prüf bitte den Arbeitsspeicher von ${zitat(t[1])} im Gast. Wenn er wirklich knapp ist, plane einen Change für mehr. Nur planen, nichts ausführen.`), SPAETER('Drei Tage weiter beobachten', 72), BEWUSST('Die Auslastung ist dort normal')],
     vorschlag: 'Zuerst die Auslastung im Gast ansehen. Proxmox zählt bei vielen Gästen auch den Zwischenspeicher mit.',
   };
+  // v2077 — Inhalt des Sicherungsservers und Replikation (infrastruktur/sicherungsserver.ts)
+  if ((t = g.match(/^sicherungsserver:(.+)$/))) return {
+    frage: `Soll Alfred die Stände auf ${t[1]} untersuchen?`,
+    optionen: [
+      AUFTRAG('Ja, Alfred die Behebung planen lassen', `Der Sicherungsserver ${zitat(t[1]!)} meldet: ${zitat(b.titel)}. Ermittle lesend, welche Stände betroffen sind und ob es geprüfte neuere gibt, und plane die Behebung. Nur planen, nichts ausführen und keine Sicherung löschen.`),
+      UNTERSUCHEN(b, 'Zuerst nur die Ursache untersuchen lassen'), BEWUSST('Ein neuerer geprüfter Stand genügt'),
+    ],
+    vorschlag: 'Zuerst sicherstellen, dass jeder Gast einen geprüften neueren Stand hat. Sicherungen werden nie automatisch gelöscht.',
+  };
+  if (/^replikation:/.test(g)) return {
+    frage: 'Soll Alfred die Replikation zwischen den Nodes wieder in Gang bringen?',
+    optionen: [
+      AUFTRAG('Ja, Alfred die Behebung planen lassen', `Die Replikation zwischen den Proxmox-Nodes ist gestört: ${zitat(b.titel)}. Ermittle lesend die Ursache und plane die Behebung. Nur planen, nichts ausführen.`),
+      UNTERSUCHEN(b, 'Zuerst nur die Ursache untersuchen lassen'), BEHOBEN('Läuft wieder'),
+    ],
+    vorschlag: 'Fällt ein Node aus, startet der Gast am Ziel mit dem letzten abgeglichenen Stand. Je älter der ist, desto mehr Daten fehlen.',
+  };
   // v2076 — Sicherungsläufe (infrastruktur/sicherungslauf.ts)
   if ((t = g.match(/^sicherung:(.+)$/))) return {
     frage: `Soll Alfred die Sicherung auf ${t[1]} wieder in Gang bringen?`,
